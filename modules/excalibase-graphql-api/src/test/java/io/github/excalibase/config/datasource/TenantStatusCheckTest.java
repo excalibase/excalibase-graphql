@@ -3,6 +3,7 @@ package io.github.excalibase.config.datasource;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import io.github.excalibase.security.ProjectPausedException;
+import io.github.excalibase.security.ProjectWithoutDatabaseException;
 import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.service.VaultCredentialException;
 import io.github.excalibase.service.VaultCredentialService;
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -160,6 +162,54 @@ class TenantStatusCheckTest {
 
         assertThat(manager.isCached(PROJECT)).isFalse();
         await().atMost(Duration.ofSeconds(5)).until(() -> built.getFirst().isClosed());
+    }
+
+    @Test
+    @DisplayName("a 404, 423 or 409 found by the re-check tells the listener the project is unavailable")
+    void anAnswerAboutTheProject_tellsTheListener() {
+        List<String> told = new CopyOnWriteArrayList<>();
+        manager.onProjectUnavailable(told::add);
+        manager.getDataSource(ORG, PROJECT);
+        for (RuntimeException answer : List.of(new UnknownProjectException(PROJECT), new ProjectPausedException(PROJECT),
+                new ProjectWithoutDatabaseException(PROJECT))) {
+            when(vault.fetchCredentials(ORG, PROJECT)).thenThrow(answer);
+            clock.advance(Duration.ofSeconds(61));
+            assertThatThrownBy(() -> manager.getDataSource(ORG, PROJECT)).isSameAs(answer);
+            doReturn(CREDS).when(vault).fetchCredentials(ORG, PROJECT);
+            manager.getDataSource(ORG, PROJECT);
+        }
+        assertThat(told).containsExactly(PROJECT, PROJECT, PROJECT);
+    }
+
+    @Test
+    @DisplayName("an outage does not tell the listener")
+    void anOutage_doesNotTellTheListener() {
+        List<String> told = new CopyOnWriteArrayList<>();
+        manager.onProjectUnavailable(told::add);
+        manager.getDataSource(ORG, PROJECT);
+        when(vault.fetchCredentials(ORG, PROJECT)).thenThrow(new VaultCredentialException("down"));
+        clock.advance(Duration.ofSeconds(61));
+        manager.getDataSource(ORG, PROJECT);
+
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("an evicted project leaves no check lock behind")
+    void evict_dropsTheCheckLock() {
+        manager.getDataSource(ORG, PROJECT);
+        clock.advance(Duration.ofSeconds(61));
+        manager.getDataSource(ORG, PROJECT);
+        assertThat(manager.checkLockCount()).isEqualTo(1);
+
+        manager.evict(PROJECT);
+        assertThat(manager.checkLockCount()).isZero();
+
+        manager.getDataSource(ORG, PROJECT);
+        clock.advance(Duration.ofSeconds(61));
+        manager.getDataSource(ORG, PROJECT);
+        manager.evictNow(PROJECT);
+        assertThat(manager.checkLockCount()).isZero();
     }
 
     @Test

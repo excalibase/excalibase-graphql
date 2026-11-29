@@ -62,6 +62,7 @@ public class DynamicDataSourceManager {
   private final Duration statusTtl;
   private final Map<String, Checked> checks = new ConcurrentHashMap<>();
   private final Map<String, ReentrantLock> checkLocks = new ConcurrentHashMap<>();
+  private volatile Consumer<String> unavailableListener = projectId -> { };
   // Raised by a NATS reconnect: every check made before it is due again, whatever its age.
   private final AtomicLong recheckGeneration = new AtomicLong();
 
@@ -100,7 +101,7 @@ public class DynamicDataSourceManager {
   }
 
   /** {@code statusTtl} is how often an open pool's project is asked after again; a test moves {@code clock}. */
-  DynamicDataSourceManager(VaultCredentialService vaultService,
+  public DynamicDataSourceManager(VaultCredentialService vaultService,
                            Function<VaultCredentials, DataSource> dataSourceFactory,
                            Duration poolAge, Duration retireGrace, Consumer<String> engineCheck,
                            Clock clock, Duration statusTtl) {
@@ -163,6 +164,18 @@ public class DynamicDataSourceManager {
     }
   }
 
+  /**
+   * Called when a status check finds the project gone, paused or without a database: whatever else streams for it
+   * (open sockets are fed by change-data-capture, which never asks the vault) must stop too.
+   */
+  public void onProjectUnavailable(Consumer<String> listener) {
+    this.unavailableListener = listener;
+  }
+
+  int checkLockCount() {
+    return checkLocks.size();
+  }
+
   private boolean statusDue(String projectId) {
     Checked last = checks.get(projectId);
     return last == null
@@ -189,6 +202,7 @@ public class DynamicDataSourceManager {
         fresh = vaultService.fetchCredentials(orgSlug, projectId);
       } catch (UnknownProjectException | ProjectPausedException | ProjectWithoutDatabaseException answer) {
         evictNow(projectId);
+        unavailableListener.accept(projectId);
         throw answer;
       } catch (RuntimeException unreachable) {
         return keepWhileUnreachable(projectId, held, last, unreachable);
@@ -242,6 +256,7 @@ public class DynamicDataSourceManager {
   public void evict(String cacheKey) {
     refusals.remove(cacheKey);
     checks.remove(cacheKey);
+    checkLocks.remove(cacheKey);
     cache.remove(cacheKey);
   }
 
@@ -252,6 +267,7 @@ public class DynamicDataSourceManager {
   public void evictNow(String cacheKey) {
     refusals.remove(cacheKey);
     checks.remove(cacheKey);
+    checkLocks.remove(cacheKey);
     TenantDatabase removed = cache.remove(cacheKey);
     if (removed != null && removed.dataSource() instanceof HikariDataSource hikari) {
       retirer.execute(() -> close(hikari, "evicted_datasource"));

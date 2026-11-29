@@ -17,6 +17,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import java.util.function.ObjLongConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -24,6 +25,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -122,7 +125,9 @@ class PermissionEvictionWiringTest {
 
         subscriber.evictFor(SUBJECT, "{\"kind\":\"permission\"}".getBytes(StandardCharsets.UTF_8));
 
-        verifyNoInteractions(dataSources, unknown, cors);
+        verify(dataSources, never()).evict(any());
+        verify(dataSources, never()).evictNow(any());
+        verifyNoInteractions(unknown, cors);
     }
 
     @Test
@@ -132,8 +137,10 @@ class PermissionEvictionWiringTest {
         DynamicDataSourceManager dataSources = mock(DynamicDataSourceManager.class);
         UnknownProjectCache unknown = mock(UnknownProjectCache.class);
         ProjectCorsConfigurationSource cors = mock(ProjectCorsConfigurationSource.class);
+        WsRuntime webSockets = mock(WsRuntime.class);
+        when(webSockets.projectsWithSockets()).thenReturn(Set.of(PROJECT));
         PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(permissions, schemas,
-                mock(WsRuntime.class), dataSources, unknown, cors, false, BUS, "", "", "");
+                webSockets, dataSources, unknown, cors, false, BUS, "", "", "");
 
         Method connectionEvent = PolicyChangeSubscriber.class
                 .getDeclaredMethod("connectionEvent", ConnectionListener.Events.class);
@@ -143,6 +150,7 @@ class PermissionEvictionWiringTest {
         verify(permissions).evictAll();
         verify(schemas).evictAll();
         verify(dataSources).recheckAll();
+        verify(dataSources, timeout(5000)).getDatabase(null, PROJECT);
         verify(dataSources, never()).evictNow(any());
         verify(dataSources, never()).evict(any());
         verify(unknown).clear();

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.github.excalibase.compiler.ParsedQueries;
 import io.github.excalibase.config.datasource.DataSourceConfig;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
+import io.github.excalibase.config.ws.OpenSocketStatusSweeper;
 import io.github.excalibase.config.ws.WsRuntime;
 import io.github.excalibase.config.datasource.TenantDataSourceFactory;
 import io.github.excalibase.config.datasource.TenantDbSslMode;
@@ -337,6 +338,9 @@ public class AppConfig {
         return new NoPermissionSource();
     }
 
+    /** How often the projects with open sockets are asked after: twice per status TTL, so a lost suspension closes them within about a minute. */
+    private static final Duration SOCKET_SWEEP_PERIOD = Duration.ofSeconds(30);
+
     /**
      * Invalidates a project's cached permissions and engines on a NATS {@code policies.{id}.changed} signal. A change
      * to its standing (a suspension, a rotated credential) also drops what serves the project at all: its database
@@ -359,6 +363,12 @@ public class AppConfig {
             @Value("${app.nats.password:}") String natsPassword,
             @Value("${app.nats.inbox-prefix:}") String natsInboxPrefix) {
         permissionProvider.onChange(webSockets::permissionsAre);
+        OpenSocketStatusSweeper sweeper = dataSourceManager == null ? null
+                : new OpenSocketStatusSweeper(webSockets, projectId -> dataSourceManager.getDatabase(null, projectId))
+                        .start(SOCKET_SWEEP_PERIOD);
+        if (dataSourceManager != null) {
+            dataSourceManager.onProjectUnavailable(webSockets::closeProjectUnavailable);
+        }
         List<ProjectCacheEvictor> standing = new ArrayList<>();
         List<ProjectCacheEvictor> closeAtOnce = new ArrayList<>();
         if (dataSourceManager != null) {
@@ -377,6 +387,9 @@ public class AppConfig {
                     // each project asks the vault, which refuses a suspended one and keeps a project that did not change.
                     if (dataSourceManager != null) {
                         dataSourceManager.recheckAll();
+                    }
+                    if (sweeper != null) {
+                        sweeper.sweepAsync();
                     }
                     unknownProjects.clear();
                     corsSource.evictAll();
