@@ -53,6 +53,16 @@ public final class UnknownProjectCache {
         recordedAt.put(projectId, clock.getAsLong());
     }
 
+    /** Forgets one project, so the next request asks the vault again: a project served again must not stay refused until the TTL ends. */
+    public synchronized void forget(String projectId) {
+        recordedAt.remove(projectId);
+    }
+
+    /** Forgets every project. */
+    public synchronized void clear() {
+        recordedAt.clear();
+    }
+
     public synchronized int size() {
         return recordedAt.size();
     }

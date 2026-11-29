@@ -17,9 +17,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import java.nio.charset.StandardCharsets;
 
 /** The close after a permission change is judged by what each socket was opened under, not by the cache. */
 class StaleCacheCloseTest {
+
+    private static final byte[] PERMISSION_EVENT =
+            "{\"kind\":\"permission\"}".getBytes(StandardCharsets.UTF_8);
 
     private static WsSession socket(WsRuntime runtime, long openedUnder) throws Exception {
         WsSession session = mock(WsSession.class);
@@ -37,7 +41,7 @@ class StaleCacheCloseTest {
         PermissionProvider permissions = mock(PermissionProvider.class);
         when(permissions.permissionsFor("p1")).thenReturn(new PermissionSet("p1", version, List.of(), List.of(), List.of()));
         new PolicyChangeSubscriber(List.of(permissions), new PermissionVersions(permissions), runtime, false,
-                "nats://localhost:4222", "", "", "").evictFor("policies.p1.changed");
+                "nats://localhost:4222", "", "", "").evictFor("policies.p1.changed", PERMISSION_EVENT);
     }
 
     @Test

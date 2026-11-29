@@ -9,14 +9,24 @@ import io.github.excalibase.service.VaultCredentialService;
 import io.github.excalibase.service.VaultCredentials;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import io.github.excalibase.security.ProjectPausedException;
+import io.github.excalibase.security.ProjectWithoutDatabaseException;
+import io.github.excalibase.security.UnknownProjectException;
+
 import javax.sql.DataSource;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -31,6 +41,12 @@ public class DynamicDataSourceManager {
   // An aged-out pool is closed this long after leaving the cache, so the queries running on it finish:
   // longer than the read timeout, which bounds each of them.
   private static final Duration RETIRE_GRACE = Duration.ofSeconds(90);
+  // An open pool's project is asked after at the vault this often. A suspension is announced on NATS and evicts at
+  // once; this is the fallback for an announcement that never arrived, so a lost one costs a minute, not the pool's hour.
+  private static final Duration STATUS_TTL = Duration.ofMinutes(1);
+  // While the vault cannot be reached the last good pool is served this long since its last good check; an answer
+  // about the project (404, 409, 423) never is.
+  private static final Duration MAX_STALE = Duration.ofMinutes(10);
   // A project on a database this build does not carry stays refused this long, with no vault call and no pool.
   private static final Duration REFUSAL_TTL = Duration.ofMinutes(1);
   private final TTLCache<String, TenantDatabase> cache;
@@ -43,6 +59,16 @@ public class DynamicDataSourceManager {
     return thread;
   });
   private final Duration retireGrace;
+  private final Clock clock;
+  private final Duration statusTtl;
+  private final Map<String, Checked> checks = new ConcurrentHashMap<>();
+  private final Map<String, ReentrantLock> checkLocks = new ConcurrentHashMap<>();
+  private final AtomicReference<Consumer<String>> unavailableListener = new AtomicReference<>(projectId -> { });
+  // Raised by a NATS reconnect: every check made before it is due again, whatever its age.
+  private final AtomicLong recheckGeneration = new AtomicLong();
+
+  /** What the vault last said about a project, and when: the record its pool was built from. */
+  private record Checked(VaultCredentials credentials, Instant at, long generation) {}
 
   /** Production constructor — pools built by {@code dataSourceFactory}, rebuilt at most hourly. */
   public DynamicDataSourceManager(VaultCredentialService vaultService, TenantDataSourceFactory dataSourceFactory,
@@ -72,6 +98,16 @@ public class DynamicDataSourceManager {
   DynamicDataSourceManager(VaultCredentialService vaultService,
                            Function<VaultCredentials, DataSource> dataSourceFactory,
                            Duration poolAge, Duration retireGrace, Consumer<String> engineCheck) {
+    this(vaultService, dataSourceFactory, poolAge, retireGrace, engineCheck, Clock.systemUTC(), STATUS_TTL);
+  }
+
+  /** {@code statusTtl} is how often an open pool's project is asked after again; a test moves {@code clock}. */
+  public DynamicDataSourceManager(VaultCredentialService vaultService,
+                           Function<VaultCredentials, DataSource> dataSourceFactory,
+                           Duration poolAge, Duration retireGrace, Consumer<String> engineCheck,
+                           Clock clock, Duration statusTtl) {
+    this.clock = clock;
+    this.statusTtl = statusTtl;
     this.engineCheck = engineCheck;
     this.vaultService = vaultService;
     this.dataSourceFactory = dataSourceFactory;
@@ -107,17 +143,90 @@ public class DynamicDataSourceManager {
     if (refused != null) {
       throw refused;
     }
+    TenantDatabase held = cache.get(projectId);
+    if (held != null && statusDue(projectId)) {
+      held = recheck(orgSlug, projectId, held);
+    }
+    if (held != null) {
+      return held;
+    }
     try {
       return cache.computeIfAbsent(projectId, key -> {
         VaultCredentials creds = vaultService.fetchCredentials(orgSlug, projectId);
         requireServed(projectId, creds);
         log.info("created_datasource tenant={} engine={} url={}", projectId, creds.engine().type(), creds.jdbcUrl());
-        return new TenantDatabase(openPool(projectId, creds), creds.engine());
+        TenantDatabase opened = new TenantDatabase(openPool(projectId, creds), creds.engine());
+        checks.put(projectId, new Checked(creds, clock.instant(), recheckGeneration.get()));
+        return opened;
       });
     } catch (TenantEngineNotServedException e) {
       refusals.put(projectId, e);
       throw e;
     }
+  }
+
+  /**
+   * Called when a status check finds the project gone, paused or without a database: whatever else streams for it
+   * (open sockets are fed by change-data-capture, which never asks the vault) must stop too.
+   */
+  public void onProjectUnavailable(Consumer<String> listener) {
+    unavailableListener.set(listener);
+  }
+
+  int checkLockCount() {
+    return checkLocks.size();
+  }
+
+  private boolean statusDue(String projectId) {
+    Checked last = checks.get(projectId);
+    return last == null
+        || last.generation() < recheckGeneration.get()
+        || !clock.instant().isBefore(last.at().plus(statusTtl));
+  }
+
+  /**
+   * Asks the vault again about a project whose pool is open. Unchanged: the pool stays, nothing is rebuilt. Changed:
+   * the old pool is retired with the grace period and null comes back, so a new one is built. An answer about the
+   * project (404 suspended, 423 paused, 409 no database) evicts the pool and refuses. A vault that cannot be reached
+   * keeps the last good pool for up to {@link #MAX_STALE} since its last good check.
+   */
+  private TenantDatabase recheck(String orgSlug, String projectId, TenantDatabase held) {
+    ReentrantLock lock = checkLocks.computeIfAbsent(projectId, key -> new ReentrantLock());
+    lock.lock();
+    try {
+      if (!statusDue(projectId)) {
+        return cache.get(projectId);
+      }
+      Checked last = checks.get(projectId);
+      VaultCredentials fresh;
+      try {
+        fresh = vaultService.fetchCredentials(orgSlug, projectId);
+      } catch (UnknownProjectException | ProjectPausedException | ProjectWithoutDatabaseException answer) {
+        evictNow(projectId);
+        unavailableListener.get().accept(projectId);
+        throw answer;
+      } catch (RuntimeException unreachable) {
+        return keepWhileUnreachable(projectId, held, last, unreachable);
+      }
+      if (last != null && last.credentials().equals(fresh)) {
+        checks.put(projectId, new Checked(fresh, clock.instant(), recheckGeneration.get()));
+        return held;
+      }
+      log.info("tenant_record_changed tenant={}: building a new pool, the old one is retired", projectId);
+      evict(projectId);
+      return null;
+    } finally {
+      lock.unlock();
+    }
+  }
+
+  private TenantDatabase keepWhileUnreachable(String projectId, TenantDatabase held, Checked last, RuntimeException failure) {
+    if (last != null && clock.instant().isBefore(last.at().plus(MAX_STALE))) {
+      log.warn("tenant_status_unavailable tenant={}: keeping the last good pool: {}", projectId, failure.getMessage());
+      return held;
+    }
+    evict(projectId);
+    throw failure;
   }
 
   /** A pool is opened with its first connection, so a database that is not there fails here, in words naming no host. */
@@ -140,11 +249,40 @@ public class DynamicDataSourceManager {
     }
   }
 
+  /**
+   * Forgets a project's pool and its refusal: the pool leaves the cache at once and is closed after the grace period,
+   * so a query running on it finishes. For a change that does not make the project unservable, such as a rotated
+   * credential. The next request reads the vault again.
+   */
   public void evict(String cacheKey) {
+    refusals.remove(cacheKey);
+    checks.remove(cacheKey);
+    checkLocks.remove(cacheKey);
+    cache.remove(cacheKey);
+  }
+
+  /**
+   * As {@link #evict}, and the pool is closed now, on the retirer's thread: the NATS dispatcher that calls this must
+   * not wait for connections to drain. For a suspension, whose project must stop serving at once (EXC-845).
+   */
+  public void evictNow(String cacheKey) {
+    refusals.remove(cacheKey);
+    checks.remove(cacheKey);
+    checkLocks.remove(cacheKey);
     TenantDatabase removed = cache.remove(cacheKey);
     if (removed != null && removed.dataSource() instanceof HikariDataSource hikari) {
-      close(hikari, "evicted_datasource");
+      retirer.execute(() -> close(hikari, "evicted_datasource"));
     }
+  }
+
+  /**
+   * Marks every project for a vault check on its next request, and forgets the refusals. No pool is closed: a lost
+   * NATS connection may have missed a suspension, and the check finds it, while a project that did not change keeps
+   * its open pool.
+   */
+  public void recheckAll() {
+    refusals.clear();
+    recheckGeneration.incrementAndGet();
   }
 
   static Duration maxPoolAge(int ttlMinutes) {
@@ -158,6 +296,7 @@ public class DynamicDataSourceManager {
 
   public void destroy() {
     cache.clear();
+    checks.clear();
     cache.shutdown();
     refusals.shutdown();
     retirer.shutdownNow();

@@ -47,6 +47,20 @@ public final class ProjectCorsConfigurationSource {
         this.platformDefault = Objects.requireNonNull(platformDefault, "platformDefault");
     }
 
+    /** Forgets the origins held for a project, so a suspended one is refused at once (EXC-845). */
+    public void evict(String projectId) {
+        if (provider != null) {
+            provider.evict(projectId);
+        }
+    }
+
+    /** Forgets the origins held for every project. */
+    public void evictAll() {
+        if (provider != null) {
+            provider.evictAll();
+        }
+    }
+
     public CorsRules getCorsConfiguration(HttpRequest<?> request) {
         String projectId = ProjectPath.fromUri(request.getPath());
         if (projectId == null || provider == null) {

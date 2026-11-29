@@ -31,6 +31,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import java.nio.charset.StandardCharsets;
 
 /**
  * The close on a permission change rests on three pieces of wiring: each handler notes the document a subscription
@@ -38,6 +39,9 @@ import static org.mockito.Mockito.when;
  * refreshes are routed to the sockets. Each is pinned here by running it, not by reading it.
  */
 class PermissionChangeWiringTest {
+
+    private static final byte[] PERMISSION_EVENT =
+            "{\"kind\":\"permission\"}".getBytes(StandardCharsets.UTF_8);
 
     private static final String PROJECT = "p1";
     private static final CloseStatus CHANGED = new CloseStatus(1012, "permissions_changed");
@@ -94,7 +98,7 @@ class PermissionChangeWiringTest {
         PermissionProvider permissions = mock(PermissionProvider.class);
         when(permissions.permissionsFor(PROJECT)).thenReturn(new PermissionSet(PROJECT, version, List.of(), List.of(), List.of()));
         new PolicyChangeSubscriber(List.of(permissions), new PermissionVersions(permissions), runtime, false,
-                "nats://localhost:4222", "", "", "").evictFor("policies." + PROJECT + ".changed");
+                "nats://localhost:4222", "", "", "").evictFor("policies." + PROJECT + ".changed", PERMISSION_EVENT);
     }
 
     @Test

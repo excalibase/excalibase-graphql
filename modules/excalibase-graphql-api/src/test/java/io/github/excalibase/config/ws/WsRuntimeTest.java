@@ -18,6 +18,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import io.github.excalibase.rls.PolicyChangeSubscriber;
+import java.util.List;
+import java.nio.charset.StandardCharsets;
 
 class WsRuntimeTest {
 
@@ -147,6 +150,44 @@ class WsRuntimeTest {
         rt.closeForPermissionChange("p1");
         verify(mine).close(new CloseStatus(1012, "permissions_changed"));
         verify(other, never()).close(any(CloseStatus.class));
+    }
+
+    @Test
+    @DisplayName("a project that stopped being served has every socket closed as unavailable, others untouched")
+    void closeProjectUnavailable_closesEverySocketOfTheProject() throws Exception {
+        WsRuntime rt = runtime(limits(10, 10, Duration.ofSeconds(10)));
+        WsSession first = session("p1", "1.1.1.1");
+        WsSession second = session("p1", "2.2.2.2");
+        WsSession other = session("p2", "1.1.1.1");
+        rt.admit(first);
+        rt.admit(second);
+        rt.admit(other);
+
+        rt.closeProjectUnavailable("p1");
+
+        verify(first).close(new CloseStatus(4503, "project_unavailable"));
+        verify(second).close(new CloseStatus(4503, "project_unavailable"));
+        verify(other, never()).close(any(CloseStatus.class));
+    }
+
+    @Test
+    @DisplayName("a suspension event closes the open sockets of the suspended project, whatever permissions they hold")
+    void aSuspensionEvent_closesAnOpenSubscriptionsSocket() throws Exception {
+        WsRuntime rt = runtime(limits(10, 10, Duration.ofSeconds(10)));
+        WsSession subscribed = session("p1", "1.1.1.1");
+        WsSession otherProject = session("p2", "1.1.1.1");
+        rt.admit(subscribed);
+        rt.admit(otherProject);
+        assertThat(rt.openedUnder(subscribed, 5, rt.permissionGeneration(subscribed))).isTrue();
+        var subscriber = new PolicyChangeSubscriber(List.of(), List.of(), null, rt,
+                new PolicyChangeSubscriber.NatsSettings(false, "nats://localhost:4222", "", "", ""),
+                () -> { });
+
+        subscriber.evictFor("policies.p1.changed",
+                "{\"projectId\":\"p1\",\"kind\":\"suspension\",\"op\":\"update\"}".getBytes(StandardCharsets.UTF_8));
+
+        verify(subscribed).close(new CloseStatus(4503, "project_unavailable"));
+        verify(otherProject, never()).close(any(CloseStatus.class));
     }
 
     @Test

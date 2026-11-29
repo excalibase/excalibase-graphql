@@ -15,4 +15,12 @@ import java.util.List;
 public interface ProjectCorsProvider {
 
     List<String> originsFor(String projectId);
+
+    /** Forgets what is held for one project; a provider that holds nothing has nothing to forget. */
+    default void evict(String projectId) {
+    }
+
+    /** Forgets what is held for every project. */
+    default void evictAll() {
+    }
 }

@@ -76,6 +76,11 @@ class PolicyChangeLateConnectSocketsTest {
         }
 
         @Override
+        public void closeProjectUnavailable(String projectId) {
+            closed.add(projectId);
+        }
+
+        @Override
         public void closeForPermissionChange(String projectId) {
             closed.add(projectId);
         }

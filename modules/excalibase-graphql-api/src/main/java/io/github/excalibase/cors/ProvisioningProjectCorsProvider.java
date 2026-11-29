@@ -87,9 +87,18 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
         }
     }
 
-    /** Drops the cached list for one project so the next read re-fetches. */
+    /**
+     * Drops the cached list for one project so the next read re-fetches. A project provisioning has stopped
+     * answering for is then refused, not served from the last good copy.
+     */
+    @Override
     public void evict(String projectId) {
         cache.remove(projectId);
+    }
+
+    @Override
+    public void evictAll() {
+        cache.clear();
     }
 
     private List<String> fetch(String projectId) {
