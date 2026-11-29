@@ -23,6 +23,7 @@ import java.util.function.ObjLongConsumer;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.after;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
@@ -155,6 +156,24 @@ class PermissionEvictionWiringTest {
         verify(dataSources, never()).evict(any());
         verify(unknown).clear();
         verify(cors).evictAll();
+    }
+
+    @Test
+    void policyChange_stoppingTheSubscriberStopsTheSocketSweep() throws ReflectiveOperationException {
+        DynamicDataSourceManager dataSources = mock(DynamicDataSourceManager.class);
+        WsRuntime webSockets = mock(WsRuntime.class);
+        when(webSockets.projectsWithSockets()).thenReturn(Set.of(PROJECT));
+        PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(mock(PermissionProvider.class),
+                mock(GraphqlSchemaManager.class), webSockets, dataSources, mock(UnknownProjectCache.class),
+                mock(ProjectCorsConfigurationSource.class), false, BUS, "", "", "");
+        subscriber.stop();
+
+        Method connectionEvent = PolicyChangeSubscriber.class
+                .getDeclaredMethod("connectionEvent", ConnectionListener.Events.class);
+        connectionEvent.setAccessible(true);
+        connectionEvent.invoke(subscriber, ConnectionListener.Events.RECONNECTED);
+
+        verify(dataSources, after(300).never()).getDatabase(null, PROJECT);
     }
 
     @Test

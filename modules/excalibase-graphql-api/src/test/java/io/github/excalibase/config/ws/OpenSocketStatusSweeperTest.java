@@ -18,8 +18,11 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -66,7 +69,7 @@ class OpenSocketStatusSweeperTest {
         }
     }
 
-    private WsSession openSocket(String project) {
+    private WsSession openSocket(String project) throws Exception {
         WsSession session = mock(WsSession.class);
         when(session.getId()).thenReturn("s-" + System.nanoTime());
         when(session.isOpen()).thenReturn(true);
@@ -111,6 +114,25 @@ class OpenSocketStatusSweeperTest {
         sweeper.sweep();
 
         verify(subscribed).close(UNAVAILABLE);
+    }
+
+    @Test
+    @DisplayName("after stop no further sweep runs, scheduled or asked for")
+    void afterStop_noFurtherSweepRuns() throws Exception {
+        runtime = WsRuntime.inline();
+        AtomicInteger checks = new AtomicInteger();
+        WsSession subscribed = openSocket(PROJECT);
+        OpenSocketStatusSweeper sweeper = new OpenSocketStatusSweeper(runtime, projectId -> checks.incrementAndGet())
+                .start(Duration.ofMillis(20));
+        await().atMost(Duration.ofSeconds(5)).until(() -> checks.get() > 0);
+
+        sweeper.stop();
+        int atStop = checks.get();
+        sweeper.sweepAsync();
+
+        await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(checks.get()).isLessThanOrEqualTo(atStop + 1));
+        verify(subscribed, never()).close(any(CloseStatus.class));
     }
 
     @Test

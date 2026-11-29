@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -47,9 +48,18 @@ public class OpenSocketStatusSweeper {
         return this;
     }
 
-    /** Sweeps once, off the calling thread. */
+    /** Sweeps once, off the calling thread; nothing runs after {@link #stop()}. */
     public void sweepAsync() {
-        executor.execute(this::sweepQuietly);
+        try {
+            executor.execute(this::sweepQuietly);
+        } catch (RejectedExecutionException _) {
+            log.debug("Sweep not run: the sweeper is stopped");
+        }
+    }
+
+    /** Ends the schedule and drops any sweep not yet started. */
+    public void stop() {
+        executor.shutdownNow();
     }
 
     private void sweepQuietly() {

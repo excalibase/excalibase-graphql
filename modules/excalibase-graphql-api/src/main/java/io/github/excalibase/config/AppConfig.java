@@ -394,6 +394,9 @@ public class AppConfig {
                     unknownProjects.clear();
                     corsSource.evictAll();
                 });
+        if (sweeper != null) {
+            subscriber.onStop(sweeper::stop);
+        }
         subscriber.start();   // Micronaut runs no @PostConstruct on a factory-built bean
         return subscriber;
     }

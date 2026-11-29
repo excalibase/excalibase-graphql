@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -101,6 +102,7 @@ public class PolicyChangeSubscriber {
     private Dispatcher dispatcher;
     private ScheduledExecutorService retrier;
     private boolean stopped;
+    private final List<Runnable> stopHooks = new ArrayList<>();
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     /**
@@ -297,8 +299,14 @@ public class PolicyChangeSubscriber {
         }
     }
 
+    /** Registers what stops with the subscriber, such as the sweeper of open sockets. */
+    public synchronized void onStop(Runnable hook) {
+        stopHooks.add(hook);
+    }
+
     public synchronized void stop() {
         stopped = true;
+        stopHooks.forEach(Runnable::run);
         if (retrier != null) {
             retrier.shutdownNow();
         }
