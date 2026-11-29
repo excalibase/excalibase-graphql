@@ -137,8 +137,6 @@ public class PolicyChangeSubscriber {
     }
 
     /**
-     * @param closeAtOnceEvictors the pool holders that close at once, run first, only for a suspension or a kind that
-     *                            cannot be judged; a rotated credential leaves them to the standing holders' grace
      * @param standingEvictors holders of what the engine keeps to serve a project at all, evicted before the others
      *                         when the project's standing changes (see {@link #ROUTINE_KINDS})
      */
@@ -148,6 +146,12 @@ public class PolicyChangeSubscriber {
         this(evictors, standingEvictors, List.of(), permissionVersions, sockets, settings, catchUp);
     }
 
+    /**
+     * @param closeAtOnceEvictors the pool holders that close at once, run first, only for a suspension or a kind that
+     *                            cannot be judged; a rotated credential leaves them to the standing holders' grace
+     * @param standingEvictors    holders of what the engine keeps to serve a project at all
+     * @param catchUp             evicts everything held, run when NATS connects late or reconnects
+     */
     public PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, List<ProjectCacheEvictor> standingEvictors,
                                   List<ProjectCacheEvictor> closeAtOnceEvictors,
                                   PermissionVersions permissionVersions, ProjectSockets sockets,
