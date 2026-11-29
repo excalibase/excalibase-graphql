@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 
 /**
  * Unit tests for {@link ProjectCorsConfigurationSource}: the project comes from
@@ -174,7 +175,7 @@ class ProjectCorsConfigurationSourceTest {
     void evictionWithoutAProviderIsANoOp() {
         ProjectCorsConfigurationSource source = new ProjectCorsConfigurationSource(null, GLOBAL);
 
-        source.evict(PROJECT);
-        source.evictAll();
+        assertThatCode(() -> source.evict(PROJECT)).doesNotThrowAnyException();
+        assertThatCode(source::evictAll).doesNotThrowAnyException();
     }
 }

@@ -109,7 +109,9 @@ class PolicyChangeStandingTest {
     void aFailingStandingHolder_doesNotSkipTheRest() {
         doThrow(new IllegalStateException("pool will not close")).when(standing).evict(PROJECT);
 
-        assertThatThrownBy(() -> subscriber().evictFor(SUBJECT, event("suspension")))
+        PolicyChangeSubscriber failing = subscriber();
+        byte[] suspension = event("suspension");
+        assertThatThrownBy(() -> failing.evictFor(SUBJECT, suspension))
                 .isInstanceOf(IllegalStateException.class);
         verify(routine).evict(PROJECT);
     }
@@ -168,7 +170,9 @@ class PolicyChangeStandingTest {
         when(sockets.hasSockets(PROJECT)).thenReturn(true);
         doThrow(new IllegalStateException("pool will not close")).when(closeAtOnce).evict(PROJECT);
 
-        assertThatThrownBy(() -> subscriber().evictFor(SUBJECT, event("suspension"))).isInstanceOf(IllegalStateException.class);
+        PolicyChangeSubscriber failing = subscriber();
+        byte[] suspension = event("suspension");
+        assertThatThrownBy(() -> failing.evictFor(SUBJECT, suspension)).isInstanceOf(IllegalStateException.class);
 
         verify(sockets).closeProjectUnavailable(PROJECT);
     }

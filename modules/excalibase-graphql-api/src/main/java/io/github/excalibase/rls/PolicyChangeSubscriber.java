@@ -375,7 +375,7 @@ public class PolicyChangeSubscriber {
                 return Reach.ROUTINE;
             }
             return CREDENTIAL_KIND.equals(kind.asText()) ? Reach.STANDING : Reach.UNAVAILABLE;
-        } catch (IOException e) {
+        } catch (IOException _) {
             return Reach.UNAVAILABLE;
         }
     }

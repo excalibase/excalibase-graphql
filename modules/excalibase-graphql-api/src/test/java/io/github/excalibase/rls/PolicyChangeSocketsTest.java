@@ -91,7 +91,8 @@ class PolicyChangeSocketsTest {
     void aFailingEvictorClosesTheSockets() {
         org.mockito.Mockito.doThrow(new IllegalStateException("evictor")).when(evictor).evict(PROJECT);
 
-        assertThatThrownBy(() -> subscriber().evictFor(SUBJECT, PERMISSION_EVENT)).isInstanceOf(IllegalStateException.class);
+        PolicyChangeSubscriber failing = subscriber();
+        assertThatThrownBy(() -> failing.evictFor(SUBJECT, PERMISSION_EVENT)).isInstanceOf(IllegalStateException.class);
 
         verify(permissions).evict(PROJECT);
         verify(sockets).closeForPermissionChange(PROJECT);
