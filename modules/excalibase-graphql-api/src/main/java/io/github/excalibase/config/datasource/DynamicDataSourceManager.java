@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -62,7 +63,7 @@ public class DynamicDataSourceManager {
   private final Duration statusTtl;
   private final Map<String, Checked> checks = new ConcurrentHashMap<>();
   private final Map<String, ReentrantLock> checkLocks = new ConcurrentHashMap<>();
-  private volatile Consumer<String> unavailableListener = projectId -> { };
+  private final AtomicReference<Consumer<String>> unavailableListener = new AtomicReference<>(projectId -> { });
   // Raised by a NATS reconnect: every check made before it is due again, whatever its age.
   private final AtomicLong recheckGeneration = new AtomicLong();
 
@@ -169,7 +170,7 @@ public class DynamicDataSourceManager {
    * (open sockets are fed by change-data-capture, which never asks the vault) must stop too.
    */
   public void onProjectUnavailable(Consumer<String> listener) {
-    this.unavailableListener = listener;
+    unavailableListener.set(listener);
   }
 
   int checkLockCount() {
@@ -202,7 +203,7 @@ public class DynamicDataSourceManager {
         fresh = vaultService.fetchCredentials(orgSlug, projectId);
       } catch (UnknownProjectException | ProjectPausedException | ProjectWithoutDatabaseException answer) {
         evictNow(projectId);
-        unavailableListener.accept(projectId);
+        unavailableListener.get().accept(projectId);
         throw answer;
       } catch (RuntimeException unreachable) {
         return keepWhileUnreachable(projectId, held, last, unreachable);

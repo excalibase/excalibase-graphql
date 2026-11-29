@@ -66,7 +66,7 @@ class OpenSocketStatusSweeperTest {
         }
     }
 
-    private WsSession openSocket(String project) throws Exception {
+    private WsSession openSocket(String project) {
         WsSession session = mock(WsSession.class);
         when(session.getId()).thenReturn("s-" + System.nanoTime());
         when(session.isOpen()).thenReturn(true);

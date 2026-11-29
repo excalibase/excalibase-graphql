@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit;
  * so a suspension whose event was lost would leave a subscription streaming until its token expires. Runs on a
  * fixed delay and after a NATS reconnect; an unreachable vault closes nothing.
  */
-public class OpenSocketStatusSweeper implements AutoCloseable {
+public class OpenSocketStatusSweeper {
 
     private static final Logger log = LoggerFactory.getLogger(OpenSocketStatusSweeper.class);
 
@@ -74,8 +74,4 @@ public class OpenSocketStatusSweeper implements AutoCloseable {
         }
     }
 
-    @Override
-    public void close() {
-        executor.shutdownNow();
-    }
 }
