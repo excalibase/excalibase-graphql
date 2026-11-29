@@ -44,6 +44,7 @@ public class PolicyChangeSubscriber {
 
     private final List<ProjectCacheEvictor> evictors;
     private final List<ProjectCacheEvictor> standingEvictors;
+    private final List<ProjectCacheEvictor> closeAtOnceEvictors;
     private final PermissionVersions permissionVersions;
     private final ProjectSockets sockets;
     private final NatsSettings settings;
@@ -52,12 +53,28 @@ public class PolicyChangeSubscriber {
 
     /**
      * The changes that leave a project's standing alone: they reshape what it is allowed to see, not whether it is
-     * served. Every other kind (a suspension, a credential rotation, one this build has never heard of, a payload
-     * that cannot be read) also evicts what the engine holds to serve the project at all: its database pool, its
+     * served. Every other kind also evicts what the engine holds to serve the project at all: its database pool, its
      * credentials, its refusals. Evicting too much costs one read; evicting too little keeps a suspended project
-     * serving for as long as thirty minutes (EXC-845).
+     * serving until its next status check, at most a minute later (EXC-845).
+     *
+     * <p>The {@code project} kind (a project created, renamed or deleted) is routine on purpose: it changes nothing
+     * the engine's pool is built from, and a project that is gone or suspended is found by the pool's status check
+     * (the vault answers 404), never by this event.
      */
     private static final Set<String> ROUTINE_KINDS = Set.of("permission", "function", "project", "schema");
+
+    /** A rotated credential: the pool built from the old one is retired with the grace period, the sockets stay. */
+    private static final String CREDENTIAL_KIND = "credential";
+
+    /** How far a change reaches. */
+    private enum Reach {
+        /** Only what a project may see changed. */
+        ROUTINE,
+        /** What serves the project changed, but it is still served: pools retire gracefully, sockets stay. */
+        STANDING,
+        /** A suspension, or a kind this build cannot judge: pools close at once and every socket closes. */
+        UNAVAILABLE
+    }
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -120,13 +137,22 @@ public class PolicyChangeSubscriber {
     }
 
     /**
+     * @param closeAtOnceEvictors the pool holders that close at once, run first, only for a suspension or a kind that
+     *                            cannot be judged; a rotated credential leaves them to the standing holders' grace
      * @param standingEvictors holders of what the engine keeps to serve a project at all, evicted before the others
      *                         when the project's standing changes (see {@link #ROUTINE_KINDS})
      */
     public PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, List<ProjectCacheEvictor> standingEvictors,
                                   PermissionVersions permissionVersions, ProjectSockets sockets,
                                   NatsSettings settings, Runnable catchUp) {
-        this(evictors, standingEvictors, permissionVersions, sockets, settings,
+        this(evictors, standingEvictors, List.of(), permissionVersions, sockets, settings, catchUp);
+    }
+
+    public PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, List<ProjectCacheEvictor> standingEvictors,
+                                  List<ProjectCacheEvictor> closeAtOnceEvictors,
+                                  PermissionVersions permissionVersions, ProjectSockets sockets,
+                                  NatsSettings settings, Runnable catchUp) {
+        this(evictors, standingEvictors, closeAtOnceEvictors, permissionVersions, sockets, settings,
                 new Wiring(Nats::connect, RETRY_INTERVAL, catchUp));
     }
 
@@ -138,8 +164,16 @@ public class PolicyChangeSubscriber {
     PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, List<ProjectCacheEvictor> standingEvictors,
                            PermissionVersions permissionVersions, ProjectSockets sockets,
                            NatsSettings settings, Wiring wiring) {
+        this(evictors, standingEvictors, List.of(), permissionVersions, sockets, settings, wiring);
+    }
+
+    PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, List<ProjectCacheEvictor> standingEvictors,
+                           List<ProjectCacheEvictor> closeAtOnceEvictors,
+                           PermissionVersions permissionVersions, ProjectSockets sockets,
+                           NatsSettings settings, Wiring wiring) {
         this.wiring = wiring;
         this.standingEvictors = List.copyOf(standingEvictors);
+        this.closeAtOnceEvictors = List.copyOf(closeAtOnceEvictors);
         this.evictors = List.copyOf(evictors);
         this.permissionVersions = permissionVersions;
         this.sockets = sockets;
@@ -304,30 +338,41 @@ public class PolicyChangeSubscriber {
             log.warn("Ignoring policy-change on malformed subject: {}", subject);
             return;
         }
-        boolean standing = standingChanged(payload);
+        Reach reach = reachOf(payload);
         log.info("Policy change for project {} - evicting cached policies and engines{}", projectId,
-                standing ? " and what serves the project" : "");
+                reach == Reach.ROUTINE ? "" : " and what serves the project");
         boolean watched = sockets != null && sockets.hasSockets(projectId);
-        RuntimeException failure = standing ? evictEach(standingEvictors, projectId, null) : null;
+        RuntimeException failure = reach == Reach.UNAVAILABLE ? evictEach(closeAtOnceEvictors, projectId, null) : null;
+        failure = reach == Reach.ROUTINE ? failure : evictEach(standingEvictors, projectId, failure);
         failure = evictEach(evictors, projectId, failure);
         if (watched) {
-            settleSockets(projectId, failure != null);
+            if (reach == Reach.UNAVAILABLE) {
+                sockets.closeProjectUnavailable(projectId);
+            } else {
+                settleSockets(projectId, failure != null);
+            }
         }
         if (failure != null) {
             throw failure;
         }
     }
 
-    /** True unless the payload names one of the {@link #ROUTINE_KINDS}: a kind that cannot be read counts as a change. */
-    private static boolean standingChanged(byte[] payload) {
+    /** Routine for a {@link #ROUTINE_KINDS} kind, standing for a credential, and unavailable for anything else, an unreadable kind included. */
+    private static Reach reachOf(byte[] payload) {
         if (payload == null || payload.length == 0) {
-            return true;
+            return Reach.UNAVAILABLE;
         }
         try {
             JsonNode kind = JSON.readTree(payload).get("kind");
-            return kind == null || !kind.isTextual() || !ROUTINE_KINDS.contains(kind.asText());
+            if (kind == null || !kind.isTextual()) {
+                return Reach.UNAVAILABLE;
+            }
+            if (ROUTINE_KINDS.contains(kind.asText())) {
+                return Reach.ROUTINE;
+            }
+            return CREDENTIAL_KIND.equals(kind.asText()) ? Reach.STANDING : Reach.UNAVAILABLE;
         } catch (IOException e) {
-            return true;
+            return Reach.UNAVAILABLE;
         }
     }
 

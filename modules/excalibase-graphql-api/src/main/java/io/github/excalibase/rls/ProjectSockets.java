@@ -15,4 +15,11 @@ public interface ProjectSockets {
 
     /** Closes the project's sockets so their clients subscribe again under the current permissions. */
     void closeForPermissionChange(String projectId);
+
+    /**
+     * Closes the project's sockets because it is no longer served (its owner was suspended, or the standing change
+     * is one this build does not know): a stream that keeps running would go on delivering rows of a project that
+     * every new request is refused for (EXC-845).
+     */
+    void closeProjectUnavailable(String projectId);
 }

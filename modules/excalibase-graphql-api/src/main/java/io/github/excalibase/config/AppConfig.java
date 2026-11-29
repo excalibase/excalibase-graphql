@@ -340,7 +340,8 @@ public class AppConfig {
     /**
      * Invalidates a project's cached permissions and engines on a NATS {@code policies.{id}.changed} signal. A change
      * to its standing (a suspension, a rotated credential) also drops what serves the project at all: its database
-     * pool and credentials, the vault's refusal, its browser origins (EXC-845).
+     * pool and credentials, the vault's refusal, its browser origins (EXC-845). A suspension closes the pool at once;
+     * a rotated credential retires it with the grace period.
      */
     @Context
     @Bean(preDestroy = "stop")
@@ -359,19 +360,23 @@ public class AppConfig {
             @Value("${app.nats.inbox-prefix:}") String natsInboxPrefix) {
         permissionProvider.onChange(webSockets::permissionsAre);
         List<ProjectCacheEvictor> standing = new ArrayList<>();
+        List<ProjectCacheEvictor> closeAtOnce = new ArrayList<>();
         if (dataSourceManager != null) {
             standing.add(dataSourceManager::evict);
+            closeAtOnce.add(dataSourceManager::evictNow);
         }
         standing.add(unknownProjects::forget);
         standing.add(corsSource::evict);
         PolicyChangeSubscriber subscriber = new PolicyChangeSubscriber(List.of(permissionProvider, schemaManager::evict),
-                List.copyOf(standing), new PermissionVersions(permissionProvider), webSockets,
+                List.copyOf(standing), List.copyOf(closeAtOnce), new PermissionVersions(permissionProvider), webSockets,
                 new PolicyChangeSubscriber.NatsSettings(natsEnabled, natsUrl, natsUsername, natsPassword, natsInboxPrefix),
                 () -> {
                     permissionProvider.evictAll();
                     schemaManager.evictAll();
+                    // Pools stay open: a lost connection may have missed a suspension, and the next request for
+                    // each project asks the vault, which refuses a suspended one and keeps a project that did not change.
                     if (dataSourceManager != null) {
-                        dataSourceManager.evictAll();
+                        dataSourceManager.recheckAll();
                     }
                     unknownProjects.clear();
                     corsSource.evictAll();

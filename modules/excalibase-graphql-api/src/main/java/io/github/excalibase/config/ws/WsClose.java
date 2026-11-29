@@ -15,6 +15,8 @@ final class WsClose {
     static final CloseStatus SLOW_CONSUMER = new CloseStatus(4429, "slow_consumer");
     /** The project's permissions changed: reconnect to subscribe under the new ones. */
     static final CloseStatus PERMISSIONS_CHANGED = new CloseStatus(1012, "permissions_changed");
+    /** The project is no longer served (suspended): its change streams stop, and a reconnect is refused. */
+    static final CloseStatus PROJECT_UNAVAILABLE = new CloseStatus(4503, "project_unavailable");
     /** Too many sockets for this client or this project. */
     static final CloseStatus LIMIT = new CloseStatus(1013, "websocket_limit");
 

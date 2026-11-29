@@ -1,5 +1,6 @@
 package io.github.excalibase.rls;
 
+import io.github.excalibase.permissions.PermissionVersions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -11,12 +12,15 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import java.util.OptionalLong;
 
 /**
  * EXC-845: a suspended project's database pool, its credentials and its refusals are held for as long as thirty
@@ -32,8 +36,13 @@ class PolicyChangeStandingTest {
     private final ProjectCacheEvictor routine = mock(ProjectCacheEvictor.class);
     private final ProjectCacheEvictor standing = mock(ProjectCacheEvictor.class);
 
+    private final ProjectCacheEvictor closeAtOnce = mock(ProjectCacheEvictor.class);
+    private final ProjectSockets sockets = mock(ProjectSockets.class);
+
+    private final PermissionVersions versions = mock(PermissionVersions.class);
+
     private PolicyChangeSubscriber subscriber() {
-        return new PolicyChangeSubscriber(List.of(routine), List.of(standing), null, null,
+        return new PolicyChangeSubscriber(List.of(routine), List.of(standing), List.of(closeAtOnce), versions, sockets,
                 new PolicyChangeSubscriber.NatsSettings(false, BUS, "", "", ""), () -> { });
     }
 
@@ -103,5 +112,95 @@ class PolicyChangeStandingTest {
         assertThatThrownBy(() -> subscriber().evictFor(SUBJECT, event("suspension")))
                 .isInstanceOf(IllegalStateException.class);
         verify(routine).evict(PROJECT);
+    }
+
+    @Test
+    @DisplayName("a suspension closes the pool at once, then the standing holders, then the routine ones")
+    void suspension_closesThePoolAtOnceFirst() {
+        subscriber().evictFor(SUBJECT, event("suspension"));
+
+        InOrder order = inOrder(closeAtOnce, standing, routine);
+        order.verify(closeAtOnce).evict(PROJECT);
+        order.verify(standing).evict(PROJECT);
+        order.verify(routine).evict(PROJECT);
+    }
+
+    @Test
+    @DisplayName("a credential rotation retires the pool with the grace period: nothing closes at once")
+    void credential_doesNotCloseAtOnce() {
+        subscriber().evictFor(SUBJECT, event("credential"));
+
+        verify(standing).evict(PROJECT);
+        verify(closeAtOnce, never()).evict(any());
+    }
+
+    @ParameterizedTest(name = "{0} does not close the pool at once")
+    @ValueSource(strings = {"permission", "function", "project", "schema"})
+    void routineKinds_doNotCloseAtOnce(String kind) {
+        subscriber().evictFor(SUBJECT, event(kind));
+
+        verify(closeAtOnce, never()).evict(any());
+    }
+
+    @ParameterizedTest(name = "[{0}] closes the pool at once: a kind that cannot be judged is treated as a suspension")
+    @ValueSource(strings = {"{\"kind\":\"something-new\"}", "{}", "not json", "", "[]", "{\"kind\":null}", "{\"kind\":7}"})
+    void anUnknownKind_closesAtOnce(String payload) {
+        subscriber().evictFor(SUBJECT, payload.getBytes(StandardCharsets.UTF_8));
+
+        verify(closeAtOnce).evict(PROJECT);
+    }
+
+    @Test
+    @DisplayName("an open socket of a suspended project is closed as unavailable, never settled against its permissions")
+    void suspension_closesTheProjectsSockets() {
+        when(sockets.hasSockets(PROJECT)).thenReturn(true);
+
+        subscriber().evictFor(SUBJECT, event("suspension"));
+
+        verify(sockets).closeProjectUnavailable(PROJECT);
+        verify(sockets, never()).permissionsAre(any(), anyLong());
+        verify(sockets, never()).closeForPermissionChange(any());
+    }
+
+    @Test
+    @DisplayName("a suspension closes the sockets even when a holder failed to evict")
+    void suspension_closesTheSocketsEvenWhenAHolderFails() {
+        when(sockets.hasSockets(PROJECT)).thenReturn(true);
+        doThrow(new IllegalStateException("pool will not close")).when(closeAtOnce).evict(PROJECT);
+
+        assertThatThrownBy(() -> subscriber().evictFor(SUBJECT, event("suspension"))).isInstanceOf(IllegalStateException.class);
+
+        verify(sockets).closeProjectUnavailable(PROJECT);
+    }
+
+    @Test
+    @DisplayName("an unreadable kind closes the sockets")
+    void anUnreadableKind_closesTheSockets() {
+        when(sockets.hasSockets(PROJECT)).thenReturn(true);
+
+        subscriber().evictFor(SUBJECT, "not json".getBytes(StandardCharsets.UTF_8));
+
+        verify(sockets).closeProjectUnavailable(PROJECT);
+    }
+
+    @Test
+    @DisplayName("a project nobody is connected to closes nothing")
+    void noSockets_closesNothing() {
+        subscriber().evictFor(SUBJECT, event("suspension"));
+
+        verify(sockets, never()).closeProjectUnavailable(any());
+    }
+
+    @Test
+    @DisplayName("a credential rotation keeps the sockets open")
+    void credential_keepsTheSockets() {
+        when(sockets.hasSockets(PROJECT)).thenReturn(true);
+
+        when(versions.current(PROJECT)).thenReturn(OptionalLong.of(3));
+
+        subscriber().evictFor(SUBJECT, event("credential"));
+
+        verify(sockets, never()).closeProjectUnavailable(any());
+        verify(sockets).permissionsAre(PROJECT, 3);
     }
 }

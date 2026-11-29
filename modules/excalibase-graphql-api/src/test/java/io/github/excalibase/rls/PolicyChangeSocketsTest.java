@@ -17,6 +17,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import java.nio.charset.StandardCharsets;
 
 /**
  * A policy-change event always drops the cached permissions, then tells the project's sockets which permission
@@ -24,6 +25,9 @@ import static org.mockito.Mockito.when;
  * every statement, and a plain INSERT must not kick every realtime client of the project.
  */
 class PolicyChangeSocketsTest {
+
+    private static final byte[] PERMISSION_EVENT =
+            "{\"kind\":\"permission\"}".getBytes(StandardCharsets.UTF_8);
 
     private static final String PROJECT = "proj-abc";
     private static final String SUBJECT = "policies.proj-abc.changed";
@@ -54,7 +58,7 @@ class PolicyChangeSocketsTest {
     void socketsAreToldTheCurrentVersion() {
         when(permissions.permissionsFor(PROJECT)).thenReturn(document(8));
 
-        subscriber().evictFor(SUBJECT);
+        subscriber().evictFor(SUBJECT, PERMISSION_EVENT);
 
         verify(permissions).evict(PROJECT);
         verify(sockets).permissionsAre(PROJECT, 8);
@@ -66,7 +70,7 @@ class PolicyChangeSocketsTest {
     void unreadablePermissionsCloseTheSockets() {
         when(permissions.permissionsFor(PROJECT)).thenThrow(new PermissionsUnavailableException("down"));
 
-        subscriber().evictFor(SUBJECT);
+        subscriber().evictFor(SUBJECT, PERMISSION_EVENT);
 
         verify(sockets).closeForPermissionChange(PROJECT);
         verify(sockets, never()).permissionsAre(any(), anyLong());
@@ -77,7 +81,7 @@ class PolicyChangeSocketsTest {
     void unexpectedErrorClosesTheSockets() {
         when(permissions.permissionsFor(PROJECT)).thenThrow(new IllegalStateException("boom"));
 
-        subscriber().evictFor(SUBJECT);
+        subscriber().evictFor(SUBJECT, PERMISSION_EVENT);
 
         verify(sockets).closeForPermissionChange(PROJECT);
     }
@@ -87,7 +91,7 @@ class PolicyChangeSocketsTest {
     void aFailingEvictorClosesTheSockets() {
         org.mockito.Mockito.doThrow(new IllegalStateException("evictor")).when(evictor).evict(PROJECT);
 
-        assertThatThrownBy(() -> subscriber().evictFor(SUBJECT)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> subscriber().evictFor(SUBJECT, PERMISSION_EVENT)).isInstanceOf(IllegalStateException.class);
 
         verify(permissions).evict(PROJECT);
         verify(sockets).closeForPermissionChange(PROJECT);
@@ -99,7 +103,7 @@ class PolicyChangeSocketsTest {
     void noSocketsNoRead() {
         when(sockets.hasSockets(PROJECT)).thenReturn(false);
 
-        subscriber().evictFor(SUBJECT);
+        subscriber().evictFor(SUBJECT, PERMISSION_EVENT);
 
         verify(permissions, never()).permissionsFor(any());
         verify(sockets, never()).closeForPermissionChange(any());

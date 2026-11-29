@@ -248,15 +248,25 @@ public class WsRuntime implements ProjectSockets {
     /** A project's permissions changed: its sockets close so clients subscribe again under the new ones. */
     @Override
     public void closeForPermissionChange(String projectId) {
+        closeEverySocketOf(projectId, WsClose.PERMISSIONS_CHANGED);
+    }
+
+    /** A project stopped being served: its sockets close, on both WebSocket endpoints, and nothing resubscribes. */
+    @Override
+    public void closeProjectUnavailable(String projectId) {
+        closeEverySocketOf(projectId, WsClose.PROJECT_UNAVAILABLE);
+    }
+
+    private void closeEverySocketOf(String projectId, CloseStatus status) {
         announcedVersions.remove(projectId);
         generationOf(projectId).incrementAndGet();
         Set<WsSession> sessions = sessionsByProject.get(projectId);
         if (sessions == null) {
             return;
         }
-        log.info("Closing {} WebSocket sessions of project {}: permissions changed", sessions.size(), projectId);
+        log.info("Closing {} WebSocket sessions of project {}: {}", sessions.size(), projectId, status.reason());
         for (WsSession session : Set.copyOf(sessions)) {
-            close(session, WsClose.PERMISSIONS_CHANGED);
+            close(session, status);
         }
     }
 

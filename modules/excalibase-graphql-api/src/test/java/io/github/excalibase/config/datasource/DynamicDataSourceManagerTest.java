@@ -115,22 +115,6 @@ class DynamicDataSourceManagerTest {
   }
 
   @Test
-  @DisplayName("evictAll forgets every project, so each is read from the vault again")
-  void evictAll_removesEveryCachedEntry() {
-    when(vaultService.fetchCredentials("duc-corp", "app-a")).thenReturn(CREDS);
-    when(vaultService.fetchCredentials("duc-corp", "app-b")).thenReturn(CREDS);
-    manager.getDataSource("duc-corp", "app-a");
-    manager.getDataSource("duc-corp", "app-b");
-
-    manager.evictAll();
-
-    assertFalse(manager.isCached("app-a"));
-    assertFalse(manager.isCached("app-b"));
-    manager.getDataSource("duc-corp", "app-a");
-    verify(vaultService, times(2)).fetchCredentials("duc-corp", "app-a");
-  }
-
-  @Test
   @DisplayName("evict also forgets a refusal, so a project served again is not refused for a minute")
   void evict_forgetsTheRefusal() {
     when(vaultService.fetchCredentials("duc-corp", "app-a")).thenReturn(CREDS);

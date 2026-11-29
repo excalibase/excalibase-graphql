@@ -21,7 +21,9 @@ import java.util.function.ObjLongConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 
@@ -90,9 +92,23 @@ class PermissionEvictionWiringTest {
 
         subscriber.evictFor(SUBJECT, "{\"kind\":\"suspension\"}".getBytes(StandardCharsets.UTF_8));
 
+        verify(dataSources).evictNow(PROJECT);
         verify(dataSources).evict(PROJECT);
         verify(unknown).forget(PROJECT);
         verify(cors).evict(PROJECT);
+    }
+
+    @Test
+    void policyChange_aCredentialRotationRetiresThePoolWithTheGraceNotAtOnce() {
+        DynamicDataSourceManager dataSources = mock(DynamicDataSourceManager.class);
+        PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(mock(PermissionProvider.class),
+                mock(GraphqlSchemaManager.class), mock(WsRuntime.class), dataSources, mock(UnknownProjectCache.class),
+                mock(ProjectCorsConfigurationSource.class), false, BUS, "", "", "");
+
+        subscriber.evictFor(SUBJECT, "{\"kind\":\"credential\"}".getBytes(StandardCharsets.UTF_8));
+
+        verify(dataSources).evict(PROJECT);
+        verify(dataSources, never()).evictNow(PROJECT);
     }
 
     @Test
@@ -110,7 +126,7 @@ class PermissionEvictionWiringTest {
     }
 
     @Test
-    void policyChange_aReconnectDropsEverythingHeldForEveryProject() throws ReflectiveOperationException {
+    void policyChange_aReconnectMarksEveryProjectForACheckAndClosesNoPool() throws ReflectiveOperationException {
         PermissionProvider permissions = mock(PermissionProvider.class);
         GraphqlSchemaManager schemas = mock(GraphqlSchemaManager.class);
         DynamicDataSourceManager dataSources = mock(DynamicDataSourceManager.class);
@@ -126,7 +142,9 @@ class PermissionEvictionWiringTest {
 
         verify(permissions).evictAll();
         verify(schemas).evictAll();
-        verify(dataSources).evictAll();
+        verify(dataSources).recheckAll();
+        verify(dataSources, never()).evictNow(any());
+        verify(dataSources, never()).evict(any());
         verify(unknown).clear();
         verify(cors).evictAll();
     }
