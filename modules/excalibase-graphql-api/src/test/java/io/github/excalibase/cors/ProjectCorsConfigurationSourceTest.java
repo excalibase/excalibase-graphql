@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.MutableHttpRequest;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -138,5 +139,42 @@ class ProjectCorsConfigurationSourceTest {
         assertThat(config.exposedHeaders()).contains("Content-Range", "Location");
         assertThat(config.allowedHeaders()).contains("*");
         assertThat(config.maxAgeSeconds()).isEqualTo(3600L);
+    }
+
+    @Test
+    @DisplayName("evicting a project reaches the provider, and so does evicting every project")
+    void evictionsReachTheProvider() {
+        List<String> evicted = new ArrayList<>();
+        ProjectCorsProvider provider = new ProjectCorsProvider() {
+            @Override
+            public List<String> originsFor(String projectId) {
+                return List.of(ORIGIN_A);
+            }
+
+            @Override
+            public void evict(String projectId) {
+                evicted.add(projectId);
+            }
+
+            @Override
+            public void evictAll() {
+                evicted.add("*");
+            }
+        };
+        ProjectCorsConfigurationSource source = new ProjectCorsConfigurationSource(provider, GLOBAL);
+
+        source.evict(PROJECT);
+        source.evictAll();
+
+        assertThat(evicted).containsExactly(PROJECT, "*");
+    }
+
+    @Test
+    @DisplayName("with no provider there is nothing to evict, and nothing fails")
+    void evictionWithoutAProviderIsANoOp() {
+        ProjectCorsConfigurationSource source = new ProjectCorsConfigurationSource(null, GLOBAL);
+
+        source.evict(PROJECT);
+        source.evictAll();
     }
 }

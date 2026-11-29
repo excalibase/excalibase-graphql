@@ -2,6 +2,8 @@ package io.github.excalibase.rls;
 
 import io.github.excalibase.nats.NatsOptionsFactory;
 import io.github.excalibase.permissions.PermissionVersions;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.nats.client.Connection;
 import io.nats.client.ConnectionListener;
 import io.nats.client.Dispatcher;
@@ -15,6 +17,7 @@ import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -40,11 +43,23 @@ public class PolicyChangeSubscriber {
     static final String SUBJECT = "policies.*.changed";
 
     private final List<ProjectCacheEvictor> evictors;
+    private final List<ProjectCacheEvictor> standingEvictors;
     private final PermissionVersions permissionVersions;
     private final ProjectSockets sockets;
     private final NatsSettings settings;
 
     private static final Duration RETRY_INTERVAL = Duration.ofSeconds(5);
+
+    /**
+     * The changes that leave a project's standing alone: they reshape what it is allowed to see, not whether it is
+     * served. Every other kind (a suspension, a credential rotation, one this build has never heard of, a payload
+     * that cannot be read) also evicts what the engine holds to serve the project at all: its database pool, its
+     * credentials, its refusals. Evicting too much costs one read; evicting too little keeps a suspended project
+     * serving for as long as thirty minutes (EXC-845).
+     */
+    private static final Set<String> ROUTINE_KINDS = Set.of("permission", "function", "project", "schema");
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** Opens the connection; a seam so a test can stand in for a NATS that is down. */
     @FunctionalInterface
@@ -101,12 +116,30 @@ public class PolicyChangeSubscriber {
      */
     public PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, PermissionVersions permissionVersions,
                                   ProjectSockets sockets, NatsSettings settings, Runnable catchUp) {
-        this(evictors, permissionVersions, sockets, settings, new Wiring(Nats::connect, RETRY_INTERVAL, catchUp));
+        this(evictors, List.of(), permissionVersions, sockets, settings, catchUp);
+    }
+
+    /**
+     * @param standingEvictors holders of what the engine keeps to serve a project at all, evicted before the others
+     *                         when the project's standing changes (see {@link #ROUTINE_KINDS})
+     */
+    public PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, List<ProjectCacheEvictor> standingEvictors,
+                                  PermissionVersions permissionVersions, ProjectSockets sockets,
+                                  NatsSettings settings, Runnable catchUp) {
+        this(evictors, standingEvictors, permissionVersions, sockets, settings,
+                new Wiring(Nats::connect, RETRY_INTERVAL, catchUp));
     }
 
     PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, PermissionVersions permissionVersions,
                            ProjectSockets sockets, NatsSettings settings, Wiring wiring) {
+        this(evictors, List.of(), permissionVersions, sockets, settings, wiring);
+    }
+
+    PolicyChangeSubscriber(List<ProjectCacheEvictor> evictors, List<ProjectCacheEvictor> standingEvictors,
+                           PermissionVersions permissionVersions, ProjectSockets sockets,
+                           NatsSettings settings, Wiring wiring) {
         this.wiring = wiring;
+        this.standingEvictors = List.copyOf(standingEvictors);
         this.evictors = List.copyOf(evictors);
         this.permissionVersions = permissionVersions;
         this.sockets = sockets;
@@ -247,7 +280,7 @@ public class PolicyChangeSubscriber {
 
     private void handleMessage(Message msg) {
         try {
-            evictFor(msg.getSubject());
+            evictFor(msg.getSubject(), msg.getData());
         } catch (Exception e) {
             // Never let a bad message kill the dispatcher; TTL still converges.
             log.error("Failed to process policy-change message: subject={}", msg.getSubject(), e);
@@ -261,14 +294,22 @@ public class PolicyChangeSubscriber {
      * (TTL catches up), acting on a malformed one is not.
      */
     public void evictFor(String subject) {
+        evictFor(subject, null);
+    }
+
+    /** As {@link #evictFor(String)}, the kind in {@code payload} deciding whether the standing holders go too. */
+    public void evictFor(String subject, byte[] payload) {
         String projectId = parseProjectId(subject);
         if (projectId == null) {
             log.warn("Ignoring policy-change on malformed subject: {}", subject);
             return;
         }
-        log.info("Policy change for project {} - evicting cached policies and engines", projectId);
+        boolean standing = standingChanged(payload);
+        log.info("Policy change for project {} - evicting cached policies and engines{}", projectId,
+                standing ? " and what serves the project" : "");
         boolean watched = sockets != null && sockets.hasSockets(projectId);
-        RuntimeException failure = evictAll(projectId);
+        RuntimeException failure = standing ? evictEach(standingEvictors, projectId, null) : null;
+        failure = evictEach(evictors, projectId, failure);
         if (watched) {
             settleSockets(projectId, failure != null);
         }
@@ -277,17 +318,30 @@ public class PolicyChangeSubscriber {
         }
     }
 
+    /** True unless the payload names one of the {@link #ROUTINE_KINDS}: a kind that cannot be read counts as a change. */
+    private static boolean standingChanged(byte[] payload) {
+        if (payload == null || payload.length == 0) {
+            return true;
+        }
+        try {
+            JsonNode kind = JSON.readTree(payload).get("kind");
+            return kind == null || !kind.isTextual() || !ROUTINE_KINDS.contains(kind.asText());
+        } catch (IOException e) {
+            return true;
+        }
+    }
+
     /** Every holder is asked even if one fails; the first failure is returned. */
-    private RuntimeException evictAll(String projectId) {
-        RuntimeException failure = null;
-        for (ProjectCacheEvictor evictor : evictors) {
+    private static RuntimeException evictEach(List<ProjectCacheEvictor> holders, String projectId, RuntimeException failure) {
+        RuntimeException first = failure;
+        for (ProjectCacheEvictor evictor : holders) {
             try {
                 evictor.evict(projectId);
             } catch (RuntimeException e) {
-                failure = failure == null ? e : failure;
+                first = first == null ? e : first;
             }
         }
-        return failure;
+        return first;
     }
 
     /**

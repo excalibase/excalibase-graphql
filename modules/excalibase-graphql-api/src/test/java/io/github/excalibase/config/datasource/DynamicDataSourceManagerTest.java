@@ -115,6 +115,42 @@ class DynamicDataSourceManagerTest {
   }
 
   @Test
+  @DisplayName("evictAll forgets every project, so each is read from the vault again")
+  void evictAll_removesEveryCachedEntry() {
+    when(vaultService.fetchCredentials("duc-corp", "app-a")).thenReturn(CREDS);
+    when(vaultService.fetchCredentials("duc-corp", "app-b")).thenReturn(CREDS);
+    manager.getDataSource("duc-corp", "app-a");
+    manager.getDataSource("duc-corp", "app-b");
+
+    manager.evictAll();
+
+    assertFalse(manager.isCached("app-a"));
+    assertFalse(manager.isCached("app-b"));
+    manager.getDataSource("duc-corp", "app-a");
+    verify(vaultService, times(2)).fetchCredentials("duc-corp", "app-a");
+  }
+
+  @Test
+  @DisplayName("evict also forgets a refusal, so a project served again is not refused for a minute")
+  void evict_forgetsTheRefusal() {
+    when(vaultService.fetchCredentials("duc-corp", "app-a")).thenReturn(CREDS);
+    AtomicInteger checks = new AtomicInteger();
+    DynamicDataSourceManager refusing = new DynamicDataSourceManager(vaultService, creds -> mockDataSource,
+        Duration.ofMinutes(30), Duration.ofSeconds(90), type -> {
+          if (checks.incrementAndGet() == 1) {
+            throw new IllegalArgumentException("engine not carried by this build");
+          }
+        });
+    assertThrows(TenantEngineNotServedException.class, () -> refusing.getDataSource("duc-corp", "app-a"));
+    assertThrows(TenantEngineNotServedException.class, () -> refusing.getDataSource("duc-corp", "app-a"));
+    assertEquals(1, checks.get(), "the refusal is remembered");
+
+    refusing.evict("app-a");
+
+    assertNotNull(refusing.getDataSource("duc-corp", "app-a"));
+  }
+
+  @Test
   @DisplayName("getDataSource keys cache by projectId alone (globally unique opaque ref)")
   void getDataSource_keysCacheByProjectIdOnly() {
     when(vaultService.fetchCredentials("org-x", "proj-y")).thenReturn(CREDS);

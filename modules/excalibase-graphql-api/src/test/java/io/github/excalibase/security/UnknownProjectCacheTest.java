@@ -100,4 +100,29 @@ class UnknownProjectCacheTest {
         assertThatThrownBy(() -> new UnknownProjectCache(10, Duration.ZERO, () -> 0L))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    @DisplayName("forgetting a project lets the next request ask the vault again, before the TTL")
+    void forget_dropsOneProjectsMissing() {
+        UnknownProjectCache cache = cache(100);
+        cache.recordMissing("proj-a");
+        cache.recordMissing("proj-b");
+
+        cache.forget("proj-a");
+
+        assertThat(cache.isKnownMissing("proj-a")).isFalse();
+        assertThat(cache.isKnownMissing("proj-b")).isTrue();
+    }
+
+    @Test
+    @DisplayName("clearing forgets every project")
+    void clear_dropsEveryMissing() {
+        UnknownProjectCache cache = cache(100);
+        cache.recordMissing("proj-a");
+        cache.recordMissing("proj-b");
+
+        cache.clear();
+
+        assertThat(cache.size()).isZero();
+    }
 }

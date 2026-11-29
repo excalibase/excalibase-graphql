@@ -29,6 +29,7 @@ import io.github.excalibase.metadata.UrlSettings;
 import io.github.excalibase.permissions.PermissionProvider;
 import io.github.excalibase.permissions.ProvisioningPermissionProvider;
 import io.github.excalibase.rls.PolicyChangeSubscriber;
+import io.github.excalibase.rls.ProjectCacheEvictor;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.security.JwtService;
 import io.github.excalibase.security.ClientLookups;
@@ -57,6 +58,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -335,7 +337,11 @@ public class AppConfig {
         return new NoPermissionSource();
     }
 
-    /** Invalidates a project's cached permissions and engines on a NATS {@code policies.{id}.changed} signal. */
+    /**
+     * Invalidates a project's cached permissions and engines on a NATS {@code policies.{id}.changed} signal. A change
+     * to its standing (a suspension, a rotated credential) also drops what serves the project at all: its database
+     * pool and credentials, the vault's refusal, its browser origins (EXC-845).
+     */
     @Context
     @Bean(preDestroy = "stop")
     @Requires(property = "app.security.jwt-enabled", pattern = JwtEnabledSetting.ON_PATTERN)
@@ -343,18 +349,32 @@ public class AppConfig {
             PermissionProvider permissionProvider,
             GraphqlSchemaManager schemaManager,
             WsRuntime webSockets,
+            @Nullable DynamicDataSourceManager dataSourceManager,
+            UnknownProjectCache unknownProjects,
+            ProjectCorsConfigurationSource corsSource,
             @Value("${app.nats.enabled:false}") boolean natsEnabled,
             @Value("${app.nats.url:nats://localhost:4222}") String natsUrl,
             @Value("${app.nats.username:}") String natsUsername,
             @Value("${app.nats.password:}") String natsPassword,
             @Value("${app.nats.inbox-prefix:}") String natsInboxPrefix) {
         permissionProvider.onChange(webSockets::permissionsAre);
+        List<ProjectCacheEvictor> standing = new ArrayList<>();
+        if (dataSourceManager != null) {
+            standing.add(dataSourceManager::evict);
+        }
+        standing.add(unknownProjects::forget);
+        standing.add(corsSource::evict);
         PolicyChangeSubscriber subscriber = new PolicyChangeSubscriber(List.of(permissionProvider, schemaManager::evict),
-                new PermissionVersions(permissionProvider), webSockets,
+                List.copyOf(standing), new PermissionVersions(permissionProvider), webSockets,
                 new PolicyChangeSubscriber.NatsSettings(natsEnabled, natsUrl, natsUsername, natsPassword, natsInboxPrefix),
                 () -> {
                     permissionProvider.evictAll();
                     schemaManager.evictAll();
+                    if (dataSourceManager != null) {
+                        dataSourceManager.evictAll();
+                    }
+                    unknownProjects.clear();
+                    corsSource.evictAll();
                 });
         subscriber.start();   // Micronaut runs no @PostConstruct on a factory-built bean
         return subscriber;
@@ -382,17 +402,22 @@ public class AppConfig {
                 new TenantDataSourceFactory(sslMode, poolSize, Duration.ofSeconds(readTimeoutSeconds)), ttlMinutes);
     }
 
+    /** The projects the vault recently answered 404 for; a change to a project's standing forgets it. */
+    @Singleton
+    UnknownProjectCache unknownProjectCache(
+            @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int unknownMaxEntries,
+            @Value("${app.security.multi-tenant.unknown-project-cache.ttl-seconds:30}") long unknownTtlSeconds) {
+        return new UnknownProjectCache(unknownMaxEntries, Duration.ofSeconds(unknownTtlSeconds), System::currentTimeMillis);
+    }
+
     @Singleton
     KnownProjects knownProjects(
             @Value("${app.project-id:}") String projectId,
             @Value("${app.security.multi-tenant.provisioning-url:}") String tenantProvisioningUrl,
             @Nullable DynamicDataSourceManager dataSourceManager,
-            @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int unknownMaxEntries,
-            @Value("${app.security.multi-tenant.unknown-project-cache.ttl-seconds:30}") long unknownTtlSeconds,
+            UnknownProjectCache unknown,
             @Value("${app.security.multi-tenant.lookup-rate-per-second:50}") int lookupsPerSecond,
             @Value("${app.security.multi-tenant.lookup-rate-per-client:10}") int lookupsPerClient) {
-        UnknownProjectCache unknown = new UnknownProjectCache(unknownMaxEntries,
-                Duration.ofSeconds(unknownTtlSeconds), System::currentTimeMillis);
         return KnownProjects.forDeployment(projectId, tenantProvisioningUrl, dataSourceManager, unknown,
                 LookupLimiter.perSecond(lookupsPerSecond), ClientLookups.perSecond(lookupsPerClient, CLIENTS_HELD));
     }

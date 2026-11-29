@@ -140,11 +140,22 @@ public class DynamicDataSourceManager {
     }
   }
 
+  /**
+   * Forgets a project's pool and its refusal: the pool is closed at once, and the next request reads the vault again.
+   * A suspended project's vault read answers 404, so it is refused then (EXC-845).
+   */
   public void evict(String cacheKey) {
+    refusals.remove(cacheKey);
     TenantDatabase removed = cache.remove(cacheKey);
     if (removed != null && removed.dataSource() instanceof HikariDataSource hikari) {
       close(hikari, "evicted_datasource");
     }
+  }
+
+  /** As {@link #evict}, for every project; the pools leave through the grace period, not under a running query. */
+  public void evictAll() {
+    refusals.clear();
+    cache.removeIf(key -> true);
   }
 
   static Duration maxPoolAge(int ttlMinutes) {

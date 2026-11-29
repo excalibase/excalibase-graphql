@@ -147,6 +147,18 @@ class ProvisioningProjectCorsProviderTest {
     }
 
     @Test
+    @DisplayName("evictAll drops every project's list, and a project provisioning now refuses is not served from the last copy")
+    void evictAllDropsEveryList() {
+        ProvisioningProjectCorsProvider p = provider(60_000);
+        p.originsFor(PROJECT);
+        responseStatus = 404;
+
+        p.evictAll();
+
+        assertThatThrownBy(() -> p.originsFor(PROJECT)).isInstanceOf(CorsOriginsFetchException.class);
+    }
+
+    @Test
     @DisplayName("fail-closed: provisioning down + nothing cached → throws (never an empty or wildcard list)")
     void failsClosedWhenDownAndNoCache() {
         responseStatus = 503;
