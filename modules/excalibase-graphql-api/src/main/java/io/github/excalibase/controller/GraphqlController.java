@@ -270,7 +270,8 @@ public class GraphqlController {
         return Reply.ok(body);
     }
 
-    private static boolean isMutation(Document document) {
+    /** Whether any operation of the document writes. */
+    public static boolean isMutation(Document document) {
         return document.getDefinitionsOfType(OperationDefinition.class).stream()
                 .anyMatch(operation -> operation.getOperation() == OperationDefinition.Operation.MUTATION);
     }

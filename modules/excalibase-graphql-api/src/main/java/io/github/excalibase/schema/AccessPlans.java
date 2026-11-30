@@ -7,6 +7,7 @@ import io.github.excalibase.security.Principal;
 
 import io.micronaut.core.propagation.MutablePropagatedContext;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Where the request filter and the realtime handlers get a role's access plan. They see the plan and
@@ -20,6 +21,14 @@ public interface AccessPlans {
      * it runs, and nothing outlives the request.
      */
     AccessPlan planFor(Principal principal, MutablePropagatedContext request);
+
+    /**
+     * The roles a viewer may be shown the project as: {@code anon} and each role the permission document names,
+     * sorted, never {@code service}.
+     *
+     * @throws io.github.excalibase.permissions.PermissionsUnavailableException the document cannot be read
+     */
+    Set<String> viewableRoles(String projectId);
 
     /**
      * What a realtime subscription on {@code subscriptionKey} ({@code schema_table}, or a bare table in
