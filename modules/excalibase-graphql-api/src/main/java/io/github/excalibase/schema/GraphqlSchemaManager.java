@@ -43,6 +43,7 @@ import io.micronaut.core.propagation.PropagatedContext;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -433,6 +434,19 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
      */
     Reflection reflect(String orgSlug, String projectId) {
         return dataSourceManager != null ? reflectTenant(orgSlug, projectId) : defaultReflection.get();
+    }
+
+    @Override
+    public Set<String> viewableRoles(String projectId) {
+        Set<String> roles = new TreeSet<>();
+        roles.add(Principal.ANON);
+        if (permissionsSourced()) {
+            PermissionSet document = permissionProvider.permissionsFor(projectId);
+            document.tables().forEach(rule -> roles.add(rule.role()));
+            document.functionPermissions().forEach(grant -> roles.add(grant.role()));
+        }
+        roles.removeIf(role -> !Principal.isValidRoleName(role) || Principal.SERVICE.equals(role));
+        return roles;
     }
 
     @Override

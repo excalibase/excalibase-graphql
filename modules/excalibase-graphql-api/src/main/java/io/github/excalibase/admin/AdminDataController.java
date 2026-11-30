@@ -10,7 +10,6 @@ import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.RequestGuard;
 import io.github.excalibase.controller.GraphqlController;
 import io.github.excalibase.http.AdminPortFilter;
-import io.github.excalibase.permissions.PermissionProvider;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.schema.SchemaUnavailableException;
@@ -67,17 +66,14 @@ public class AdminDataController {
     private final KnownProjects knownProjects;
     private final ParsedQueries parsedQueries;
     private final JwtEnabledSetting jwt;
-    private final PermissionProvider permissions;
 
     public AdminDataController(GraphqlController graphql, AccessPlans accessPlans, KnownProjects knownProjects,
-                               ParsedQueries parsedQueries, JwtEnabledSetting jwt,
-                               @Nullable PermissionProvider permissions) {
+                               ParsedQueries parsedQueries, JwtEnabledSetting jwt) {
         this.graphql = graphql;
         this.accessPlans = accessPlans;
         this.knownProjects = knownProjects;
         this.parsedQueries = parsedQueries;
         this.jwt = jwt;
-        this.permissions = permissions;
     }
 
     /** The roles a viewer may pick, from the permission document. */
@@ -88,7 +84,7 @@ public class AdminDataController {
             return refusal;
         }
         try {
-            return HttpResponse.ok(Map.of("roles", AdminDataRoles.viewable(permissions, projectId).stream()
+            return HttpResponse.ok(Map.of("roles", accessPlans.viewableRoles(projectId).stream()
                     .map(role -> Map.of("name", role)).toList()));
         } catch (PermissionsUnavailableException _) {
             return permissionsUnavailable();
@@ -149,7 +145,7 @@ public class AdminDataController {
         if (!jwt.enabled()) {
             throw new ViewAsRefused(HttpStatus.CONFLICT, "Viewing as a role needs permissions enforced", "view_as_unavailable");
         }
-        Set<String> allowed = AdminDataRoles.viewable(permissions, projectId);
+        Set<String> allowed = accessPlans.viewableRoles(projectId);
         if (!allowed.contains(viewAs)) {
             throw new ViewAsRefused(HttpStatus.FORBIDDEN, "Not a role of this project", "role_not_allowed");
         }
