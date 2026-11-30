@@ -62,7 +62,7 @@ check_container_image() {
 }
 
 start() {
-  local map; map="$(cat /proc/sys/vm/max_map_count)"
+  local map; map="$(cat "${PRESONAR_MAP_COUNT_FILE:-/proc/sys/vm/max_map_count}")"
   if [ "$map" -lt 262144 ]; then
     echo "sonar-local: vm.max_map_count is $map, SonarQube needs 262144 (resets on reboot):" >&2
     echo "  sudo sysctl -w vm.max_map_count=262144    # persistent: /etc/sysctl.d/99-sonarqube.conf" >&2
