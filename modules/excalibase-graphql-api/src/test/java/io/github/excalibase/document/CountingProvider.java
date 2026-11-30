@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /** A document database that keeps no data and counts its engines, so a test can see one replaced and closed. */
 public final class CountingProvider implements QueryEngineProvider {
@@ -17,6 +18,8 @@ public final class CountingProvider implements QueryEngineProvider {
     public static final AtomicBoolean HEALTHY = new AtomicBoolean(true);
     public static final AtomicInteger INSTANTIATED = new AtomicInteger();
     static final AtomicInteger BUILT = new AtomicInteger();
+    /** Who the most recent request ran as, as the engine saw it. */
+    public static final AtomicReference<UserContext> LAST_CALLER = new AtomicReference<>();
 
     /** A ServiceLoader scan builds one of these, so the count shows whether a caller scans. */
     public CountingProvider() {
@@ -35,6 +38,7 @@ public final class CountingProvider implements QueryEngineProvider {
         return new QueryEngine() {
             @Override
             public Map<String, Object> execute(String query, Map<String, Object> variables, UserContext caller) {
+                LAST_CALLER.set(caller);
                 return Map.of("data", Map.of());
             }
 

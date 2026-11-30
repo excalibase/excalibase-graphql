@@ -31,9 +31,10 @@ import java.util.HashSet;
 final class GraphqlSchemas {
 
     static final String QUERY = "Query";
+    static final String MUTATION = "Mutation";
     static final String SORT_DIRECTION = "SortDirection";
     private static final Set<String> RESERVED = Set.of(QUERY, SORT_DIRECTION, "String", "Int", "Float", "Boolean", "ID",
-            "Long", "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter");
+            "Long", MUTATION, "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter");
 
     private final Catalog catalog;
     private final MongoCapabilities capabilities;
@@ -54,13 +55,35 @@ final class GraphqlSchemas {
         return def.name() + "ById";
     }
 
+    static String createField(CollectionDef def) {
+        return "create" + typeName(def);
+    }
+
+    static String updateField(CollectionDef def) {
+        return "update" + typeName(def);
+    }
+
+    static String deleteField(CollectionDef def) {
+        return "delete" + typeName(def);
+    }
+
+    /** Types every collection's schema shares: one filter type per field kind, and the sort direction. */
+    private record SharedTypes(Map<FieldKind, GraphQLInputObjectType> filters, GraphQLEnumType direction) {
+    }
+
+    /** The fetchers each root field is served by; the schema decides which of them a caller gets. */
+    record Fetchers(DataFetcher<?> list, DataFetcher<?> byId, DataFetcher<?> create, DataFetcher<?> update,
+                    DataFetcher<?> delete) {
+    }
+
     private void checkNames() {
         Set<String> taken = new HashSet<>(RESERVED);
         Set<String> roots = new HashSet<>();
         for (CollectionDef def : catalog.all()) {
             String type = typeName(def);
             boolean clash = !taken.add(type) || !taken.add(type + "Where") || !taken.add(type + "OrderBy")
-                    || !taken.add(type + "Field") || !roots.add(def.name()) || !roots.add(byIdField(def));
+                    || !taken.add(type + "Field") || !taken.add(type + "CreateInput") || !taken.add(type + "UpdateInput")
+                    || !taken.add(type + "_InsertResult") || !roots.add(def.name()) || !roots.add(byIdField(def));
             if (clash) {
                 throw new IllegalStateException("Collection \"" + def.name() + "\" has a name that collides with another "
                         + "collection or a built-in GraphQL name");
@@ -68,28 +91,107 @@ final class GraphqlSchemas {
         }
     }
 
-    GraphQLSchema build(MaskView view, DataFetcher<?> listFetcher, DataFetcher<?> byIdFetcher) {
+    GraphQLSchema build(MaskView view, Fetchers fetchers) {
         GraphQLCodeRegistry.Builder registry = GraphQLCodeRegistry.newCodeRegistry();
         GraphQLObjectType.Builder query = GraphQLObjectType.newObject().name(QUERY);
-        Map<FieldKind, GraphQLInputObjectType> filters = new EnumMap<>(FieldKind.class);
-        GraphQLEnumType direction = GraphQLEnumType.newEnum().name(SORT_DIRECTION).value("ASC").value("DESC").build();
+        GraphQLObjectType.Builder mutation = GraphQLObjectType.newObject().name(MUTATION);
+        SharedTypes shared = new SharedTypes(new EnumMap<>(FieldKind.class),
+                GraphQLEnumType.newEnum().name(SORT_DIRECTION).value("ASC").value("DESC").build());
+        boolean anyQuery = false;
+        boolean anyMutation = false;
 
         for (CollectionDef def : catalog.all()) {
-            GraphQLObjectType object = objectType(def, view);
-            GraphQLInputObjectType where = whereType(def, view, filters);
-            GraphQLInputObjectType orderBy = orderByType(def, view, direction);
-            query.field(GraphQLFieldDefinition.newFieldDefinition().name(def.name())
-                    .type(GraphQLNonNull.nonNull(GraphQLList.list(GraphQLNonNull.nonNull(object))))
-                    .argument(GraphQLArgument.newArgument().name("where").type(where))
-                    .argument(GraphQLArgument.newArgument().name("orderBy").type(GraphQLList.list(GraphQLNonNull.nonNull(orderBy))))
-                    .argument(GraphQLArgument.newArgument().name("limit").type(Scalars.GraphQLInt).defaultValueProgrammatic(maxRows))
-                    .argument(GraphQLArgument.newArgument().name("offset").type(Scalars.GraphQLInt).defaultValueProgrammatic(0)));
-            query.field(GraphQLFieldDefinition.newFieldDefinition().name(byIdField(def)).type(object)
-                    .argument(GraphQLArgument.newArgument().name("id").type(GraphQLNonNull.nonNull(Scalars.GraphQLID))));
-            registry.dataFetcher(FieldCoordinates.coordinates(QUERY, def.name()), listFetcher);
-            registry.dataFetcher(FieldCoordinates.coordinates(QUERY, byIdField(def)), byIdFetcher);
+            Access access = view.access(def);
+            GraphQLObjectType object = access.read() ? objectType(def, view) : null;
+            if (access.read()) {
+                addReads(def, view, object, shared, query, registry, fetchers);
+                anyQuery = true;
+            }
+            anyMutation |= addWrites(def, view, object, mutation, registry, fetchers);
         }
-        return GraphQLSchema.newSchema().query(query.build()).codeRegistry(registry.build()).build();
+        if (!anyQuery) {
+            // a schema needs a root field, and this caller may read nothing: say so rather than name a collection
+            query.field(GraphQLFieldDefinition.newFieldDefinition().name("_noReadableCollections").type(Scalars.GraphQLBoolean));
+            DataFetcher<Boolean> placeholder = env -> Boolean.TRUE;
+            registry.dataFetcher(FieldCoordinates.coordinates(QUERY, "_noReadableCollections"), placeholder);
+        }
+        GraphQLSchema.Builder schema = GraphQLSchema.newSchema().query(query.build());
+        if (anyMutation) {
+            schema.mutation(mutation.build());
+        }
+        return schema.codeRegistry(registry.build()).build();
+    }
+
+    private void addReads(CollectionDef def, MaskView view, GraphQLObjectType object, SharedTypes shared,
+                          GraphQLObjectType.Builder query, GraphQLCodeRegistry.Builder registry, Fetchers fetchers) {
+        GraphQLInputObjectType where = whereType(def, view, shared.filters());
+        GraphQLInputObjectType orderBy = orderByType(def, view, shared.direction());
+        query.field(GraphQLFieldDefinition.newFieldDefinition().name(def.name())
+                .type(GraphQLNonNull.nonNull(GraphQLList.list(GraphQLNonNull.nonNull(object))))
+                .argument(GraphQLArgument.newArgument().name("where").type(where))
+                .argument(GraphQLArgument.newArgument().name("orderBy").type(GraphQLList.list(GraphQLNonNull.nonNull(orderBy))))
+                .argument(GraphQLArgument.newArgument().name("limit").type(Scalars.GraphQLInt).defaultValueProgrammatic(maxRows))
+                .argument(GraphQLArgument.newArgument().name("offset").type(Scalars.GraphQLInt).defaultValueProgrammatic(0)));
+        query.field(GraphQLFieldDefinition.newFieldDefinition().name(byIdField(def)).type(object)
+                .argument(GraphQLArgument.newArgument().name("id").type(GraphQLNonNull.nonNull(Scalars.GraphQLID))));
+        registry.dataFetcher(FieldCoordinates.coordinates(QUERY, def.name()), fetchers.list());
+        registry.dataFetcher(FieldCoordinates.coordinates(QUERY, byIdField(def)), fetchers.byId());
+    }
+
+    /**
+     * The mutation fields of one collection for one caller. A write field exists only with the grant for it, so a
+     * caller cannot even name an operation it does not hold. A role that may insert but not read gets a count
+     * back, never the type of the rows it cannot see.
+     */
+    private boolean addWrites(CollectionDef def, MaskView view, GraphQLObjectType object, GraphQLObjectType.Builder mutation,
+                              GraphQLCodeRegistry.Builder registry, Fetchers fetchers) {
+        Access access = view.access(def);
+        boolean any = false;
+        if (access.insert().isPresent()) {
+            GraphQLOutputType result = object != null ? object : insertResult(def);
+            GraphQLFieldDefinition.Builder field = GraphQLFieldDefinition.newFieldDefinition().name(createField(def)).type(result);
+            GraphQLInputObjectType input = writeInput(def, typeName(def) + "CreateInput", access.insert().get());
+            if (input != null) {
+                field.argument(GraphQLArgument.newArgument().name("input").type(GraphQLNonNull.nonNull(input)));
+            }
+            mutation.field(field);
+            registry.dataFetcher(FieldCoordinates.coordinates(MUTATION, createField(def)), fetchers.create());
+            any = true;
+        }
+        GraphQLInputObjectType update = access.update().map(grant -> writeInput(def, typeName(def) + "UpdateInput", grant)).orElse(null);
+        if (update != null) {
+            mutation.field(GraphQLFieldDefinition.newFieldDefinition().name(updateField(def)).type(object)
+                    .argument(GraphQLArgument.newArgument().name("id").type(GraphQLNonNull.nonNull(Scalars.GraphQLID)))
+                    .argument(GraphQLArgument.newArgument().name("input").type(GraphQLNonNull.nonNull(update))));
+            registry.dataFetcher(FieldCoordinates.coordinates(MUTATION, updateField(def)), fetchers.update());
+            any = true;
+        }
+        if (access.delete().isPresent()) {
+            mutation.field(GraphQLFieldDefinition.newFieldDefinition().name(deleteField(def)).type(object)
+                    .argument(GraphQLArgument.newArgument().name("id").type(GraphQLNonNull.nonNull(Scalars.GraphQLID))));
+            registry.dataFetcher(FieldCoordinates.coordinates(MUTATION, deleteField(def)), fetchers.delete());
+            any = true;
+        }
+        return any;
+    }
+
+    private static GraphQLObjectType insertResult(CollectionDef def) {
+        return GraphQLObjectType.newObject().name(typeName(def) + "_InsertResult")
+                .field(GraphQLFieldDefinition.newFieldDefinition().name("affected_rows")
+                        .type(GraphQLNonNull.nonNull(Scalars.GraphQLInt)))
+                .build();
+    }
+
+    /** The fields a role may send: its granted columns minus the ones the engine presets; null when none is left. */
+    private static GraphQLInputObjectType writeInput(CollectionDef def, String name, WriteGrant grant) {
+        GraphQLInputObjectType.Builder input = GraphQLInputObjectType.newInputObject().name(name);
+        boolean any = false;
+        for (String field : grant.settable()) {
+            input.field(GraphQLInputObjectField.newInputObjectField().name(field)
+                    .type(CollectionDef.ID_FIELD.equals(field) ? Scalars.GraphQLID : inputType(def.kindOf(field))));
+            any = true;
+        }
+        return any ? input.build() : null;
     }
 
     private static GraphQLObjectType objectType(CollectionDef def, MaskView view) {

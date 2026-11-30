@@ -19,8 +19,6 @@ import io.github.excalibase.rls.Policy;
 import io.github.excalibase.rls.PolicyEffect;
 import io.github.excalibase.rls.Rule;
 import io.github.excalibase.rls.RuleOperator;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -41,13 +39,11 @@ import java.util.Set;
  */
 final class PermissionTranslator {
 
-    private static final Logger log = LoggerFactory.getLogger(PermissionTranslator.class);
-
     private static final String ID = CollectionDef.ID_FIELD;
-    private static final String CLAIM_OPEN = "{{";
-    private static final String CLAIM_CLOSE = "}}";
+    static final String CLAIM_OPEN = "{{";
+    static final String CLAIM_CLOSE = "}}";
     private static final String LIST_VALUE = "a list value on \"";
-    private static final String PERMISSION_ON = "Permission on \"";
+    static final String PERMISSION_ON = "Permission on \"";
 
     private static final Map<ComparisonOperator, RuleOperator> OPERATORS = Map.of(
             ComparisonOperator.EQ, RuleOperator.EQ, ComparisonOperator.NEQ, RuleOperator.NEQ,
@@ -56,8 +52,11 @@ final class PermissionTranslator {
             ComparisonOperator.IN, RuleOperator.IN, ComparisonOperator.NIN, RuleOperator.NOT_IN,
             ComparisonOperator.LIKE, RuleOperator.LIKE, ComparisonOperator.NLIKE, RuleOperator.NOT_LIKE);
 
-    /** What the plugin enforces: row rules and the column rules that hide what a role's column list leaves out. */
-    record Translation(List<Policy> policies, List<ColumnPolicy> columnPolicies) {
+    /**
+     * What the plugin enforces: row rules (reads, and the filters that choose the documents an update or delete may
+     * touch), the column rules that hide what a role's column list leaves out, and the write grants with their checks.
+     */
+    record Translation(List<Policy> policies, List<ColumnPolicy> columnPolicies, WriteRules writes) {
         Translation {
             policies = List.copyOf(policies);
             columnPolicies = List.copyOf(columnPolicies);
@@ -75,25 +74,20 @@ final class PermissionTranslator {
         List<Policy> policies = new ArrayList<>();
         List<ColumnPolicy> columns = new ArrayList<>();
         Set<String> readable = new LinkedHashSet<>();
-        int ignoredWrites = 0;
+        WriteTranslation writes = new WriteTranslation();
         for (TablePermissions table : document.tables()) {
             CollectionDef def = collection(table.table(), database, catalog);
-            if (table.insert().isPresent() || table.update().isPresent() || table.delete().isPresent()) {
-                ignoredWrites++;
-            }
             if (table.select().isPresent()) {
                 addSelect(def, table, table.select().get(), policies, columns, readable);
             }
+            writes.add(def, table, policies);
         }
         for (CollectionDef def : catalog.all()) {
             if (!readable.contains(def.name())) {
                 policies.add(matchNothing(def));
             }
         }
-        if (ignoredWrites > 0) {
-            log.warn("MongoDB is read-only in this release: {} insert/update/delete permission(s) grant nothing", ignoredWrites);
-        }
-        return new Translation(policies, columns);
+        return new Translation(policies, columns, writes.rules());
     }
 
     private static CollectionDef collection(String table, String database, Catalog catalog) {
@@ -148,10 +142,10 @@ final class PermissionTranslator {
     }
 
     /** A flat group of comparisons and how they combine; null when the role matches nothing at all ({@code _or: []}). */
-    private record Shape(LogicOperator logic, List<ColumnCompare> compares) {
+    record Shape(LogicOperator logic, List<ColumnCompare> compares) {
     }
 
-    private static Shape shape(BoolExp filter, String where) {
+    static Shape shape(BoolExp filter, String where) {
         return switch (filter) {
             case BoolExp.True _ -> new Shape(LogicOperator.AND, List.of());
             case ColumnCompare compare -> new Shape(LogicOperator.AND, List.of(compare));
@@ -177,13 +171,13 @@ final class PermissionTranslator {
         return compares;
     }
 
-    private static Rule rule(CollectionDef def, ColumnCompare compare, String where) {
+    static Rule rule(CollectionDef def, ColumnCompare compare, String where) {
         String field = CollectionDef.MONGO_ID.equals(compare.column()) ? ID : compare.column();
         if (!def.declares(field)) {
             throw refuse(where, "column \"" + compare.column() + "\" is not declared on " + def.name());
         }
         FieldKind kind = def.kindOf(field);
-        FieldType type = ruleType(kind);
+        FieldType type = kind.ruleType();
         ComparisonOperator operator = compare.operator();
         if (operator == ComparisonOperator.IS_NULL) {
             boolean wantsNull = booleanLiteral(compare, where, field);
@@ -237,7 +231,7 @@ final class PermissionTranslator {
     }
 
     /** The literal as the text the rule model parses, only when its JSON type is the declared one. */
-    private static String scalar(FieldKind kind, String field, Object literal, String where) {
+    static String scalar(FieldKind kind, String field, Object literal, String where) {
         if (literal == null) {
             throw refuse(where, "a null literal on \"" + field + "\" never matches: use _is_null");
         }
@@ -261,30 +255,26 @@ final class PermissionTranslator {
         return literal instanceof BigDecimal number && number.stripTrailingZeros().scale() <= 0;
     }
 
-    private static FieldType ruleType(FieldKind kind) {
-        return switch (kind) {
-            case STRING, OBJECT_ID -> FieldType.STRING;
-            case INT -> FieldType.INTEGER;
-            case LONG -> FieldType.LONG;
-            case DOUBLE -> FieldType.DOUBLE;
-            case BOOLEAN -> FieldType.BOOLEAN;
-            case DATETIME -> FieldType.DATETIME;
-        };
-    }
-
-    private static Rule isNotNull(String field) {
+    static Rule isNotNull(String field) {
         return new Rule(field, FieldType.STRING, RuleOperator.IS_NOT_NULL, null);
     }
 
-    /** Default deny: a collection no role may read is governed by a policy that no document satisfies. */
+    /** A role no caller can hold (role names are lowercase identifiers), so a policy assigned to it applies to nobody. */
+    private static final String NOBODY = "(nobody)";
+
+    /**
+     * Default deny: a collection no role may read is governed by a policy that no document satisfies, assigned to
+     * nobody. Governed, so that every request is filtered to nothing; assigned to nobody, so that no caller counts as
+     * holding a read permission and the collection stays out of every schema.
+     */
     private static Policy matchNothing(CollectionDef def) {
         return new Policy("deny-" + def.name(), "no select permission on " + def.name(), def.name(), PolicyEffect.ALLOW,
                 Set.of(Operation.SELECT), LogicOperator.AND, 0, true,
                 List.of(new Rule(ID, FieldType.STRING, RuleOperator.IS_NULL, null), isNotNull(ID)),
-                List.of(Assignment.all()));
+                List.of(Assignment.role(NOBODY)));
     }
 
-    private static IllegalStateException refuse(String where, String reason) {
+    static IllegalStateException refuse(String where, String reason) {
         return new IllegalStateException(where + reason);
     }
 }

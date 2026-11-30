@@ -10,16 +10,27 @@ import java.util.TreeSet;
 import io.github.excalibase.rls.UserContext;
 
 /** What one caller may see of every collection: the part of the schema that depends on column rules. */
-record MaskView(Map<String, MaskingPlan> plans) {
+record MaskView(Map<String, MaskingPlan> plans, Map<String, Access> access) {
 
     MaskView {
         plans = Map.copyOf(plans);
+        access = Map.copyOf(access);
     }
 
-    static MaskView of(Catalog catalog, ColumnSecurity columns, UserContext caller) {
+    /** The service role sees every declared field: no column rule applies to it. */
+    static MaskView of(Catalog catalog, ColumnSecurity columns, RowSecurity rows, WriteSecurity writes, UserContext caller) {
         Map<String, MaskingPlan> plans = new LinkedHashMap<>();
-        catalog.all().forEach(def -> plans.put(def.name(), columns.plan(def.name(), caller)));
-        return new MaskView(plans);
+        Map<String, Access> access = new LinkedHashMap<>();
+        catalog.all().forEach(def -> {
+            plans.put(def.name(), caller.bypassesPermissions() ? new MaskingPlan(Set.of(), Map.of(), Map.of())
+                    : columns.plan(def.name(), caller));
+            access.put(def.name(), Access.of(def, caller, rows, writes));
+        });
+        return new MaskView(plans, access);
+    }
+
+    Access access(CollectionDef def) {
+        return access.get(def.name());
     }
 
     /** Fields that may be selected: everything but what is hidden. */
@@ -52,7 +63,7 @@ record MaskView(Map<String, MaskingPlan> plans) {
         StringBuilder key = new StringBuilder();
         new TreeSet<>(plans.keySet()).forEach(name -> key.append(name).append(':')
                 .append(new TreeSet<>(plans.get(name).hidden())).append(new TreeSet<>(plans.get(name).masked().keySet()))
-                .append(';'));
+                .append(access.get(name).signature()).append(';'));
         return key.toString();
     }
 

@@ -174,13 +174,15 @@ class PermissionTranslatorTest {
     }
 
     @Test
-    void writePermissionsGrantNothingBecauseThereIsNoWriteSurface() {
+    void aDeletePermissionAloneLeavesTheCollectionUnreadable() {
         var write = new TablePermissions(ORDERS, USER, Optional.empty(), Optional.empty(), Optional.empty(),
                 Optional.of(new DeletePermission(BoolExp.TRUE)));
 
         var translation = translate(document(write));
 
-        assertThat(only(translation).rules()).extracting(Rule::operator).containsExactly(RuleOperator.IS_NULL, RuleOperator.IS_NOT_NULL);
+        assertThat(translation.policies()).filteredOn(policy -> policy.appliesTo(Operation.SELECT)).singleElement()
+                .satisfies(policy -> assertThat(policy.rules()).extracting(Rule::operator)
+                        .containsExactly(RuleOperator.IS_NULL, RuleOperator.IS_NOT_NULL));
     }
 
     // ---- refusals: what cannot be expressed exactly is refused at load, never weakened ----

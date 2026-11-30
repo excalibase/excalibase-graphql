@@ -169,14 +169,10 @@ public class GraphqlController {
         return answer;
     }
 
-    /** A document database's answer: its engine enforces the permission document itself, for every role. */
+    /** A document database's answer: its engine enforces the permission document itself; the service role it skips. */
     private HttpResponse<Object> documentAnswer(DocumentEngines engines, String projectId, Principal principal,
                                                 String query, Map<String, Object> variables) {
         Principal caller = principal == null ? Principal.anonymous() : principal;
-        if (caller.bypass()) {
-            return Reply.status(HttpStatus.FORBIDDEN).body(Map.of(ERRORS_KEY, List.of(PermissionErrors.graphqlError(
-                    "service_role_unsupported", "The service role is not served on this database yet"))));
-        }
         try {
             return Reply.ok(engines.execute(projectId, query, variables, caller));
         } catch (UnknownProjectException _) {

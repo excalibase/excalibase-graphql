@@ -17,7 +17,9 @@ import javax.net.ssl.SSLContext;
  * {@code uri}, {@code database}, {@code collections} (declared fields, see {@link Catalog}),
  * {@code policies} / {@code columnPolicies} (the shared rls-core models), {@code openCollections}
  * (names, or {@code "*"}, served without row rules), and the limits {@code maxRows},
- * {@code maxFields} and {@code maxTimeMs}, and an optional {@code sslContext} for a private CA.
+ * {@code maxFields} and {@code maxTimeMs}, and an optional {@code sslContext} for a private CA. Writes are granted only
+ * by {@code permissions}: hand-written policies govern reads and grant no insert, update or delete to any role. The
+ * service role is not judged by either source, so it can write under both.
  */
 public final class MongoQueryEngineProvider implements QueryEngineProvider {
 
@@ -43,9 +45,10 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
         PipelineRunner runner = new DriverPipelineRunner(uri, database,
                 number(settings, "maxTimeMs", DEFAULT_MAX_TIME_MS), sslContext(settings));
         try {
-            return new MongoQueryEngine(catalog, rows, columns, runner, MongoCapabilities.STANDARD,
-                    (int) number(settings, "maxRows", DEFAULT_MAX_ROWS),
-                    (int) number(settings, "maxFields", DEFAULT_MAX_FIELDS));
+            return new MongoQueryEngine(catalog, rows, columns, new WriteSecurity(catalog, rules.writes()), runner,
+                    MongoCapabilities.STANDARD, new MongoQueryEngine.Limits(
+                            (int) number(settings, "maxRows", DEFAULT_MAX_ROWS),
+                            (int) number(settings, "maxFields", DEFAULT_MAX_FIELDS)));
         } catch (RuntimeException e) {
             runner.close();
             throw e;
@@ -53,7 +56,7 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
     }
 
     /** The row and column rules to enforce, and the collections named open on purpose. */
-    private record Rules(List<Policy> policies, List<ColumnPolicy> columnPolicies, Set<String> open) {
+    private record Rules(List<Policy> policies, List<ColumnPolicy> columnPolicies, Set<String> open, WriteRules writes) {
     }
 
     /**
@@ -65,7 +68,7 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
         Object document = settings.get("permissions");
         if (document == null) {
             return new Rules(typed(settings, "policies", Policy.class), typed(settings, "columnPolicies", ColumnPolicy.class),
-                    openCollections(catalog, settings));
+                    openCollections(catalog, settings), WriteRules.NONE);
         }
         for (String own : List.of("policies", "columnPolicies", "openCollections")) {
             if (settings.get(own) != null) {
@@ -76,7 +79,7 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
             throw new IllegalStateException("Setting \"permissions\" must be a PermissionSet");
         }
         PermissionTranslator.Translation translation = PermissionTranslator.translate(permissions, database, catalog);
-        return new Rules(translation.policies(), translation.columnPolicies(), Set.of());
+        return new Rules(translation.policies(), translation.columnPolicies(), Set.of(), translation.writes());
     }
 
     /** Every collection is either governed by an ALLOW policy or named open: nothing is served by omission. */

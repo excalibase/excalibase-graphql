@@ -26,9 +26,11 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 import org.bson.types.Decimal128;
 import org.bson.types.ObjectId;
 
@@ -47,6 +49,8 @@ final class MongoQueryEngine implements QueryEngine {
     private final Catalog catalog;
     private final RowSecurity rows;
     private final ColumnSecurity columns;
+    private final WriteSecurity writes;
+    private final MongoWrites mutations;
     private final PipelineRunner runner;
     private final WhereCompiler where;
     private final GraphqlSchemas schemas;
@@ -54,21 +58,27 @@ final class MongoQueryEngine implements QueryEngine {
     private final int maxFields;
     private final Map<String, GraphQL> engines = new ConcurrentHashMap<>();
 
-    MongoQueryEngine(Catalog catalog, RowSecurity rows, ColumnSecurity columns, PipelineRunner runner,
-                     MongoCapabilities capabilities, int maxRows, int maxFields) {
+    /** What one request may ask for: rows in one list, and fields in one query. */
+    record Limits(int maxRows, int maxFields) {
+    }
+
+    MongoQueryEngine(Catalog catalog, RowSecurity rows, ColumnSecurity columns, WriteSecurity writes, PipelineRunner runner,
+                     MongoCapabilities capabilities, Limits limits) {
         this.catalog = catalog;
         this.rows = rows;
         this.columns = columns;
+        this.writes = writes;
+        this.mutations = new MongoWrites(rows, writes, runner);
         this.runner = runner;
         this.where = new WhereCompiler(capabilities);
-        this.schemas = new GraphqlSchemas(catalog, capabilities, maxRows);
-        this.maxRows = maxRows;
-        this.maxFields = maxFields;
+        this.schemas = new GraphqlSchemas(catalog, capabilities, limits.maxRows());
+        this.maxRows = limits.maxRows();
+        this.maxFields = limits.maxFields();
     }
 
     @Override
     public Map<String, Object> execute(String query, Map<String, Object> variables, UserContext caller) {
-        MaskView view = MaskView.of(catalog, columns, caller);
+        MaskView view = MaskView.of(catalog, columns, rows, writes, caller);
         ExecutionInput input = ExecutionInput.newExecutionInput()
                 .query(query)
                 .variables(variables == null ? Map.of() : variables)
@@ -93,7 +103,8 @@ final class MongoQueryEngine implements QueryEngine {
             engines.clear();
         }
         return engines.computeIfAbsent(view.key(), key -> GraphQL
-                .newGraphQL(schemas.build(view, this::list, this::byId))
+                .newGraphQL(schemas.build(view, new GraphqlSchemas.Fetchers(this::list, this::byId, this::create, this::update,
+                        this::delete)))
                 .defaultDataFetcherExceptionHandler(new SafeErrors())
                 .instrumentation(new ChainedInstrumentation(List.of(
                         new MaxQueryDepthInstrumentation(MAX_DEPTH),
@@ -120,6 +131,60 @@ final class MongoQueryEngine implements QueryEngine {
                 env.getArgument("id"), projection(def, view, env.getSelectionSet()));
         List<Document> found = runner.run(def.name(), stages);
         return found.isEmpty() ? null : row(def, found.getFirst(), env.getSelectionSet());
+    }
+
+    private Object create(DataFetchingEnvironment env) {
+        CollectionDef def = writeCollection(env, GraphqlSchemas::createField);
+        UserContext caller = env.getGraphQlContext().get(CALLER);
+        Object stored = mutations.insert(def, caller, input(env));
+        if (!env.getGraphQlContext().<MaskView>get(VIEW).access(def).read()) {
+            return Map.of("affected_rows", 1);
+        }
+        return readBack(def, caller, env, stored);
+    }
+
+    private Object update(DataFetchingEnvironment env) {
+        CollectionDef def = writeCollection(env, GraphqlSchemas::updateField);
+        UserContext caller = env.getGraphQlContext().get(CALLER);
+        Optional<Object> stored = mutations.update(def, caller, env.getArgument("id"), input(env));
+        return stored.isEmpty() ? null : readBack(def, caller, env, stored.get());
+    }
+
+    private Object delete(DataFetchingEnvironment env) {
+        CollectionDef def = writeCollection(env, GraphqlSchemas::deleteField);
+        UserContext caller = env.getGraphQlContext().get(CALLER);
+        MaskView view = env.getGraphQlContext().get(VIEW);
+        Projection projection = projection(def, view, env.getSelectionSet());
+        return mutations.delete(def, caller, env.getArgument("id")).map(doc -> row(def, shape(doc, projection), env.getSelectionSet()))
+                .orElse(null);
+    }
+
+    /** The written document as the caller's select permission shows it, or null when that filter does not reach it. */
+    private Object readBack(CollectionDef def, UserContext caller, DataFetchingEnvironment env, Object stored) {
+        MaskView view = env.getGraphQlContext().get(VIEW);
+        List<Document> stages = PipelineCompiler.byId(def, rows.filter(def.name(), caller, Operation.SELECT),
+                ValueCodec.formatId(stored), projection(def, view, env.getSelectionSet()));
+        List<Document> found = runner.run(def.name(), stages);
+        return found.isEmpty() ? null : row(def, found.getFirst(), env.getSelectionSet());
+    }
+
+    /** A removed document, cut down the way the read pipeline's projection cuts it: masked fields become null. */
+    private static Document shape(Document removed, Projection projection) {
+        Document shaped = new Document(CollectionDef.MONGO_ID, removed.get(CollectionDef.MONGO_ID));
+        projection.select().forEach(field -> shaped.put(CollectionDef.storedName(field), removed.get(CollectionDef.storedName(field))));
+        projection.nulled().forEach(field -> shaped.put(field, null));
+        return shaped;
+    }
+
+    private static Map<String, Object> input(DataFetchingEnvironment env) {
+        Map<String, Object> input = env.getArgument("input");
+        return input == null ? Map.of() : new LinkedHashMap<>(input);
+    }
+
+    private CollectionDef writeCollection(DataFetchingEnvironment env, Function<CollectionDef, String> fieldOf) {
+        String field = env.getField().getName();
+        return catalog.all().stream().filter(def -> fieldOf.apply(def).equals(field))
+                .findFirst().orElseThrow(() -> new IllegalStateException("No collection behind " + field));
     }
 
     /** An argument sent as an explicit null is the same as one left out. */
@@ -205,7 +270,11 @@ final class MongoQueryEngine implements QueryEngine {
             } else {
                 log.error("MongoDB request failed", cause);
             }
-            var error = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment()).message(message).build();
+            GraphqlErrorBuilder<?> builder = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment()).message(message);
+            if (cause instanceof PermissionCheckException) {
+                builder.extensions(Map.of("code", PermissionCheckException.CODE));
+            }
+            var error = builder.build();
             return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(error).build());
         }
     }

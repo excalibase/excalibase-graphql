@@ -1,0 +1,162 @@
+package io.github.excalibase.mongodb;
+
+import io.github.excalibase.rls.Operation;
+import io.github.excalibase.rls.UserContext;
+import org.bson.Document;
+import org.bson.types.ObjectId;
+
+import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Insert, update and delete of one document by id. Every write is gated twice: the caller needs a grant for the
+ * operation, and the document it chooses or leaves behind has to pass the permission's filter and check. Nothing a
+ * request carries becomes a MongoDB operator: field names must be settable columns of the grant, and every value
+ * passes through {@link ValueCodec}, so a value is only ever data.
+ *
+ * <p>A write is a single statement, because a standalone MongoDB has no transaction to roll back. An insert is
+ * checked before it is stored. An update reads the document through the caller's filter, judges the document it
+ * would become, and writes only if every declared field is still as it was read; a document changed in between is
+ * refused, never overwritten on a stale check.
+ */
+final class MongoWrites {
+
+    private final RowSecurity rows;
+    private final WriteSecurity security;
+    private final PipelineRunner runner;
+
+    MongoWrites(RowSecurity rows, WriteSecurity security, PipelineRunner runner) {
+        this.rows = rows;
+        this.security = security;
+        this.runner = runner;
+    }
+
+    /** @return the stored id of the new document */
+    Object insert(CollectionDef def, UserContext caller, Map<String, Object> input) {
+        WriteGrant grant = granted(def, caller, Operation.INSERT);
+        Map<String, Object> values = values(def, grant, input);
+        values.putAll(security.presets(def, grant, caller));
+        Object id = values.containsKey(CollectionDef.ID_FIELD) ? values.remove(CollectionDef.ID_FIELD) : generatedId(def);
+        Document document = new Document(CollectionDef.MONGO_ID, id);
+        values.forEach(document::put);
+        if (!security.insertAllowed(def, caller, image(def, document))) {
+            throw new PermissionCheckException();
+        }
+        runner.insertOne(def.name(), document);
+        return id;
+    }
+
+    /** @return the stored id when a document was updated, empty when the caller's filter reaches none */
+    Optional<Object> update(CollectionDef def, UserContext caller, String id, Map<String, Object> input) {
+        WriteGrant grant = granted(def, caller, Operation.UPDATE);
+        Map<String, Object> changes = values(def, grant, input);
+        changes.putAll(security.presets(def, grant, caller));
+        if (changes.isEmpty()) {
+            throw new RequestException("There is nothing to update: send at least one field the role may set");
+        }
+        Object stored = ValueCodec.parseId(def.idKind(), id);
+        Cond filter = rows.filter(def.name(), caller, Operation.UPDATE);
+        Projection all = new Projection(selectable(def), Set.of());
+        List<Document> found = runner.run(def.name(), PipelineCompiler.byId(def, filter, id, all));
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        Document before = found.getFirst();
+        Map<String, Object> after = image(def, before);
+        after.putAll(changes);
+        if (!security.updateAllowed(def, caller, after)) {
+            throw new PermissionCheckException();
+        }
+        Cond unchanged = Cond.and(List.of(filter, Cond.of(new Document(CollectionDef.MONGO_ID, stored)), asRead(def, before)));
+        if (runner.updateOne(def.name(), unchanged.doc(), new Document(changes)) == 0) {
+            throw new RequestException("The document changed while it was being updated: try again");
+        }
+        return Optional.of(stored);
+    }
+
+    /** @return the removed document, empty when the caller's filter reaches none */
+    Optional<Document> delete(CollectionDef def, UserContext caller, String id) {
+        granted(def, caller, Operation.DELETE);
+        Object stored = ValueCodec.parseId(def.idKind(), id);
+        Cond filter = Cond.and(List.of(rows.filter(def.name(), caller, Operation.DELETE),
+                Cond.of(new Document(CollectionDef.MONGO_ID, stored))));
+        return runner.deleteOne(def.name(), filter.doc());
+    }
+
+    private WriteGrant granted(CollectionDef def, UserContext caller, Operation operation) {
+        return security.grant(def, caller, operation).orElseThrow(() -> new RequestException(
+                "This role may not " + operation.name().toLowerCase(Locale.ROOT) + " " + def.name()));
+    }
+
+    /** The request's fields, typed as stored; a name outside the grant's settable columns is refused. */
+    private static Map<String, Object> values(CollectionDef def, WriteGrant grant, Map<String, Object> input) {
+        Set<String> settable = grant.settable();
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : input.entrySet()) {
+            String field = entry.getKey();
+            if (!settable.contains(field)) {
+                throw new RequestException("Unknown field \"" + field + "\" on " + def.name());
+            }
+            values.put(field, CollectionDef.ID_FIELD.equals(field) ? id(def, entry.getValue()) : ValueCodec.toBson(def.kindOf(field), entry.getValue(), field));
+        }
+        return values;
+    }
+
+    private static Object id(CollectionDef def, Object value) {
+        if (value instanceof String text) {
+            return ValueCodec.parseId(def.idKind(), text);
+        }
+        throw new RequestException("The id must be given as text");
+    }
+
+    private static Object generatedId(CollectionDef def) {
+        if (def.idKind() == FieldKind.OBJECT_ID) {
+            return new ObjectId();
+        }
+        throw new RequestException("The id is required: " + def.name() + " ids are " + def.idKind() + ", not generated");
+    }
+
+    private static Set<String> selectable(CollectionDef def) {
+        Set<String> fields = new LinkedHashSet<>(def.fields().keySet());
+        fields.add(CollectionDef.ID_FIELD);
+        return fields;
+    }
+
+    /** A condition that holds only while every declared field still has the value it was read with. Each value is wrapped
+     * in {@code $eq}, so a stored sub-document with {@code $} keys or an array is compared as a value, never read as operators. */
+    private static Cond asRead(CollectionDef def, Document before) {
+        return Cond.and(def.fields().keySet().stream()
+                .map(field -> Cond.of(new Document(field, new Document("$eq", before.get(field))))).toList());
+    }
+
+    /**
+     * The document as the checks judge it: every declared field, and null where the stored value is missing or
+     * is not of the declared kind, so a document that drifted from its declaration can never satisfy a check.
+     */
+    static Map<String, Object> image(CollectionDef def, Document document) {
+        Map<String, Object> image = new LinkedHashMap<>();
+        Object id = document.get(CollectionDef.MONGO_ID);
+        image.put(CollectionDef.ID_FIELD, id == null ? null : ValueCodec.formatId(id));
+        def.fields().forEach((field, kind) -> image.put(field, conform(kind, document.get(field))));
+        return image;
+    }
+
+    private static Object conform(FieldKind kind, Object value) {
+        return switch (kind) {
+            case STRING -> value instanceof String ? value : null;
+            case OBJECT_ID -> value instanceof ObjectId id ? id.toHexString() : null;
+            case INT -> value instanceof Integer ? value : null;
+            case LONG -> value instanceof Integer || value instanceof Long ? ((Number) value).longValue() : null;
+            case DOUBLE -> value instanceof Double || value instanceof Integer || value instanceof Long
+                    ? ((Number) value).doubleValue() : null;
+            case BOOLEAN -> value instanceof Boolean ? value : null;
+            case DATETIME -> value instanceof Instant ? value : null;
+        };
+    }
+}

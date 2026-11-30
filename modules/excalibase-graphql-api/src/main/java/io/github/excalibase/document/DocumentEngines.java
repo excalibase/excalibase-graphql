@@ -25,9 +25,10 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * The engine of a document database (MongoDB, DocumentDB), built from the permission document the project is served
  * under. A new document version builds a new engine and closes the old one, so a rule change takes effect on the
- * next request and a rule that cannot be enforced is refused, never skipped. There is no service-role bypass here:
- * the controller refuses the service role (403) before a request reaches the engine, and every other role is judged by
- * the document. The engine serves its own project only; a request for another one is refused.
+ * next request and a rule that cannot be enforced is refused, never skipped. Every role is judged by the document;
+ * the service role (a verified secret-key token, nothing else) is the one the engine does not judge, and it still
+ * reaches only the declared collections and fields. The engine serves its own project only; a request for another
+ * one is refused.
  */
 @Context
 @Requires(property = "app.database-type", pattern = "(?i)mongodb|documentdb")

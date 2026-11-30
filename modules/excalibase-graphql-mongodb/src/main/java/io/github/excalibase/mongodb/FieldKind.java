@@ -26,6 +26,18 @@ public enum FieldKind {
         return ruleTypes.contains(ruleType);
     }
 
+    /** The rule field type a value of this kind is declared with. */
+    public FieldType ruleType() {
+        return switch (this) {
+            case STRING, OBJECT_ID -> FieldType.STRING;
+            case INT -> FieldType.INTEGER;
+            case LONG -> FieldType.LONG;
+            case DOUBLE -> FieldType.DOUBLE;
+            case BOOLEAN -> FieldType.BOOLEAN;
+            case DATETIME -> FieldType.DATETIME;
+        };
+    }
+
     public static FieldKind parse(String declared) {
         String normalised = declared == null ? "" : declared.trim().replace("_", "").toLowerCase(Locale.ROOT);
         return switch (normalised) {
