@@ -1,7 +1,6 @@
 package io.github.excalibase.admin;
 
 import io.github.excalibase.metadata.DocumentValidation;
-import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.security.Principal;
 import io.micronaut.http.HttpStatus;
 import jakarta.inject.Singleton;
@@ -30,7 +29,7 @@ final class AdminDraft {
      * The rules of the draft the request carries, or null when it carries none. A draft is only ever run as a role it
      * describes, so it needs one.
      */
-    PermissionSet read(Map<String, Object> body, String viewAs) {
+    DocumentValidation.Draft read(Map<String, Object> body, String viewAs) {
         if (!body.containsKey(KEY)) {
             return null;
         }
@@ -45,7 +44,7 @@ final class AdminDraft {
         if (read.permissions() == null) {
             throw new AdminCaller.ViewAsRefused(HttpStatus.UNPROCESSABLE_ENTITY, String.join("; ", read.errors()), INVALID);
         }
-        return read.permissions();
+        return read;
     }
 
     /** The request as the engine's GraphQL path takes it: the draft is this endpoint's own and goes no further. */

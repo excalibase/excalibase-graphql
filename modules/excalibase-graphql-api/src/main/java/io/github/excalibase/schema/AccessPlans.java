@@ -3,7 +3,7 @@ package io.github.excalibase.schema;
 import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.access.ProbeRunner;
-import io.github.excalibase.permissions.PermissionSet;
+import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.security.Principal;
 
 import io.micronaut.core.propagation.MutablePropagatedContext;
@@ -29,7 +29,7 @@ public interface AccessPlans {
      *
      * @throws SurfaceNotServedException the database is one that enforces permissions in its own engine
      */
-    AccessPlan planForDraft(Principal principal, PermissionSet draft, MutablePropagatedContext request);
+    AccessPlan planForDraft(Principal principal, DocumentValidation.Draft draft, MutablePropagatedContext request);
 
     /**
      * The roles a viewer may be shown the project as: {@code anon} and each role the permission document names,

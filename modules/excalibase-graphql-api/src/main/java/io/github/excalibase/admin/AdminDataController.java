@@ -6,7 +6,7 @@ import graphql.language.OperationDefinition;
 import io.github.excalibase.compiler.ParsedQueries;
 import io.github.excalibase.controller.GraphqlController;
 import io.github.excalibase.http.AdminPortFilter;
-import io.github.excalibase.permissions.PermissionSet;
+import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.security.Principal;
@@ -86,7 +86,7 @@ public class AdminDataController {
             return refusal;
         }
         String address = AdminPortFilter.peer(request);
-        PermissionSet draft;
+        DocumentValidation.Draft draft;
         Principal principal;
         try {
             draft = drafts.read(body, viewAs);

@@ -14,9 +14,11 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
@@ -170,6 +172,17 @@ public final class DocumentValidation {
      * @param errors      why it is refused; empty when it is not
      */
     public record Draft(PermissionSet permissions, List<String> errors) {
+
+        /** The roles the draft describes, with {@code anon}: what a viewer may be shown it as. Never {@code service}. */
+        public Set<String> roles() {
+            Set<String> roles = new HashSet<>(Set.of("anon"));
+            if (permissions != null) {
+                permissions.tables().forEach(rule -> roles.add(rule.role()));
+                permissions.functionPermissions().forEach(grant -> roles.add(grant.role()));
+            }
+            roles.remove("service");
+            return roles;
+        }
     }
 
     /** Reads {@code body} with the checks of {@link #validate}, and nothing is fetched, swapped in or written. */

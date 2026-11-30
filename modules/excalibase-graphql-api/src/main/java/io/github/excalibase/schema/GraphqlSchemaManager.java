@@ -12,6 +12,7 @@ import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.permissions.compile.PermissionDialect;
 import io.github.excalibase.permissions.PermissionProvider;
+import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.permissions.RolePermissions;
@@ -462,14 +463,14 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     }
 
     @Override
-    public AccessPlan planForDraft(Principal principal, PermissionSet draft, MutablePropagatedContext request) {
+    public AccessPlan planForDraft(Principal principal, DocumentValidation.Draft draft, MutablePropagatedContext request) {
         if (documentMode()) {
             throw new SurfaceNotServedException("Testing a draft is not served for " + databaseType + " databases yet");
         }
         String projectId = TenantContext.getTenantId();
         long seen = generation.get();
         Reflection reflection = reflections.computeIfAbsent(projectId, key -> reflect(TenantContext.getOrgSlug(), projectId));
-        EngineState state = build(reflection, projectId, principal.role(), draft);
+        EngineState state = build(reflection, projectId, principal.role(), draft.permissions());
         if ((seen & 1) != 0 || generation.get() != seen) {
             // as resolveEngineState: a reflection replaced meanwhile must not stay cached from this request
             evict(projectId);

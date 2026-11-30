@@ -4,7 +4,7 @@ import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.RequestGuard;
 import io.github.excalibase.config.JwtEnabledSetting;
 import io.github.excalibase.config.datasource.TenantContext;
-import io.github.excalibase.permissions.PermissionSet;
+import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.schema.SchemaUnavailableException;
@@ -26,7 +26,6 @@ import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MediaType;
 import jakarta.inject.Singleton;
 
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -71,26 +70,18 @@ final class AdminCaller {
      * {@code service} by default; otherwise a role of the server's own list (or of the draft, when one is run), and only
      * while permissions are enforced. The user id, when given, is the one a rule's {@code $user} stands for.
      */
-    Principal principalFor(String projectId, String viewAs, String userId, PermissionSet draft) {
+    Principal principalFor(String projectId, String viewAs, String userId, DocumentValidation.Draft draft) {
         if (viewAs == null || Principal.SERVICE.equals(viewAs)) {
             return new Principal(Principal.SERVICE, true, null, Map.of());
         }
         if (!jwt.enabled()) {
             throw new ViewAsRefused(HttpStatus.CONFLICT, "Viewing as a role needs permissions enforced", "view_as_unavailable");
         }
-        Set<String> allowed = draft == null ? accessPlans.viewableRoles(projectId) : draftRoles(draft);
+        Set<String> allowed = draft == null ? accessPlans.viewableRoles(projectId) : draft.roles();
         if (!allowed.contains(viewAs)) {
             throw new ViewAsRefused(HttpStatus.FORBIDDEN, "Not a role of this project", "role_not_allowed");
         }
         return new Principal(viewAs, false, claimsFor(projectId, viewAs, userId), Map.of());
-    }
-
-    private static Set<String> draftRoles(PermissionSet draft) {
-        Set<String> roles = new HashSet<>(Set.of(Principal.ANON));
-        draft.tables().forEach(rule -> roles.add(rule.role()));
-        draft.functionPermissions().forEach(grant -> roles.add(grant.role()));
-        roles.remove(Principal.SERVICE);
-        return roles;
     }
 
     private static JwtClaims claimsFor(String projectId, String role, String userId) {
@@ -110,7 +101,7 @@ final class AdminCaller {
     }
 
     /** As above, on the engine built from {@code draft} for this request alone, or the served one when it is null. */
-    HttpResponse<Object> servedAs(String projectId, Principal principal, HttpRequest<?> request, PermissionSet draft,
+    HttpResponse<Object> servedAs(String projectId, Principal principal, HttpRequest<?> request, DocumentValidation.Draft draft,
                                   Supplier<HttpResponse<Object>> run) {
         request.getAttributes().put(SecurityConstants.PRINCIPAL_ATTR, principal);
         TenantContext.setTenantId(projectId);
