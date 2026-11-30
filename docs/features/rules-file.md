@@ -78,7 +78,7 @@ A condition is an object. Several keys are ANDed.
 | `published: true` | `published` equals `true` |
 | `author_id: $user` | `author_id` equals the signed-in user's id |
 | `status: [open, closed]` | `status` is one of the list |
-| `deleted_at: null` | `deleted_at` is null |
+| `deleted_at: { _is_null: true }` | `deleted_at` is null (a bare `null`, `~` or blank value is refused) |
 | `rank: { _gt: 3, _lt: 9 }` | operators: `_eq _neq _gt _gte _lt _lte _in _nin _like _nlike _is_null` |
 | `_and: [..]`, `_or: [..]`, `_not: {..}` | logic |
 | `author: { name: { _like: "a%" } }` | a related row matches (a foreign-key field) |
