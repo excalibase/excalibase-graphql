@@ -49,6 +49,7 @@ class DocumentRestEngineTest extends AbstractEngineTest {
     private static final String NOT_FOUND = "not_found";
     private static final String SHIPPED = "shipped";
     private static final String ID_EQ = "id=eq.";
+    private static final String UNKNOWN_COLUMN = "Unknown column";
     private static final String DENIED = "permission_denied";
     private static final String HIDDEN_FILTER = "secret=eq.s1";
     private static final String CLOSED = "closed";
@@ -186,8 +187,8 @@ class DocumentRestEngineTest extends AbstractEngineTest {
         assertRefused(get(engine, user("u1"), "select=id,secret"), 400, BAD_REQUEST);
         assertRefused(get(engine, user("u1"), HIDDEN_FILTER), 400, BAD_REQUEST);
         assertRefused(get(engine, user("u1"), "order=secret.asc"), 400, BAD_REQUEST);
-        assertThat(get(engine, user("u1"), HIDDEN_FILTER).body().toString()).contains("Unknown column");
-        assertThat(get(engine, user("u1"), "order=secret.asc").body().toString()).contains("Unknown column");
+        assertThat(get(engine, user("u1"), HIDDEN_FILTER).body().toString()).contains(UNKNOWN_COLUMN);
+        assertThat(get(engine, user("u1"), "order=secret.asc").body().toString()).contains(UNKNOWN_COLUMN);
         assertRefused(get(engine, reader(), "select=secret"), 400, BAD_REQUEST);
         assertThat(get(engine, user("u1"), HIDDEN_FILTER).body().toString()).doesNotContain("s1");
     }
@@ -272,9 +273,9 @@ class DocumentRestEngineTest extends AbstractEngineTest {
         for (String name : List.of("id}{__schema", "id total", "id)", "__typename", "owner(id)")) {
             var selected = get(engine, service(), "select=" + name);
             assertRefused(selected, 400, BAD_REQUEST);
-            assertThat(selected.body().toString()).contains("Unknown column");
-            assertThat(get(engine, service(), "order=" + name + ".asc").body().toString()).contains("Unknown column");
-            assertThat(get(engine, service(), name + "=eq.x").body().toString()).contains("Unknown column");
+            assertThat(selected.body().toString()).contains(UNKNOWN_COLUMN);
+            assertThat(get(engine, service(), "order=" + name + ".asc").body().toString()).contains(UNKNOWN_COLUMN);
+            assertThat(get(engine, service(), name + "=eq.x").body().toString()).contains(UNKNOWN_COLUMN);
         }
     }
 
