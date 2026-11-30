@@ -1,6 +1,7 @@
 package io.github.excalibase.spi;
 
 import io.github.excalibase.rls.UserContext;
+import io.github.excalibase.schema.SurfaceNotServedException;
 
 import java.util.Map;
 
@@ -19,6 +20,15 @@ public interface QueryEngine extends AutoCloseable {
     /** Whether the database behind the engine answers now; an engine with nothing to ask is healthy. */
     default boolean healthy() {
         return true;
+    }
+
+    /**
+     * Answers one REST call on a collection. An engine with no REST surface refuses it, never answers from nothing.
+     *
+     * @throws SurfaceNotServedException the engine serves no REST
+     */
+    default DocumentRestResponse rest(DocumentRestRequest request, UserContext caller) {
+        throw new SurfaceNotServedException("REST is not served for this database yet");
     }
 
     @Override

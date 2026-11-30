@@ -213,8 +213,9 @@ class DocumentDatabaseIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    void restIsRefusedAsNotServedYetAndReturnsNoDocuments() {
-        HttpAnswer answer = http.get("/" + PROJECT + "/api/v1/orders", "Authorization", "Bearer " + token("carol", "reader"));
+    void theRestDescriptionIsRefusedAsNotServedYetAndReturnsNoDocuments() {
+        HttpAnswer answer = http.get("/" + PROJECT + "/api/v1", "Authorization", "Bearer " + token("carol", "reader"),
+                "Accept", "application/openapi+json");
 
         assertThat(answer.status()).isEqualTo(501);
         assertThat(answer.body()).contains("surface_not_served").doesNotContain("alice");

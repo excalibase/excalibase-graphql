@@ -15,6 +15,8 @@ import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.UserContext;
+import io.github.excalibase.spi.DocumentRestRequest;
+import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.spi.QueryEngine;
 import org.bson.Document;
 import org.slf4j.Logger;
@@ -54,6 +56,7 @@ final class MongoQueryEngine implements QueryEngine {
     private final PipelineRunner runner;
     private final WhereCompiler where;
     private final GraphqlSchemas schemas;
+    private final MongoRest restSurface;
     private final int maxRows;
     private final int maxFields;
     private final Map<String, GraphQL> engines = new ConcurrentHashMap<>();
@@ -74,6 +77,7 @@ final class MongoQueryEngine implements QueryEngine {
         this.schemas = new GraphqlSchemas(catalog, capabilities, limits.maxRows());
         this.maxRows = limits.maxRows();
         this.maxFields = limits.maxFields();
+        this.restSurface = new MongoRest(catalog, capabilities, who -> MaskView.of(catalog, columns, rows, writes, who), this::execute);
     }
 
     @Override
@@ -86,6 +90,11 @@ final class MongoQueryEngine implements QueryEngine {
                 .build();
         ExecutionResult result = engineFor(view).execute(input);
         return result.toSpecification();
+    }
+
+    @Override
+    public DocumentRestResponse rest(DocumentRestRequest request, UserContext caller) {
+        return restSurface.handle(request, caller);
     }
 
     @Override

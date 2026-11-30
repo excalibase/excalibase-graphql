@@ -6,6 +6,10 @@ import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.UnknownProjectException;
+import io.github.excalibase.security.PermissionErrors;
+import io.github.excalibase.spi.DocumentRestGateway;
+import io.github.excalibase.spi.DocumentRestRequest;
+import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.spi.QueryEngine;
 import io.github.excalibase.spi.QueryEngineFactory;
 import io.micronaut.context.annotation.Context;
@@ -32,7 +36,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Context
 @Requires(property = "app.database-type", pattern = "(?i)mongodb|documentdb")
-public class DocumentEngines implements AutoCloseable {
+public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentEngines.class);
 
@@ -103,6 +107,26 @@ public class DocumentEngines implements AutoCloseable {
             throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
         }
         return engine.execute(query, variables, new RequestCaller(principal, projectId));
+    }
+
+    /**
+     * Answers one REST call as {@code principal} on this deployment's own project, from the same engine, the same
+     * permission document and the same caller as GraphQL. A project it does not serve is 404 and permissions it cannot
+     * enforce are 503, both as answers; the engine's own refusals come back as the engine says them.
+     */
+    @Override
+    public DocumentRestResponse handle(String project, DocumentRestRequest request, Principal principal) {
+        if (!projectId.equals(project)) {
+            return new DocumentRestResponse(404, PermissionErrors.restBody("project_not_found", "Project not found"));
+        }
+        QueryEngine engine;
+        try {
+            engine = engineFor(projectId);
+        } catch (PermissionsUnavailableException | IllegalStateException refused) {
+            log.error("document_permissions_refused: {}", refused.getMessage());
+            return new DocumentRestResponse(503, PermissionErrors.restBody(PermissionsUnavailableException.CODE, "Permissions unavailable"));
+        }
+        return engine.rest(request, new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId));
     }
 
     /** Whether the database answers now; false when no engine could be built yet (permissions not loaded, a refused rule). */
