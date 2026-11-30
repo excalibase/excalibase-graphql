@@ -29,7 +29,11 @@ const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) ==
 const qualified = (name: string): string => (name.includes('.') ? name : DEFAULT_SCHEMA + name);
 const shortName = (table: string): string => (table.startsWith(DEFAULT_SCHEMA) ? table.slice(DEFAULT_SCHEMA.length) : table);
 
-/** True for a document the engine reads as a rules file: none of the list format's own keys (an empty one is a rules file too). */
+/**
+ * True for a document the engine reads as a rules file: none of the list format's own keys (an empty one is a rules file too).
+ * Stricter than the server's `applies` on one point: each table must map to an object. A file where one does not is refused
+ * by the server, so no served file differs.
+ */
 export function isRulesFile(doc: PermissionsDoc): boolean {
   return Object.keys(doc).every((key) => !LIST_KEYS.has(key) && isPlain(doc[key]));
 }

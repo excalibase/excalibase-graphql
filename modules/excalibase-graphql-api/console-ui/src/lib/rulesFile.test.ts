@@ -299,3 +299,70 @@ describe('writing a document anew keeps its format', () => {
     expect(yamlTree(serializeLike(YAML_FILE, doc))).toEqual(doc);
   });
 });
+
+describe('the parts of a rules file the console carries through unchanged', () => {
+  const rowLimit: PermissionsDoc = { todos: { user: { select: { where: {}, columns: ['id'], limit: 10, aggregations: true } } } };
+  const selectOf = (doc: PermissionsDoc) => (roleOfTodos(doc, 'user') as { select: unknown }).select;
+
+  it('keeps the row limit and the aggregations of a select whose where is edited', () => {
+    const next = setCondition(rowLimit, 'public.todos', 'user', 'select', 'filter', OWN);
+
+    expect(selectOf(next)).toEqual({ where: { owner_id: { _eq: '$user' } }, columns: ['id'], limit: 10, aggregations: true });
+  });
+
+  it('keeps aggregations switched off, as written', () => {
+    const off: PermissionsDoc = { todos: { user: { select: { where: {}, columns: ['id'], aggregations: false } } } };
+
+    expect(selectOf(setCondition(off, 'public.todos', 'user', 'select', 'filter', OWN))).toEqual({
+      where: { owner_id: { _eq: '$user' } },
+      columns: ['id'],
+      aggregations: false,
+    });
+  });
+
+  it('writes the aggregations of all as they are when one action of it is unticked', () => {
+    const next = setOperation(FILE, 'public.todos', 'admin', 'delete', false);
+
+    expect(roleOfTodos(next, 'admin')).toEqual({ select: { where: {}, aggregations: true }, insert: true, update: true });
+  });
+
+  it('reads the where of an insert as the check of the new row', () => {
+    const doc: PermissionsDoc = { todos: { user: { insert: { columns: ['title'], where: { owner_id: '$user' } } } } };
+
+    expect(conditionOf(doc, 'public.todos', 'user', 'insert', 'check')).toEqual(OWN);
+    expect(ruleOf(doc, 'public.todos', 'user')?.insert).toEqual({ check: OWN, columns: ['title'] });
+  });
+
+  it('reads _not, and _exists with a table named in full', () => {
+    const doc: PermissionsDoc = {
+      todos: { user: { select: { where: { _not: { published: true }, _exists: { _table: 'other', _where: { owner_id: '$user' } } } } } },
+    };
+
+    expect(conditionOf(doc, 'public.todos', 'user', 'select', 'filter')).toEqual({
+      _not: { published: { _eq: true } },
+      _exists: { _table: 'public.other', _where: { owner_id: { _eq: USER_VARIABLE } } },
+    });
+  });
+
+  it('writes the user-id key as $user and refuses any other session variable', () => {
+    expect(ruleText(FILE, 'select', 'filter', { [USER_VARIABLE]: { _eq: 'u1' } })).toBe('where: {"$user":{"_eq":"u1"}}');
+    expect(writableProblem(FILE, { [USER_VARIABLE]: { _eq: 'u1' } })).toBeNull();
+    expect(writableProblem(FILE, { 'X-Excalibase-Role': { _eq: 'admin' } })).toMatch(/X-Excalibase-Role/);
+    expect(writableProblem(FILE, { $other: { _eq: 'x' } })).toMatch(/\$other/);
+  });
+
+  it('writes a table that holds two spellings of one name into the spelling that holds the role', () => {
+    const doc: PermissionsDoc = { todos: { user: { select: true } }, 'public.todos': { admin: { select: true } } };
+
+    const next = setOperation(doc, 'public.todos', 'admin', 'delete', true);
+
+    expect(next['public.todos']).toEqual({ admin: { select: true, delete: true } });
+    expect(next.todos).toEqual({ user: { select: true } });
+    expect(setOperation(doc, 'public.todos', 'editor', 'select', true).todos).toEqual({ user: { select: true }, editor: { select: true } });
+  });
+
+  it('is not a rules file when a table does not map to an object, which the server refuses too', () => {
+    expect(rolesOf({ todos: 5 } as unknown as PermissionsDoc)).toEqual([]);
+    expect(setOperation({ todos: 5 } as unknown as PermissionsDoc, 'public.x', 'user', 'select', true).tables).toHaveLength(1);
+  });
+});
