@@ -73,3 +73,27 @@ describe('writes', () => {
     expect(deleteMutation(ORDERS, { id: '7' }, ['id'])).toBe('mutation { deletePublicOrderItems(input: {id: 7}) { id } }');
   });
 });
+
+describe('identifiers', () => {
+  const hostile = (name: string): SchemaTable => ({ ...ORDERS, columns: [{ name, type: 'text', primaryKey: true }] });
+
+  it('refuses a column name that is not a GraphQL name, in every query', () => {
+    const bad = hostile('id) { x } #');
+
+    expect(() => selectQuery(bad, ['id) { x } #'], [], { limit: 1, offset: 0 })).toThrow('not a valid name');
+    expect(() => selectQuery(ORDERS, ['id'], [{ column: 'a b', op: 'isNull', value: '' }], { limit: 1, offset: 0 })).toThrow('not a valid name');
+    expect(() => createMutation(bad, { 'id) { x } #': 'v' }, ['id'])).toThrow('not a valid name');
+    expect(() => updateMutation(ORDERS, { 'a-b': '1' }, {}, ['id'])).toThrow('not a valid name');
+    expect(() => deleteMutation(ORDERS, { id: '1' }, ['id }'])).toThrow('not a valid name');
+  });
+
+  it('refuses a table or schema name that is not a GraphQL name', () => {
+    expect(() => fieldName({ schema: 'public', name: 'o rders' })).toThrow('not a valid name');
+    expect(() => fieldName({ schema: 'pub"lic', name: 'orders' })).toThrow('not a valid name');
+    expect(() => selectQuery({ ...ORDERS, name: 'x) { y' }, ['id'], [], { limit: 1, offset: 0 })).toThrow('not a valid name');
+  });
+
+  it('accepts names with underscores and digits', () => {
+    expect(fieldName({ schema: '_app1', name: 'order_2' })).toBe('app1Order2');
+  });
+});
