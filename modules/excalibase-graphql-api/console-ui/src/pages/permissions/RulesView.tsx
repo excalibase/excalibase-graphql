@@ -57,7 +57,7 @@ export function RulesView({ arg }: { arg: string }) {
   const roles = listed.includes(target.role) ? listed : [...listed, target.role];
   const table = tables.find((entry) => keyOf(entry) === target.table);
   const go = (next: Partial<RuleTarget>) => navigate(PAGE, argOf({ ...target, ...next }));
-  const projectId = typeof doc.projectId === 'string' ? doc.projectId : '';
+  const projectId = workbench.meta?.projectId || (typeof doc.projectId === 'string' ? doc.projectId : '');
   const condition = conditionOf(doc, target.table, target.role, target.operation, target.part);
   const read = condition === undefined ? emptyGroup('and') : readRule(condition, table ? columnsOf(table) : []);
   const identity = `${argOf(target)}|${JSON.stringify(condition ?? null)}`;

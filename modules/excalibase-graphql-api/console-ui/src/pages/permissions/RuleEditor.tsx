@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import type { SchemaTable } from '../../api';
-import { conditionOf, type Operation, type PermissionsDoc, type RulePart } from '../../lib/docmodel';
+import { conditionOf, ruleText, writableProblem, type Operation, type PermissionsDoc, type RulePart } from '../../lib/docmodel';
 import { hiddenColumns } from '../../lib/roles';
-import { ruleLine, sentence, toRule, type ColumnInfo, type Group } from '../../lib/ruleBuilder';
+import { sentence, toRule, type ColumnInfo, type Group } from '../../lib/ruleBuilder';
 import { keyOf } from '../../schema';
 import { useWorkbench } from '../../workbench';
 import { GroupEditor } from './GroupEditor';
@@ -33,6 +33,9 @@ export function RuleEditor({ doc, table, role, operation, part, projectId, initi
   const key = keyOf(table);
   const built = toRule(group, columns);
   const held = conditionOf(doc, key, role, operation, part);
+  const unwritable = built.ok ? writableProblem(doc, built.rule) : null;
+  const problems = built.ok ? (unwritable === null ? [] : [unwritable]) : built.problems;
+  const ready = built.ok && unwritable === null;
   const applied = built.ok && held !== undefined && JSON.stringify(held) === JSON.stringify(built.rule);
   const readable = readableColumns(doc, key, role, columns);
 
@@ -43,7 +46,7 @@ export function RuleEditor({ doc, table, role, operation, part, projectId, initi
   }
 
   function apply() {
-    if (!built.ok) {
+    if (!built.ok || unwritable !== null) {
       return;
     }
     const accepted = workbench.setRule(key, role, operation, part, built.rule);
@@ -54,9 +57,9 @@ export function RuleEditor({ doc, table, role, operation, part, projectId, initi
   return (
     <>
       <GroupEditor group={group} columns={columns} label="The rule needs" onChange={change} />
-      {built.ok ? null : (
+      {problems.length === 0 ? null : (
         <div role="alert" className="notice bad">
-          {built.problems.map((text) => (
+          {problems.map((text) => (
             <p key={text}>{text}</p>
           ))}
         </div>
@@ -67,15 +70,15 @@ export function RuleEditor({ doc, table, role, operation, part, projectId, initi
           Matches: <strong>{sentence(group)}</strong>
         </p>
         <pre className="mono" aria-label="The rule as the file holds it">
-          {built.ok ? ruleLine(part, built.rule) : 'Fix the problems above to see the rule.'}
+          {ready ? ruleText(doc, operation, part, built.rule) : 'Fix the problems above to see the rule.'}
         </pre>
-        {held === undefined && built.ok ? (
+        {held === undefined && ready ? (
           <p className="notice warn">
             Applying this also lets {role} {GIVES[operation]} {table.name}.
           </p>
         ) : null}
         <div className="actions">
-          <button type="button" className="btn primary" disabled={!built.ok || applied} onClick={apply}>
+          <button type="button" className="btn primary" disabled={!ready || applied} onClick={apply}>
             Apply to the draft
           </button>
           {done ? <span role="status">Applied. Save and apply from the top of the page to put it live.</span> : null}
@@ -86,7 +89,9 @@ export function RuleEditor({ doc, table, role, operation, part, projectId, initi
           </p>
         ) : null}
       </section>
-      {operation === 'select' && part === 'filter' ? (
+      {projectId === '' ? (
+        <p className="hint">The engine names no project, so the console cannot run a test as a role here.</p>
+      ) : operation === 'select' && part === 'filter' ? (
         <RuleTest projectId={projectId} table={table} role={role} columns={readable} draft={workbench.draft} applied={applied} />
       ) : (
         <p className="hint">Testing reads rows, so it runs for the read rule only.</p>

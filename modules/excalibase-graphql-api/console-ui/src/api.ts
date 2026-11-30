@@ -16,6 +16,8 @@ export interface Metadata {
   lastRefusalAt: string | null;
   /** The permissions text as the source holds it; null when nothing valid is served. */
   text: string | null;
+  /** The project the engine serves: a rules file carries none, so this is where the console learns it. */
+  projectId?: string;
 }
 
 export interface SchemaColumn {

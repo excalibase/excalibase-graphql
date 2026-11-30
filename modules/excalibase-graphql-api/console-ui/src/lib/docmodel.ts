@@ -1,4 +1,9 @@
 // Pure edits of the permissions document. Every function returns a new value; the one that was passed in is never changed.
+// The document is the list format or a rules file (format B); a rules file is read into the list format's rule shape and
+// written back in its own words, so everything below works on one shape.
+import { ruleLine } from './ruleBuilder';
+import { stringify } from 'yaml';
+import { hasAll, isRulesFile, listView, rulesCondition, withRuleInFile } from './rulesFile';
 
 export const OPERATIONS = ['select', 'insert', 'update', 'delete'] as const;
 export type Operation = (typeof OPERATIONS)[number];
@@ -64,7 +69,13 @@ export function validRole(name: string): boolean {
   return ROLE_NAME.test(name) && name !== RESERVED_ROLE;
 }
 
-const rulesOf = (doc: PermissionsDoc): Rule[] => (Array.isArray(doc.tables) ? doc.tables : []);
+/** The rules of the document in the list format's shape, whichever format the document is in. */
+export const rulesOf = (doc: PermissionsDoc): Rule[] => {
+  if (isRulesFile(doc)) {
+    return listView(doc);
+  }
+  return Array.isArray(doc.tables) ? doc.tables : [];
+};
 
 export function rolesOf(doc: PermissionsDoc): string[] {
   return [...new Set(rulesOf(doc).map((rule) => rule.role))].sort();
@@ -85,6 +96,9 @@ export function allows(doc: PermissionsDoc, table: string, role: string, operati
   return rule !== null && rule[operation] !== undefined;
 }
 
+/** True when a rules file gives the role `all: true` on the table: every action, aggregations included. */
+export const isEverything = hasAll;
+
 /** A rule that is not the plain "every row, every column" the grid writes: it is edited as text. */
 export function isCustom(doc: PermissionsDoc, table: string, role: string, operation: Operation): boolean {
   const found = ruleOf(doc, table, role)?.[operation];
@@ -95,6 +109,9 @@ const omit = <T extends object>(object: T, key: string): T =>
   Object.fromEntries(Object.entries(object).filter(([name]) => name !== key)) as T;
 
 function withRule(doc: PermissionsDoc, table: string, role: string, change: (rule: Rule) => Rule): PermissionsDoc {
+  if (isRulesFile(doc)) {
+    return withRuleInFile(doc, table, role, change);
+  }
   const rules = rulesOf(doc);
   const exists = rules.some((rule) => rule.table === table && rule.role === role);
   const next = exists
@@ -136,6 +153,24 @@ export function setCondition(doc: PermissionsDoc, table: string, role: string, o
   });
 }
 
+/** Why a rule built here cannot be written into this document, or null when it can. */
+export function writableProblem(doc: PermissionsDoc, rule: unknown): string | null {
+  if (!isRulesFile(doc)) {
+    return null;
+  }
+  const written = rulesCondition(rule);
+  return written.ok ? null : written.problem;
+}
+
+/** The line a rule is shown as: the list format's `filter`/`check`, or a rules file's `where`/`check`. */
+export function ruleText(doc: PermissionsDoc, operation: Operation, part: RulePart, rule: Record<string, unknown>): string {
+  const written = isRulesFile(doc) ? rulesCondition(rule) : null;
+  if (written === null || !written.ok) {
+    return ruleLine(part, rule);
+  }
+  return `${part === 'check' && operation === 'update' ? 'check' : 'where'}: ${JSON.stringify(written.value)}`;
+}
+
 /** The document without its token section: the console only reads a section an older document holds, it never writes one. */
 export function withoutJwt(doc: PermissionsDoc): PermissionsDoc {
   return omit(doc, 'jwt');
@@ -158,6 +193,8 @@ function operationChanges(before: PermissionsDoc, after: PermissionsDoc, table: 
   );
   return { gained, lost, changed };
 }
+
+const inListFormat = (doc: PermissionsDoc): PermissionsDoc => (isRulesFile(doc) ? { tables: listView(doc) } : doc);
 
 const TABLE_KEYS = new Set(['tables', 'functions', 'functionPermissions', 'jwt']);
 const listOf = <K extends keyof PermissionsDoc>(doc: PermissionsDoc, key: K): NonNullable<PermissionsDoc[K]> =>
@@ -235,7 +272,9 @@ function otherLines(before: PermissionsDoc, after: PermissionsDoc): Change[] {
  * rewritten (~); per function its permissions and its entry; and a line for the token settings or any other top-level
  * key that differs. Only a line with a gain or a change, or an "other" line, widens access.
  */
-export function describeChanges(before: PermissionsDoc, after: PermissionsDoc): Change[] {
+export function describeChanges(wasDoc: PermissionsDoc, nowDoc: PermissionsDoc): Change[] {
+  const before = inListFormat(wasDoc);
+  const after = inListFormat(nowDoc);
   return [...tableLines(before, after), ...functionPermissionLines(before, after), ...functionLines(before, after), ...otherLines(before, after)];
 }
 
@@ -248,9 +287,14 @@ export function serialize(doc: PermissionsDoc): string {
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
+/** The document written anew in the format of the text it replaces: JSON stays JSON and anything else is written as YAML. */
+export function serializeLike(original: string, doc: PermissionsDoc): string {
+  return original.trimStart().startsWith('{') ? serialize(doc) : stringify(doc, { version: '1.1', lineWidth: 0 });
+}
+
 /** True when saving the document as the grid writes it would change the text beyond its content: comments, layout, order. */
 export function rewriteLosesText(text: string, doc: PermissionsDoc): boolean {
-  return text.trim() !== serialize(doc).trim();
+  return text.trim() !== serializeLike(text, doc).trim();
 }
 
 /** The file name and type an export carries: a JSON text stays JSON, anything else is YAML. A label tells two files apart. */

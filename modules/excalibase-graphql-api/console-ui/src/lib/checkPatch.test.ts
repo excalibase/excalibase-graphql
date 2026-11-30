@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { serialize, setOperation, type PermissionsDoc } from './docmodel';
+import { serializeLike, setOperation, type PermissionsDoc } from './docmodel';
 import { checkPatch } from '../workbench';
 import { patchYaml } from './yamlPatch';
 
@@ -17,14 +17,25 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('a patched text the engine will not read as intended', () => {
-  it('falls back to the grid JSON, and counts the comments that costs, when a role is a merge key', async () => {
+  it('falls back to the whole document as YAML, and counts the comments that costs, when a role is a merge key', async () => {
     const base = { format: 1, projectId: 'my-app', tables: [{ table: TODOS, role: 'user', select: { filter: {}, columns: '*' } }] } as PermissionsDoc;
     const intended = setOperation(base, TODOS, '<<', 'select', true);
     const draft = patchYaml(SERVED, intended) as string;
 
     const checked = await checkPatch({ draft, patched: { intended, original: SERVED, base }, rewriteLoses: false } as never);
 
-    expect(checked).toMatchObject({ draft: serialize(intended), patched: null, rewriteLoses: true });
+    expect(checked).toMatchObject({ draft: serializeLike(SERVED, intended), patched: null, rewriteLoses: true });
+    expect((checked as { draft: string }).draft.trimStart().startsWith('{')).toBe(false);
+  });
+
+  it('stays JSON for a JSON text', async () => {
+    const original = '{"tables":[]}';
+    const intended = { tables: [] } as PermissionsDoc;
+    vi.stubGlobal('fetch', vi.fn(async () => json({ valid: true, tree: { other: 1 } })));
+
+    const checked = await checkPatch({ draft: original, patched: { intended, original, base: intended }, rewriteLoses: false } as never);
+
+    expect((checked as { draft: string }).draft.trimStart().startsWith('{')).toBe(true);
   });
 
   it('is trusted, and the draft kept, when the engine reads it as intended', async () => {

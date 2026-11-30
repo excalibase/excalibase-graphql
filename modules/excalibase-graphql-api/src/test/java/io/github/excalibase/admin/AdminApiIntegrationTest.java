@@ -121,6 +121,14 @@ class AdminApiIntegrationTest extends EngineIntegrationTest {
         assertThat(answer.json().path("history").isArray()).isTrue();
     }
 
+    @Test
+    @DisplayName("GET metadata names the project the engine serves, so a rules file that carries none still has one")
+    void metadataNamesTheProject() {
+        HttpAnswer answer = admin.get(ADMIN_METADATA, HEADER, SECRET);
+
+        assertThat(answer.<String>jsonPath("$.projectId")).isEqualTo(AdminTestEngine.PROJECT);
+    }
+
     // --- POST validate ---
 
     private HttpAnswer validate(String body, String contentType) {

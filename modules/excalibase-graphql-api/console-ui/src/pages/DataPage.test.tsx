@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { DOC, healthy, type Reply, type Routes } from '../test/engine';
+import { DOC, healthy, META, type Reply, type Routes } from '../test/engine';
 import { openConsole } from '../test/render';
 
 const ROWS = [
@@ -196,6 +196,17 @@ describe('without what it needs', () => {
     await openConsole('#/data/public.orders');
 
     expect(await screen.findByText(/does not name a project/)).toBeVisible();
+  });
+
+  it('uses the project the engine names when the text of a rules file carries none', async () => {
+    const { routes, sent } = withData();
+    const file = { orders: { user: { select: true } } };
+    const served = { ...routes, 'GET /metadata': { body: { ...META, projectId: 'my-app' } }, 'POST /parse': { body: { valid: true, tree: file } } };
+    await openConsole('#/data/public.orders', served);
+
+    expect(await screen.findByRole('table', { name: 'Rows of orders' })).toBeVisible();
+    expect(sent.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/does not name a project/)).toBeNull();
   });
 
   it('asks to pick a table when none is chosen', async () => {

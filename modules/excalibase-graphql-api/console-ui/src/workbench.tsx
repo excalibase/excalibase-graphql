@@ -12,7 +12,7 @@ import {
   describeChanges,
   exportName,
   rewriteLosesText,
-  serialize,
+  serializeLike,
   setCondition,
   setOperation,
   validRole,
@@ -164,7 +164,7 @@ export async function checkPatch(current: State): Promise<Partial<State> | null>
   if (trusted) {
     return { patched: null };
   }
-  const written = serialize(patched.intended);
+  const written = serializeLike(patched.original, patched.intended);
   return {
     draft: written,
     treeFor: written,
@@ -297,11 +297,12 @@ export function WorkbenchProvider({ onSignedOut, children }: { onSignedOut: () =
         if (text !== null && base !== null) {
           return { draft: text, tree: doc, treeFor: text, outcome: null, patched: { intended: doc, original, base } };
         }
+        const written = serializeLike(original, doc);
         return {
           rewriteLoses: current.rewriteLoses || base === null || rewriteLosesText(original, base),
-          draft: serialize(doc),
+          draft: written,
           tree: doc,
-          treeFor: serialize(doc),
+          treeFor: written,
           outcome: null,
           patched: null,
         };

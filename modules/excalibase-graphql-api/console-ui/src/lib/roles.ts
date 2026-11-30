@@ -1,4 +1,4 @@
-import { rolesOf, type PermissionsDoc } from './docmodel';
+import { rolesOf, rulesOf, type PermissionsDoc } from './docmodel';
 
 const DEFAULT_ROLES = ['anon', 'user'];
 
@@ -10,7 +10,7 @@ export function listRoles(doc: PermissionsDoc | null, added: string[]): string[]
 
 /** How many tables a role has any rule on. */
 export function tableCount(doc: PermissionsDoc | null, role: string): number {
-  return new Set((doc?.tables ?? []).filter((rule) => rule.role === role).map((rule) => rule.table)).size;
+  return new Set((doc ? rulesOf(doc) : []).filter((rule) => rule.role === role).map((rule) => rule.table)).size;
 }
 
 /**
@@ -18,7 +18,7 @@ export function tableCount(doc: PermissionsDoc | null, role: string): number {
  * be told (a rule written in a way this page does not read).
  */
 export function hiddenColumns(doc: PermissionsDoc, table: string, role: string, columns: string[]): string[] | 'all' | null {
-  const rule = (doc.tables ?? []).find((entry) => entry.table === table && entry.role === role);
+  const rule = rulesOf(doc).find((entry) => entry.table === table && entry.role === role);
   const select = rule?.select as { columns?: unknown } | undefined;
   if (!select) {
     return 'all';

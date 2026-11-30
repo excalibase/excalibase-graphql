@@ -120,3 +120,102 @@ test("a rule the builder cannot show is left alone and pointed to the YAML", asy
   await expect(page.getByRole("link", { name: "Open the YAML view" })).toBeVisible();
   await expect(page.getByLabel("Column")).toHaveCount(0);
 });
+
+// A rules file (format B) is read and written in its own format: YAML stays YAML with its comments, JSON stays JSON,
+// and the engine reads what the console saved as the same rules.
+const FILE_B_YAML = `# who reads what
+todos:
+  user:
+    select: { where: { owner_id: $user } }   # own todos only
+    delete: { where: { owner_id: $user } }
+`;
+const OWN_B = { owner_id: "$user" };
+
+async function applyNotDone(page) {
+  await page.getByRole("button", { name: "Add a test" }).first().click();
+  await page.getByLabel("Column").nth(1).selectOption("done");
+  await page.getByLabel("Value").selectOption("false");
+  await page.getByRole("button", { name: "Apply to the draft" }).click();
+  await expect(page.getByText("1 unsaved change")).toBeVisible();
+  await page.getByRole("button", { name: "Save and apply" }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save and apply" }).click();
+  await expect(page.getByText(/Saved\. The engine now uses version/)).toBeVisible();
+}
+
+test("a rules file in YAML shows its rule, and a rule built on it is saved as YAML with the comments kept", async ({ page, request }) => {
+  await putDocument(request, FILE_B_YAML);
+  await signIn(page, READ_RULE);
+
+  await expect(page.getByText("owner_id is the signed-in user")).toBeVisible();
+  await expect(page.getByLabel("The rule as the file holds it")).toContainText('where: {"owner_id":{"_eq":"$user"}}');
+  await applyNotDone(page);
+
+  const text = (await metadata(request)).document;
+  expect(text).toContain("# who reads what");
+  expect(text).toContain("# own todos only");
+  expect(text).not.toContain("tables");
+  expect(text.trimStart().startsWith("{")).toBe(false);
+  expect(await served(request)).toEqual({
+    todos: { user: {
+      select: { where: { _and: [{ owner_id: { _eq: "$user" } }, { done: { _eq: false } }] } },
+      delete: { where: OWN_B }
+    } }
+  });
+});
+
+test("a rules file in JSON is saved as JSON", async ({ page, request }) => {
+  await putDocument(request, JSON.stringify({ todos: { user: { select: { where: OWN_B } } } }, null, 2));
+  await signIn(page, READ_RULE);
+
+  await expect(page.getByText("owner_id is the signed-in user")).toBeVisible();
+  await applyNotDone(page);
+
+  const text = (await metadata(request)).document;
+  expect(text.trimStart().startsWith("{")).toBe(true);
+  expect(JSON.parse(text)).toEqual({ todos: { user: { select: { where: { _and: [{ owner_id: { _eq: "$user" } }, { done: { _eq: false } }] } } } } });
+});
+
+test("a rule in a rules file that the builder cannot show is left as it is", async ({ page, request }) => {
+  await putDocument(request, "todos:\n  user:\n    select: { where: { _not: { done: true } } }\n");
+  await signIn(page, READ_RULE);
+
+  await expect(page.getByText(/uses something the builder does not show/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open the YAML view" })).toBeVisible();
+  await expect(page.getByLabel("Column")).toHaveCount(0);
+});
+
+test("on a rules file, which carries no project, a rule is tried as a role with the project the engine names", async ({ page, request }) => {
+  await putDocument(request, FILE_B_YAML);
+  expect((await metadata(request)).projectId).toBe("my-app");
+  await signIn(page, READ_RULE);
+
+  await expect(page.getByText("owner_id is the signed-in user")).toBeVisible();
+  await page.getByLabel("Test with this user id").fill("alice");
+  await page.getByRole("button", { name: "Test as user" }).click();
+  await expect(page.getByText("1 row came back for user.")).toBeVisible();
+  await expect(page.getByText(/names no project/)).toHaveCount(0);
+});
+
+test("a rules file whose last rule is removed in the grid is still a rules file after the next change", async ({ page, request }) => {
+  await putDocument(request, "todos:\n  user:\n    select: true\n");
+  await signIn(page, "#/permissions/%40user");
+
+  await page.getByRole("button", { name: /user can read todos: All rows/ }).click();
+  await page.getByRole("button", { name: /user can read todos: None/ }).waitFor();
+  await page.getByRole("button", { name: /user can insert todos: None/ }).click();
+  await page.getByRole("button", { name: "Save and apply" }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save and apply" }).click();
+  await expect(page.getByText(/Saved\. The engine now uses version/)).toBeVisible();
+
+  const text = (await metadata(request)).document;
+  expect(text).not.toContain("tables");
+  expect(await served(request)).toEqual({ todos: { user: { insert: true } } });
+});
+
+test("the grid shows a role with all as everything, not as a rule written by hand", async ({ page, request }) => {
+  await putDocument(request, "todos:\n  admin:\n    all: true\n");
+  await signIn(page, "#/permissions/%40admin");
+
+  await expect(page.getByRole("button", { name: /admin can read todos: All rows \(all: every action, aggregations included\)/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /admin can delete todos: All rows/ })).toBeVisible();
+});

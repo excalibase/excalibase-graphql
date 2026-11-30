@@ -66,7 +66,16 @@ public class AdminController {
         if (document.isEmpty()) {
             return HttpResponse.notFound(Map.<String, Object>of("error", "no_metadata_source"));
         }
-        return HttpResponse.ok(document.get());
+        return HttpResponse.ok(withProject(document.get(), validation.projectId()));
+    }
+
+    /** The served document with the project the engine serves, which a rules file does not carry; absent when none is set. */
+    static Map<String, Object> withProject(Map<String, Object> document, String projectId) {
+        Map<String, Object> body = new LinkedHashMap<>(document);
+        if (projectId != null && !projectId.isBlank()) {
+            body.put("projectId", projectId);
+        }
+        return body;
     }
 
     /** Saves the document the source holds, if the caller started from the version it still holds. */
