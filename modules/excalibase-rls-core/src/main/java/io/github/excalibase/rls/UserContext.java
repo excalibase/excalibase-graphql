@@ -15,4 +15,9 @@ public interface UserContext {
     default Object resolveVariable(String name) {
         return null;
     }
+
+    /** True only for the service role: an engine that enforces rules itself skips them for this caller. */
+    default boolean bypassesPermissions() {
+        return false;
+    }
 }

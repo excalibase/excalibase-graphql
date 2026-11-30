@@ -18,9 +18,11 @@ final class RequestCaller implements UserContext {
 
     private final String role;
     private final Map<String, String> variables;
+    private final boolean bypass;
 
     RequestCaller(Principal principal, String projectId) {
         this.role = principal.role();
+        this.bypass = principal.bypass();
         this.variables = principal.sessionVariables(projectId);
     }
 
@@ -42,6 +44,11 @@ final class RequestCaller implements UserContext {
     @Override
     public Set<String> groupIds() {
         return Set.of();
+    }
+
+    @Override
+    public boolean bypassesPermissions() {
+        return bypass;
     }
 
     @Override

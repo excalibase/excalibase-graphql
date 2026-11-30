@@ -1,0 +1,54 @@
+package io.github.excalibase.mongodb;
+
+import org.bson.Document;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/** A runner with no database: it records what the engine sent and answers what the test queued. */
+final class FakeRunner implements PipelineRunner {
+
+    final List<List<Document>> pipelines = new ArrayList<>();
+    final List<Document> inserted = new ArrayList<>();
+    final List<Document> updateFilters = new ArrayList<>();
+    final List<Document> updateSets = new ArrayList<>();
+    final List<Document> deleteFilters = new ArrayList<>();
+    List<Document> found = List.of();
+    long matched = 1;
+    Optional<Document> removed = Optional.empty();
+    boolean closed;
+
+    @Override
+    public List<Document> run(String collection, List<Document> pipeline) {
+        pipelines.add(pipeline);
+        return found;
+    }
+
+    @Override
+    public void insertOne(String collection, Document document) {
+        inserted.add(document);
+    }
+
+    @Override
+    public long updateOne(String collection, Document filter, Document set) {
+        updateFilters.add(filter);
+        updateSets.add(set);
+        return matched;
+    }
+
+    @Override
+    public Optional<Document> deleteOne(String collection, Document filter) {
+        deleteFilters.add(filter);
+        return removed;
+    }
+
+    boolean wrote() {
+        return !inserted.isEmpty() || !updateFilters.isEmpty() || !deleteFilters.isEmpty();
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+    }
+}

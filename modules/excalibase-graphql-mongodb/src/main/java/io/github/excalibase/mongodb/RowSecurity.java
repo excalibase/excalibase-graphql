@@ -34,7 +34,12 @@ final class RowSecurity {
     RowSecurity(Catalog catalog, List<Policy> policies) {
         this.catalog = catalog;
         this.policies = List.copyOf(policies);
-        this.policies.forEach(this::validate);
+        validateAll(catalog, this.policies);
+    }
+
+    /** Refuses a policy the engine cannot enforce exactly; the write checks go through the same rules as the filters. */
+    static void validateAll(Catalog catalog, List<Policy> policies) {
+        policies.forEach(policy -> validate(catalog, policy));
     }
 
     /** A policy that names no declared collection would never apply, and a mistyped DENY would fail open. */
@@ -45,12 +50,27 @@ final class RowSecurity {
         }
     }
 
+    /**
+     * Whether the caller holds an ALLOW policy for the operation, which says nothing about the rows it reaches. A
+     * collection no policy governs for the operation is open to it, so only a governed one can be hidden.
+     */
+    boolean permits(String collection, UserContext caller, Operation operation) {
+        if (caller.bypassesPermissions() || !rlsOn(collection, operation)) {
+            return true;
+        }
+        return inScope(collection, caller, operation).stream().anyMatch(p -> p.effect() == PolicyEffect.ALLOW);
+    }
+
     /** True when an enabled ALLOW policy governs reads of the collection. */
     boolean governs(String collection) {
         return rlsOn(collection, Operation.SELECT);
     }
 
+    /** The service role is judged by no rule, so its filter matches every document. */
     Cond filter(String collection, UserContext caller, Operation operation) {
+        if (caller.bypassesPermissions()) {
+            return Cond.ALWAYS;
+        }
         CollectionDef def = catalog.collection(collection)
                 .orElseThrow(() -> new IllegalArgumentException("Unknown collection " + collection));
         VariableResolver resolver = new VariableResolver(caller);
@@ -179,7 +199,7 @@ final class RowSecurity {
 
     // ---- startup validation ----
 
-    private void validate(Policy policy) {
+    private static void validate(Catalog catalog, Policy policy) {
         requireDeclared(catalog, "Policy", policy.name(), policy.resource());
         for (CollectionDef def : catalog.all()) {
             if (!ResourceMatcher.matches(policy.resource(), def.name())) {

@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import com.mongodb.MongoException;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,7 +18,7 @@ class EngineErrorsTest {
     private static MongoQueryEngine engine(PipelineRunner runner) {
         Catalog catalog = Fixtures.catalog();
         return new MongoQueryEngine(catalog, new RowSecurity(catalog, List.of()), new ColumnSecurity(catalog, List.of()),
-                runner, MongoCapabilities.STANDARD, 30, 100);
+                new WriteSecurity(catalog, WriteRules.NONE), runner, MongoCapabilities.STANDARD, new MongoQueryEngine.Limits(30, 100));
     }
 
     private static PipelineRunner recording(List<List<Document>> seen) {
@@ -25,6 +26,15 @@ class EngineErrorsTest {
             @Override public List<Document> run(String collection, List<Document> pipeline) {
                 seen.add(pipeline);
                 return List.of();
+            }
+            @Override public void insertOne(String collection, Document document) {
+                // reads only
+            }
+            @Override public long updateOne(String collection, Document filter, Document set) {
+                return 0;
+            }
+            @Override public Optional<Document> deleteOne(String collection, Document filter) {
+                return Optional.empty();
             }
             @Override public void close() {
                 // nothing is held
@@ -37,6 +47,15 @@ class EngineErrorsTest {
         PipelineRunner failing = new PipelineRunner() {
             @Override public List<Document> run(String collection, List<Document> pipeline) {
                 throw new MongoException("connect to 10.1.2.3:27017 as admin failed");
+            }
+            @Override public void insertOne(String collection, Document document) {
+                // reads only
+            }
+            @Override public long updateOne(String collection, Document filter, Document set) {
+                return 0;
+            }
+            @Override public Optional<Document> deleteOne(String collection, Document filter) {
+                return Optional.empty();
             }
             @Override public void close() {
                 // nothing is held
@@ -84,14 +103,10 @@ class EngineErrorsTest {
 
     @Test
     void closeClosesTheRunner() {
-        boolean[] closed = {false};
-        QueryEngine engine = engine(new PipelineRunner() {
-            @Override public List<Document> run(String collection, List<Document> pipeline) { return List.of(); }
-            @Override public void close() { closed[0] = true; }
-        });
+        FakeRunner runner = new FakeRunner();
 
-        engine.close();
+        engine(runner).close();
 
-        assertThat(closed[0]).isTrue();
+        assertThat(runner.closed).isTrue();
     }
 }

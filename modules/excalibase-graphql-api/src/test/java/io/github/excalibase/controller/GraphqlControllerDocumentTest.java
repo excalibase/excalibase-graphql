@@ -97,12 +97,20 @@ class GraphqlControllerDocumentTest {
     }
 
     @Test
-    void theServiceRoleIsRefusedWithoutReachingTheEngine() {
+    void theServiceRoleReachesTheDocumentEngineAsABypassNeverSql() {
         HttpResponse<Object> answer = post(new Principal(Principal.SERVICE, true, null, Map.of()));
 
-        assertThat(answer.code()).isEqualTo(HttpStatus.FORBIDDEN.getCode());
-        assertThat(String.valueOf(answer.body())).contains("service_role_unsupported");
+        assertThat(answer.code()).isEqualTo(HttpStatus.OK.getCode());
+        assertThat(CountingProvider.LAST_CALLER.get().bypassesPermissions()).isTrue();
         verifyNoInteractions(schemaManager, executor);
+    }
+
+    @Test
+    void aRoleThatIsNotTheServiceRoleNeverBypasses() {
+        post(user());
+
+        assertThat(CountingProvider.LAST_CALLER.get().bypassesPermissions()).isFalse();
+        assertThat(CountingProvider.LAST_CALLER.get().roles()).containsExactly("user");
     }
 
     @Test

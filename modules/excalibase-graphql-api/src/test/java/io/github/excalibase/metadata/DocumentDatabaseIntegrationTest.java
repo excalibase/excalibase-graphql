@@ -23,10 +23,10 @@ import java.util.Map;
 import static io.github.excalibase.support.Expect.jsonPath;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsInAnyOrder;
-import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 
 /**
  * A standalone engine started with {@code APP_DATABASE_TYPE=mongodb}: GraphQL answers from a real MongoDB, through the
@@ -42,6 +42,7 @@ class DocumentDatabaseIntegrationTest extends EngineIntegrationTest {
     private static final GenericContainer<?> MONGO = new GenericContainer<>(DockerImageName.parse("mongo:7"))
             .withExposedPorts(27017)
             .waitingFor(Wait.forLogMessage(".*[Ww]aiting for connections.*", 1).withStartupTimeout(Duration.ofMinutes(2)));
+    private static final String ERRORS = "errors";
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final JwksStub IDP = new JwksStub();
     private static final Path DIRECTORY = newDirectory();
@@ -86,6 +87,16 @@ class DocumentDatabaseIntegrationTest extends EngineIntegrationTest {
                     select:
                       filter: {"owner": {"_eq": "X-Excalibase-User-Id"}}
                       columns: ["id", "owner", "total"]
+                    insert:
+                      check: {}
+                      columns: ["total"]
+                      set: {"owner": "X-Excalibase-User-Id"}
+                    update:
+                      filter: {"owner": {"_eq": "X-Excalibase-User-Id"}}
+                      check: {}
+                      columns: ["total"]
+                    delete:
+                      filter: {"owner": {"_eq": "X-Excalibase-User-Id"}}
                   - table: %s.orders
                     role: reader
                     select:
@@ -156,12 +167,33 @@ class DocumentDatabaseIntegrationTest extends EngineIntegrationTest {
     void theColumnListRemovesTheFieldsItLeavesOut() throws Exception {
         HttpAnswer answer = graphql(token("alice", "user"), "{ orders { id secret } }");
 
-        assertThat(answer.body()).contains("errors").doesNotContain("a1");
+        assertThat(answer.body()).contains(ERRORS).doesNotContain("a1");
     }
 
     @Test
-    void aRoleTheFileDoesNotNameReadsNothing() throws Exception {
-        graphql(token("alice", "stranger"), QUERY).expect(jsonPath("$.data.orders", empty()));
+    void aRoleTheFileDoesNotNameDoesNotSeeTheCollectionAtAll() throws Exception {
+        HttpAnswer read = graphql(token("alice", "stranger"), QUERY);
+        HttpAnswer type = graphql(token("alice", "stranger"), "{ __type(name: \"Orders\") { name } }");
+
+        assertThat(read.body()).contains(ERRORS).doesNotContain("alice").doesNotContain("secret");
+        type.expect(jsonPath("$.data.__type", nullValue()));
+    }
+
+    @Test
+    void aRoleWritesOnlyWhatItsPermissionAllowsAndRemovesOnlyItsOwn() throws Exception {
+        HttpAnswer created = graphql(token("dave", "user"), "mutation { createOrders(input: {total: 99}) { id owner total } }");
+        created.expect(jsonPath("$.data.createOrders.owner", is("dave"))).expect(jsonPath("$.data.createOrders.total", is(99)));
+        String id = MAPPER.readTree(created.body()).at("/data/createOrders/id").asText();
+
+        assertThat(graphql(token("dave", "user"), "mutation { createOrders(input: {owner: \"alice\", total: 1}) { id } }").body())
+                .contains(ERRORS);
+        assertThat(graphql(token("carol", "reader"), "mutation { createOrders(input: {total: 1}) { id } }").body()).contains(ERRORS);
+        graphql(token("bob", "user"), "mutation { deleteOrders(id: \"" + id + "\") { id } }")
+                .expect(jsonPath("$.data.deleteOrders", nullValue()));
+        graphql(token("dave", "user"), QUERY).expect(jsonPath("$.data.orders", hasSize(1)));
+        graphql(token("dave", "user"), "mutation { deleteOrders(id: \"" + id + "\") { id } }")
+                .expect(jsonPath("$.data.deleteOrders.id", is(id)));
+        graphql(token("dave", "user"), QUERY).expect(jsonPath("$.data.orders", hasSize(0)));
     }
 
     @Test
