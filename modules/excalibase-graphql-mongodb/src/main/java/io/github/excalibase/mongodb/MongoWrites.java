@@ -128,10 +128,11 @@ final class MongoWrites {
         return fields;
     }
 
-    /** A condition that holds only while every declared field still has the value it was read with. */
+    /** A condition that holds only while every declared field still has the value it was read with. Each value is wrapped
+     * in {@code $eq}, so a stored sub-document with {@code $} keys or an array is compared as a value, never read as operators. */
     private static Cond asRead(CollectionDef def, Document before) {
         return Cond.and(def.fields().keySet().stream()
-                .map(field -> Cond.of(new Document(field, before.get(field)))).toList());
+                .map(field -> Cond.of(new Document(field, new Document("$eq", before.get(field))))).toList());
     }
 
     /**

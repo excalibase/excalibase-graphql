@@ -186,6 +186,16 @@ class MongoWritesTest {
     }
 
     @Test
+    void theStaleReadGuardComparesEachValueWithEqSoDollarKeysAreNotOperators() {
+        FakeRunner runner = new FakeRunner();
+        runner.found = List.of(stored("u1", "open").append("secret", new Document("$gt", "")));
+
+        engine(runner, owner()).execute(UPDATE, Map.of(), WriteDocuments.caller("service", null, true));
+
+        assertThat(runner.updateFilters.getFirst().toJson()).contains("\"secret\": {\"$eq\": {\"$gt\": \"\"}}");
+    }
+
+    @Test
     void anUpdateWhoseResultFailsTheCheckWritesNothing() {
         FakeRunner runner = new FakeRunner();
         runner.found = List.of(stored("u1", "open"));

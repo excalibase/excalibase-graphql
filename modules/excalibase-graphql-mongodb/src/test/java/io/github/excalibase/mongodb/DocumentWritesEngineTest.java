@@ -153,7 +153,7 @@ class DocumentWritesEngineTest extends AbstractEngineTest {
         var response = engine.execute("mutation { createOrders(input: {id: \"" + ID_1 + "\", status: \"x\"}) { id } }",
                 Map.of(), user("u1"));
 
-        assertThat(error(response)).contains("already exists");
+        assertThat(error(response)).contains("write was refused");
         assertThat(stored(ID_1).getString(STATUS)).isEqualTo("open");
         assertThat(count()).isEqualTo(5);
     }
@@ -176,6 +176,20 @@ class DocumentWritesEngineTest extends AbstractEngineTest {
         assertThat(one(removed, DELETE_ORDERS)).isNotNull();
         assertThat(stored(ID_4)).isNull();
         assertThat(error(engine.execute("mutation { createOrders(input: {notDeclared: 1}) { id } }", Map.of(), service()))).isNotNull();
+    }
+
+    @Test
+    void aStoredArrayInADeclaredFieldIsComparedAsAValueByTheStaleReadGuard() {
+        QueryEngine engine = engineForUsers();
+        try (var client = backend().client()) {
+            client.getDatabase(database()).getCollection("orders")
+                    .updateOne(eq("_id", new ObjectId(ID_3)), new Document("$set", new Document(STATUS, List.of("a", "b"))));
+        }
+
+        var response = engine.execute(updateMutation(ID_3, "total: 7"), Map.of(), service());
+
+        assertThat(error(response)).isNull();
+        assertThat(stored(ID_3).getInteger("total")).isEqualTo(7);
     }
 
     @Test

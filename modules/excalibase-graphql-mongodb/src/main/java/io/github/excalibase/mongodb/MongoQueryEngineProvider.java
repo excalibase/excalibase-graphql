@@ -17,8 +17,9 @@ import javax.net.ssl.SSLContext;
  * {@code uri}, {@code database}, {@code collections} (declared fields, see {@link Catalog}),
  * {@code policies} / {@code columnPolicies} (the shared rls-core models), {@code openCollections}
  * (names, or {@code "*"}, served without row rules), and the limits {@code maxRows},
- * {@code maxFields} and {@code maxTimeMs}, and an optional {@code sslContext} for a private CA. Writes are served only
- * under {@code permissions}: hand-written policies govern reads, and grant no insert, update or delete.
+ * {@code maxFields} and {@code maxTimeMs}, and an optional {@code sslContext} for a private CA. Writes are granted only
+ * by {@code permissions}: hand-written policies govern reads and grant no insert, update or delete to any role. The
+ * service role is not judged by either source, so it can write under both.
  */
 public final class MongoQueryEngineProvider implements QueryEngineProvider {
 

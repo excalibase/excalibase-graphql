@@ -78,7 +78,7 @@ final class DriverPipelineRunner implements PipelineRunner {
             collection(collection).insertOne(document);
         } catch (MongoWriteException e) {
             if (e.getError().getCategory() == ErrorCategory.DUPLICATE_KEY) {
-                throw new RequestException("A document with this id already exists");
+                throw new RequestException("The write was refused");
             }
             throw e;
         }
