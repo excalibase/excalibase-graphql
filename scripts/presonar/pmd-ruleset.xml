@@ -4,9 +4,9 @@
          xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
   <description>Closest PMD equivalents of the SonarCloud Java rules that fail our PRs.</description>
 
-  <!-- java:S3776 cognitive complexity, Sonar default 15 -->
+  <!-- java:S3776 cognitive complexity, Sonar flags above 15, PMD reportLevel is inclusive -->
   <rule ref="category/java/design.xml/CognitiveComplexity">
-    <properties><property name="reportLevel" value="15"/></properties>
+    <properties><property name="reportLevel" value="16"/></properties>
   </rule>
   <!-- java:S107 more than 7 parameters; PMD reports at minimum -->
   <rule ref="category/java/design.xml/ExcessiveParameterList">
@@ -23,9 +23,8 @@
   <!-- java:S1128 unused import, java:S1481 unused local variable -->
   <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
   <rule ref="category/java/bestpractices.xml/UnusedLocalVariable"/>
-  <!-- java:S1612 lambda that is a method reference, java:S1488 local returned at once -->
+  <!-- java:S1612 lambda that is a method reference (java:S1488 lives in java_rules.py: PMD has only a deprecated rule) -->
   <rule ref="category/java/codestyle.xml/LambdaCanBeMethodReference"/>
-  <rule ref="category/java/codestyle.xml/UnnecessaryLocalBeforeReturn"/>
   <!-- java:S1186 empty method without a comment -->
   <rule ref="category/java/documentation.xml/UncommentedEmptyMethodBody"/>
 </ruleset>

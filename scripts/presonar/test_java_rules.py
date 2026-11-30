@@ -108,6 +108,23 @@ class Rules(unittest.TestCase):
             }
         """, "src/main/java/Foo.java"), [])
 
+    def test_s1488_local_returned_at_once(self):
+        self.assertEqual(findings("""\
+            int f() {
+                int result = compute();
+                return result;
+            }
+        """, "src/main/java/Foo.java"), [(2, "java:S1488")])
+
+    def test_s1488_local_used_again_is_fine(self):
+        self.assertEqual(findings("""\
+            int f() {
+                int result = compute();
+                log(result);
+                return result;
+            }
+        """, "src/main/java/Foo.java"), [])
+
     def test_s2925_thread_sleep_in_tests_only(self):
         src = """\
             void t() throws Exception {

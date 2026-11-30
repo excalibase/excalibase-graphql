@@ -194,14 +194,15 @@ SonarCloud failures cost a full CI round. Before you push, run `scripts/presonar
 your branch changed against `origin/main`, in about a minute, for the rules that actually failed our PRs.
 CI runs it as the `Sonar pre-check` job on pull requests. It is not a required check yet.
 
-- PMD (pinned, downloaded to `~/.cache/presonar`) with `scripts/presonar/pmd-ruleset.xml`: java:S3776 (complexity 15),
+- PMD (pinned, downloaded to `~/.cache/presonar`) with `scripts/presonar/pmd-ruleset.xml`: java:S3776 (complexity above 15),
   java:S107 (7 parameters), java:S1192 (literal repeated 3 times, production code only), java:S1128, java:S1481,
-  java:S1612, java:S1488, java:S1186.
+  java:S1612, java:S1186. Changed lines are measured from the merge base with `origin/main`, so a branch behind main is not charged for main's changes.
 - `scripts/presonar/java_rules.py`, line heuristics for rules PMD lacks: java:S5778 (more than one call in an
   `assertThrows` lambda), java:S5838 (specific AssertJ assertion), java:S6126 (text block), java:S3358 (nested ternary),
-  java:S7467 (unused catch parameter), java:S2925 (`Thread.sleep` in tests).
+  java:S7467 (unused catch parameter), java:S1488 (local returned at once), java:S2925 (`Thread.sleep` in tests).
 - `scripts/presonar.sh --coverage <jacoco.xml>...` gates new-code coverage at 80% from JaCoCo reports you already have.
   The unit run alone is not enough here: most coverage comes from the integration tests.
+- Linux only (GNU grep, `sha256sum`, the Linux PMD download needs Java); on macOS run it in a container or let CI do it.
 - `scripts/presonar.sh --selftest` and `python3 -m unittest discover -s scripts/presonar` check the checker.
 
 Known gaps: java:S1612 is only partly caught, java:S6126 only for plain literal concatenation, and java:S3776 can differ from

@@ -13,6 +13,15 @@ EXCLUDED = ["server-go/cmd/*", "server-go/internal/testutil/*", "*_test.go", "*T
             "*/src/test/*", "frontend/*", "deno-server/*", "*/resources/console/*", "*/console-ui/*", "*/testsupport/*"]
 
 
+def diff_text(base, *pathspec):
+    """Changes since the branch left base: diff against the merge base, so a branch behind base is not
+    charged with what base changed."""
+    merge_base = subprocess.run(["git", "merge-base", base, "HEAD"], capture_output=True, text=True,
+                                check=True).stdout.strip()
+    return subprocess.run(["git", "diff", "-U0", "--no-color", merge_base, *(["--", *pathspec] if pathspec else [])],
+                          capture_output=True, text=True, check=True).stdout
+
+
 def parse_diff(diff):
     changed, current = {}, None
     for line in diff.splitlines():
@@ -77,7 +86,7 @@ def main():
     ap.add_argument("--module", default="github.com/excalibase/provisioning-poc")
     ap.add_argument("--subdir", default="server-go")
     args = ap.parse_args()
-    diff = subprocess.run(["git", "diff", "-U0", "--no-color", args.base], capture_output=True, text=True, check=True).stdout
+    diff = diff_text(args.base)
     blocks = {}
     for profile in args.profile:
         text = open(profile, encoding="utf-8").read()

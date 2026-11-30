@@ -9,6 +9,8 @@ import subprocess
 import sys
 from collections import namedtuple
 
+import newcov
+
 Finding = namedtuple("Finding", "path line rule message")
 
 THROWS_ASSERT = re.compile(r"\b(assertThrows|assertThatThrownBy|assertThatExceptionOfType)\b")
@@ -92,12 +94,23 @@ def check_s7467(lines, index):
     return None
 
 
+LOCAL_ASSIGN = re.compile(r"^\s*(?:final\s+)?[\w<>\[\], ?.]+\s+(\w+)\s*=\s*[^;]+;\s*$")
+
+
+def check_s1488(lines, index):
+    m = LOCAL_ASSIGN.match(lines[index])
+    if m and index + 1 < len(lines) and lines[index + 1].strip() == f"return {m.group(1)};":
+        return f'Immediately return this expression instead of assigning it to the temporary variable "{m.group(1)}".'
+    return None
+
+
 def check_source(path, source):
     lines, found = source.splitlines(), []
     tests = is_test(path)
     for i, line in enumerate(lines):
         checks = [("java:S6126", check_s6126(lines, i)), ("java:S3358", check_s3358(line)),
-                  ("java:S7467", check_s7467(lines, i))]
+                  ("java:S7467", check_s7467(lines, i)),
+                  ("java:S1488", check_s1488(lines, i))]
         if tests:
             checks += [("java:S5778", check_s5778(lines, i)),
                        ("java:S5838", "Use the specific AssertJ assertion." if S5838.search(line) or S5838_MAP_GET.search(line) else None),
@@ -111,16 +124,7 @@ def keep_changed(found, changed_lines):
 
 
 def changed_lines(base):
-    diff = subprocess.run(["git", "diff", "-U0", "--no-color", base, "--", "*.java", ":!scripts/presonar/fixtures"],
-                          capture_output=True, text=True, check=True).stdout
-    changed, current = {}, None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            current = None if line == "+++ /dev/null" else line[6:]
-        elif current and (m := re.match(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@", line)):
-            start, count = int(m.group(1)), int(m.group(2) or 1)
-            changed.setdefault(current, set()).update(range(start, start + count))
-    return changed
+    return newcov.parse_diff(newcov.diff_text(base, "*.java", ":!scripts/presonar/fixtures"))
 
 
 def main():

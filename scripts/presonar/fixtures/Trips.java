@@ -17,11 +17,6 @@ class Trips {
 
     Function<String, Integer> lambda() { return s -> s.length(); }
 
-    int local() {
-        int result = compute();
-        return result;
-    }
-
     int compute() { return 1; }
 
     void empty() { }
@@ -40,6 +35,59 @@ class Trips {
                     }
                 }
             }
+        }
+        return n;
+    }
+
+    int sixteen(int x) {
+        int n = 0;
+        if (x > 0) {
+            n++;
+        }
+        if (x > 1) {
+            n++;
+        }
+        if (x > 2) {
+            n++;
+        }
+        if (x > 3) {
+            n++;
+        }
+        if (x > 4) {
+            n++;
+        }
+        if (x > 5) {
+            n++;
+        }
+        if (x > 6) {
+            n++;
+        }
+        if (x > 7) {
+            n++;
+        }
+        if (x > 8) {
+            n++;
+        }
+        if (x > 9) {
+            n++;
+        }
+        if (x > 10) {
+            n++;
+        }
+        if (x > 11) {
+            n++;
+        }
+        if (x > 12) {
+            n++;
+        }
+        if (x > 13) {
+            n++;
+        }
+        if (x > 14) {
+            n++;
+        }
+        if (x > 15) {
+            n++;
         }
         return n;
     }
