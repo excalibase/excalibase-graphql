@@ -1,6 +1,5 @@
 package io.github.excalibase.mongodb;
 
-import io.github.excalibase.spi.QueryEngine;
 import org.bson.Document;
 import org.junit.jupiter.api.Test;
 

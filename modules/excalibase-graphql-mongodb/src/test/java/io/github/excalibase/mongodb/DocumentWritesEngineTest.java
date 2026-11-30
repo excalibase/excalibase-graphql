@@ -88,7 +88,7 @@ class DocumentWritesEngineTest extends AbstractEngineTest {
 
         assertThat(error(response)).isNull();
         Map<String, Object> created = one(response, CREATE_ORDERS);
-        assertThat(created.get(OWNER)).isEqualTo("u7");
+        assertThat(created).containsEntry(OWNER, "u7");
         Document row = stored((String) created.get("id"));
         assertThat(row.getString(OWNER)).isEqualTo("u7");
         assertThat(row.getInteger(TOTAL)).isEqualTo(5);
@@ -103,7 +103,7 @@ class DocumentWritesEngineTest extends AbstractEngineTest {
         var theirs = engine.execute(updateMutation(ID_3, "status: \"" + CLOSED + "\""), Map.of(), user("u1"));
 
         assertThat(error(own)).isNull();
-        assertThat(one(own, UPDATE_ORDERS).get(STATUS)).isEqualTo(CLOSED);
+        assertThat(one(own, UPDATE_ORDERS)).containsEntry(STATUS, CLOSED);
         assertThat(stored(ID_1).getString(STATUS)).isEqualTo(CLOSED);
         assertThat(error(theirs)).isNull();
         assertThat(one(theirs, UPDATE_ORDERS)).isNull();
@@ -129,7 +129,7 @@ class DocumentWritesEngineTest extends AbstractEngineTest {
 
         assertThat(one(theirs, DELETE_ORDERS)).isNull();
         assertThat(stored(ID_3)).isNotNull();
-        assertThat(one(own, DELETE_ORDERS).get(OWNER)).isEqualTo("u1");
+        assertThat(one(own, DELETE_ORDERS)).containsEntry(OWNER, "u1");
         assertThat(stored(ID_1)).isNull();
     }
 
@@ -170,8 +170,8 @@ class DocumentWritesEngineTest extends AbstractEngineTest {
         var removed = engine.execute(DELETE_PREFIX + ID_4 + "\") { id } }", Map.of(), service());
 
         assertThat(rows(read, ORDERS)).hasSize(5);
-        assertThat(one(changed, UPDATE_ORDERS).get(STATUS)).isEqualTo(CLOSED);
-        assertThat(one(sparse, UPDATE_ORDERS).get(STATUS)).isEqualTo("added");
+        assertThat(one(changed, UPDATE_ORDERS)).containsEntry(STATUS, CLOSED);
+        assertThat(one(sparse, UPDATE_ORDERS)).containsEntry(STATUS, "added");
         assertThat(one(created, CREATE_ORDERS)).containsEntry(OWNER, "anyone").containsEntry("secret", "s");
         assertThat(one(removed, DELETE_ORDERS)).isNotNull();
         assertThat(stored(ID_4)).isNull();

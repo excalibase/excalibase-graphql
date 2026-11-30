@@ -107,11 +107,11 @@ class MongoWritesTest {
         var response = engine(runner, owner()).execute(CREATE, Map.of(), user("u1"));
 
         assertThat(runner.inserted).singleElement().satisfies(document -> {
-            assertThat(document.get(OWNER)).isEqualTo("u1");
-            assertThat(document.get(STATUS)).isEqualTo("open");
+            assertThat(document).containsEntry(OWNER, "u1");
+            assertThat(document).containsEntry(STATUS, "open");
             assertThat(document.get("_id")).isInstanceOf(ObjectId.class);
         });
-        assertThat(field(response, CREATE_ORDERS).get("id")).isEqualTo(ID);
+        assertThat(field(response, CREATE_ORDERS)).containsEntry("id", ID);
     }
 
     @Test
@@ -165,7 +165,7 @@ class MongoWritesTest {
             assertThat(filter.toJson()).contains("u1").contains("\"open\"");
             assertThat(filter.toJson()).contains(ID);
         });
-        assertThat(field(response, UPDATE_ORDERS).get(STATUS)).isEqualTo("open");
+        assertThat(field(response, UPDATE_ORDERS)).containsEntry(STATUS, "open");
     }
 
     @Test
@@ -227,7 +227,7 @@ class MongoWritesTest {
         var response = engine(runner, owner()).execute(DELETE, Map.of(), user("u1"));
 
         assertThat(runner.deleteFilters).singleElement().satisfies(filter -> assertThat(filter.toJson()).contains("u1").contains(ID));
-        assertThat(field(response, DELETE_ORDERS).get(OWNER)).isEqualTo("u1");
+        assertThat(field(response, DELETE_ORDERS)).containsEntry(OWNER, "u1");
     }
 
     @Test
@@ -274,8 +274,8 @@ class MongoWritesTest {
         engine.execute("mutation { createOrders(input: {status: \"$where\"}) { id } }", Map.of(), user("u1"));
         engine.execute(UPDATE_PREFIX + "status: \"$function\"}) { id } }", Map.of(), user("u1"));
 
-        assertThat(runner.inserted.getFirst().get(STATUS)).isEqualTo(OPERATOR_TEXT);
-        assertThat(runner.updateSets.getFirst().get(STATUS)).isEqualTo("$function");
+        assertThat(runner.inserted.getFirst()).containsEntry(STATUS, OPERATOR_TEXT);
+        assertThat(runner.updateSets.getFirst()).containsEntry(STATUS, "$function");
         assertThat(runner.inserted.getFirst().keySet()).noneMatch(key -> key.startsWith("$"));
         assertThat(runner.updateSets.getFirst().keySet()).noneMatch(key -> key.startsWith("$"));
     }
@@ -350,9 +350,9 @@ class MongoWritesTest {
         engine.execute(UPDATE_PREFIX + "status: \"closed\"}) { id } }", Map.of(), service);
         engine.execute(DELETE, Map.of(), service);
 
-        assertThat(runner.inserted.getFirst().get(OWNER)).isEqualTo("anyone");
-        assertThat(runner.inserted.getFirst().get(SECRET)).isEqualTo("s");
-        assertThat(runner.pipelines.getFirst().getFirst().get("$match")).isEqualTo(new Document());
+        assertThat(runner.inserted.getFirst()).containsEntry(OWNER, "anyone");
+        assertThat(runner.inserted.getFirst()).containsEntry(SECRET, "s");
+        assertThat(runner.pipelines.getFirst().getFirst()).containsEntry("$match", new Document());
         assertThat(runner.deleteFilters.getFirst().toJson()).doesNotContain("owner");
         assertThat(runner.updateSets).hasSize(1);
     }

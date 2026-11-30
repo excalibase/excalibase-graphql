@@ -34,7 +34,7 @@ final class GraphqlSchemas {
     static final String MUTATION = "Mutation";
     static final String SORT_DIRECTION = "SortDirection";
     private static final Set<String> RESERVED = Set.of(QUERY, SORT_DIRECTION, "String", "Int", "Float", "Boolean", "ID",
-            "Long", "Mutation", "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter");
+            "Long", MUTATION, "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter");
 
     private final Catalog catalog;
     private final MongoCapabilities capabilities;

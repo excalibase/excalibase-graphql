@@ -13,6 +13,7 @@ import io.github.excalibase.permissions.TablePermissions;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.Policy;
 import io.github.excalibase.rls.PolicyEffect;
+import io.github.excalibase.rls.Rule;
 import io.github.excalibase.rls.RuleOperator;
 import org.junit.jupiter.api.Test;
 
@@ -100,11 +101,11 @@ class PermissionTranslatorWriteTest {
 
         assertThat(translation.writes().insertChecks()).singleElement().satisfies(check -> {
             assertThat(check.operations()).containsExactly(Operation.INSERT);
-            assertThat(check.rules()).extracting(rule -> rule.field()).containsExactly(WriteDocuments.OWNER);
+            assertThat(check.rules()).extracting(Rule::field).containsExactly(WriteDocuments.OWNER);
         });
         assertThat(translation.writes().updateChecks()).singleElement().satisfies(check -> {
             assertThat(check.operations()).containsExactly(Operation.UPDATE);
-            assertThat(check.rules()).extracting(rule -> rule.operator()).containsExactly(RuleOperator.NEQ);
+            assertThat(check.rules()).extracting(Rule::operator).containsExactly(RuleOperator.NEQ);
         });
         assertThat(translation.policies()).extracting(Policy::operations)
                 .contains(Set.of(Operation.SELECT), Set.of(Operation.UPDATE), Set.of(Operation.DELETE))
@@ -120,7 +121,7 @@ class PermissionTranslatorWriteTest {
         var translation = translate(permission);
 
         assertThat(translation.policies()).filteredOn(policy -> policy.appliesTo(Operation.UPDATE)).singleElement()
-                .satisfies(policy -> assertThat(policy.rules()).extracting(rule -> rule.operator())
+                .satisfies(policy -> assertThat(policy.rules()).extracting(Rule::operator)
                         .containsExactly(RuleOperator.IS_NULL, RuleOperator.IS_NOT_NULL));
     }
 
