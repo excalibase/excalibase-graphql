@@ -8,7 +8,7 @@ import { useDocument, useWorkbench } from '../workbench';
 import { listRoles, tableCount } from '../lib/roles';
 
 const NAV: Array<{ page: Page; label: string; soon?: boolean }> = [
-  { page: 'data', label: 'Data', soon: true },
+  { page: 'data', label: 'Data' },
   { page: 'schema', label: 'Schema' },
   { page: 'permissions', label: 'Permissions' },
   { page: 'explorer', label: 'API explorer', soon: true },
@@ -31,8 +31,8 @@ function TableList({ route }: { route: Route }) {
         <a
           key={keyOf(table)}
           className="nav"
-          href={hrefOf('schema', keyOf(table))}
-          aria-current={route.page === 'schema' && route.arg === keyOf(table) ? 'page' : undefined}
+          href={hrefOf(route.page === 'data' ? 'data' : 'schema', keyOf(table))}
+          aria-current={(route.page === 'data' || route.page === 'schema') && route.arg === keyOf(table) ? 'page' : undefined}
         >
           <span>{table.name}</span>
           {table.kind === 'view' ? <span className="count">view</span> : null}

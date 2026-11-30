@@ -2,6 +2,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { signedIn, signOut as endSession } from './api';
 import { Shell } from './components/Shell';
 import { LoginPage } from './pages/LoginPage';
+import { DataPage } from './pages/DataPage';
 import { PermissionsPage } from './pages/PermissionsPage';
 import { ReplicasPage } from './pages/ReplicasPage';
 import { SchemaPage } from './pages/SchemaPage';
@@ -26,7 +27,7 @@ function PageFor({ route }: { route: Route }) {
     case 'explorer':
       return <SoonPage title="API explorer" trail="API explorer" what="Try your GraphQL and REST calls here, as any role you choose, and see exactly what that role gets back." />;
     default:
-      return <SoonPage title="Data" trail="Data" what="Browse and edit the rows in your tables here." />;
+      return <DataPage arg={route.arg} />;
   }
 }
 

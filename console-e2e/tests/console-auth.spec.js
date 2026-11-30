@@ -68,7 +68,10 @@ test("the page reads the engine's settings and never shows the secret", async ({
 
 test("a token is tested by the engine: good, expired and wrongly signed, and it is kept nowhere", async ({ page }) => {
   const checks = [];
-  page.on("request", (outgoing) => { if (outgoing.method() === "POST") { checks.push(outgoing); } });
+  // The Data page, where the console opens, reads the permissions text (parse) and the rows (data) before the test moves
+  // on; neither carries a token. Every other POST must be a token check.
+  const isPageRead = (outgoing) => /^\/_admin\/v1\/(parse|data\/)/.test(new URL(outgoing.url()).pathname);
+  page.on("request", (outgoing) => { if (outgoing.method() === "POST" && !isPageRead(outgoing)) { checks.push(outgoing); } });
   await signIn(page, AUTH_PAGE);
   const box = page.getByLabel("Token to test");
   const test_ = page.getByRole("button", { name: "Test this token" });
