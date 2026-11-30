@@ -96,14 +96,6 @@ describe('the menu', () => {
     expect(screen.getByRole('main')).toHaveFocus();
     expect(window.location.hash).toBe('#/replicas');
   });
-
-  it('the pages that are not built yet say so and point to what works', async () => {
-    await openConsole('#/explorer');
-
-    expect(await screen.findByRole('heading', { name: 'API explorer' })).toBeVisible();
-    expect(screen.getByText(/not ready yet/)).toBeVisible();
-    expect(screen.getByRole('link', { name: 'See your tables' })).toHaveAttribute('href', '#/schema');
-  });
 });
 
 describe('dark mode', () => {

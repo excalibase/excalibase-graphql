@@ -128,7 +128,6 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .nav:hover { background: var(--hover); color: var(--text); }
 .nav[aria-current='page'] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .nav .count { font-size: 12px; color: var(--text-2); }
-.nav.soon::after { content: 'Soon'; font-size: 11px; font-weight: 600; color: var(--text-2); background: var(--neutral-bg); padding: 1px 7px; border-radius: 999px; }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
 .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .crumbs { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
@@ -227,7 +226,6 @@ dialog .actions { margin-top: 16px; justify-content: flex-end; }
 .login .card { display: grid; gap: 14px; padding: 24px; }
 
 /* Cards that stand in for a page that is not built yet */
-.soon-card { max-width: 640px; }
 
 /* Phone width: the side column becomes a bar, tables scroll inside their card, nothing scrolls the page sideways. */
 @media (max-width: 820px) {
@@ -243,3 +241,10 @@ dialog .actions { margin-top: 16px; justify-content: flex-end; }
 @media (min-width: 821px) {
   .side-body { display: flex; flex-direction: column; gap: 18px; flex: 1; }
 }
+
+/* API explorer */
+.explorer { min-height: 0; }
+.graphiql-host { height: calc(100vh - 220px); min-height: 480px; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.operations { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.operation h2 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; font-size: 16px; }
+.operation .method { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--accent-ink); }

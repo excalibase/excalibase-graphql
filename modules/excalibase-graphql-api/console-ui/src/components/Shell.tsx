@@ -7,11 +7,11 @@ import { keyOf, useSchema } from '../schema';
 import { useDocument, useWorkbench } from '../workbench';
 import { listRoles, tableCount } from '../lib/roles';
 
-const NAV: Array<{ page: Page; label: string; soon?: boolean }> = [
+const NAV: Array<{ page: Page; label: string }> = [
   { page: 'data', label: 'Data' },
   { page: 'schema', label: 'Schema' },
   { page: 'permissions', label: 'Permissions' },
-  { page: 'explorer', label: 'API explorer', soon: true },
+  { page: 'explorer', label: 'API explorer' },
   { page: 'replicas', label: 'Replicas' },
   { page: 'settings', label: 'Settings' },
 ];
@@ -159,7 +159,7 @@ export function Shell({ route, children }: ShellProps) {
             {NAV.map((item) => (
               <a
                 key={item.page}
-                className={item.soon ? 'nav soon' : 'nav'}
+                className="nav"
                 href={hrefOf(item.page)}
                 aria-current={route.page === item.page ? 'page' : undefined}
                 onClick={() => setOpen(false)}

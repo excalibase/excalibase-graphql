@@ -66,6 +66,16 @@ class ConsoleControllerTest {
     }
 
     @Test
+    void theNewConsoleMayCreateOnlyTheDefaultTrustedTypesPolicy() {
+        ConsoleController controller = next();
+
+        assertThat(header(controller.file(null, null), "Content-Security-Policy")).contains("trusted-types default")
+                .doesNotContain("allow-duplicates", "trusted-types *");
+        assertThat(header(controller.file("assets/index-abc123.js", null), "Content-Security-Policy")).contains("trusted-types default");
+        assertThat(header(legacy().file(null, null), "Content-Security-Policy")).doesNotContain("trusted-types ");
+    }
+
+    @Test
     void theNewConsoleMayLoadItsTypefacesFromItsOwnOriginAndNothingElse() {
         ConsoleController controller = next();
 

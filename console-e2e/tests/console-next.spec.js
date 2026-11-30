@@ -57,7 +57,7 @@ test("typing, selecting, bracket matching, folding and the completion popup brea
   expect(await violations(page)).toEqual([]);
 });
 
-test("the policy is really enforced: an inline style, raw markup and another origin are refused", async ({ page }) => {
+test("the policy is really enforced: an inline style, a script, raw markup and another origin are refused", async ({ page }) => {
   await watchViolations(page);
   await page.goto(NEXT + "/console");
 
@@ -66,12 +66,29 @@ test("the policy is really enforced: an inline style, raw markup and another ori
     const element = document.createElement("div");
     element.setAttribute("style", "color: red");
     document.body.append(element);
-    try {
-      document.body.innerHTML = "<b>x</b>";
-      result.markup = "allowed";
-    } catch (error) {
-      result.markup = error.name;
-    }
+    // Markup goes through the console's one Trusted Types policy, which keeps only what a markdown renderer writes:
+    // an element it does not know is shown as text, and nothing turns a string into script.
+    document.body.innerHTML = '<img src="x" onerror="window.__pwned = 1"><b>x</b>';
+    result.markup = document.body.querySelector("img") ? "allowed" : "text";
+    result.pwned = window.__pwned === undefined ? "no" : "yes";
+    const refused = (name, run) => {
+      try {
+        run();
+        result[name] = "allowed";
+      } catch (error) {
+        result[name] = error.name;
+      }
+    };
+    refused("scriptSrc", () => {
+      const script = document.createElement("script");
+      script.src = "/console/assets/x.js";
+    });
+    refused("scriptText", () => {
+      const script = document.createElement("script");
+      script.textContent = "window.__pwned = 2";
+    });
+    refused("secondDefault", () => window.trustedTypes.createPolicy("default", { createHTML: (value) => value }));
+    refused("otherPolicy", () => window.trustedTypes.createPolicy("permissive", { createHTML: (value) => value }));
     try {
       await fetch(other, { mode: "no-cors" });
       result.network = "allowed";
@@ -81,10 +98,44 @@ test("the policy is really enforced: an inline style, raw markup and another ori
     return result;
   }, OTHER_ORIGIN);
 
-  expect(outcome.markup).toBe("TypeError");
+  expect(outcome.markup).toBe("text");
+  expect(outcome.pwned).toBe("no");
+  for (const name of ["scriptSrc", "scriptText", "secondDefault", "otherPolicy"]) {
+    expect(outcome[name], name).toBe("TypeError");
+  }
   expect(outcome.network).toBe("TypeError");
   await expect.poll(() => violations(page)).toEqual(expect.arrayContaining([
     expect.stringContaining("style-src"), expect.stringContaining(`connect-src ${OTHER_ORIGIN}`)]));
+});
+
+// Playwright runs page.evaluate with the page's script limits lifted, so eval there proves nothing. This runs the same
+// checks from a script the page loads itself, served from the console's own origin under the console's real header.
+test("the header refuses eval and new Function, and lets no policy but one default be made", async ({ page }) => {
+  const real = await page.goto(NEXT + "/console");
+  const policy = real.headers()["content-security-policy"];
+  const probe = `
+    const result = {};
+    const refused = (name, run) => { try { run(); result[name] = "allowed"; } catch (error) { result[name] = error.name; } };
+    refused("eval", () => eval("1"));
+    refused("function", () => new Function("return 1"));
+    refused("other", () => window.trustedTypes.createPolicy("permissive", { createHTML: (value) => value }));
+    refused("first", () => window.trustedTypes.createPolicy("default", { createHTML: (value) => value }));
+    refused("second", () => window.trustedTypes.createPolicy("default", { createHTML: (value) => value }));
+    document.title = JSON.stringify(result);`;
+  await page.route(NEXT + "/console/probe.html", (route) => route.fulfill({
+    contentType: "text/html", headers: { "content-security-policy": policy },
+    body: '<!doctype html><title>probe</title><script src="/console/probe.js"></script>' }));
+  await page.route(NEXT + "/console/probe.js", (route) => route.fulfill({ contentType: "application/javascript", body: probe }));
+
+  await page.goto(NEXT + "/console/probe.html");
+  await expect.poll(() => page.title()).toContain("eval");
+  const result = JSON.parse(await page.title());
+
+  expect(["TypeError", "EvalError"]).toContain(result.eval);
+  expect(["TypeError", "EvalError"]).toContain(result.function);
+  expect(result.other).toBe("TypeError");
+  expect(result.first).toBe("allowed");
+  expect(result.second).toBe("TypeError");
 });
 
 test("every load gets its own nonce, on a style element the script can read", async ({ page }) => {

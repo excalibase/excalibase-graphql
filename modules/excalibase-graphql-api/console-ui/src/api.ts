@@ -258,23 +258,72 @@ export interface GraphqlReply {
 export const getDataRoles = (projectId: string): Promise<{ roles: Array<{ name: string }> }> =>
   call('GET', `/data/${encodeURIComponent(projectId)}/roles`);
 
+/** What GraphiQL sends besides the query. Nothing else of its request (headers, address) is used. */
+export interface GraphqlExtra {
+  variables?: Record<string, unknown> | null;
+  operationName?: string | null;
+}
+
+const VIEW_AS = 'X-Excalibase-View-As';
+
+function viewAsHeaders(viewAs: string | undefined, base: Record<string, string>): Record<string, string> {
+  return viewAs ? { ...base, [VIEW_AS]: viewAs } : base;
+}
+
 const hasErrors = (body: unknown): body is { errors: GraphqlError[] } => Array.isArray((body as { errors?: unknown } | null)?.errors);
 
 /**
  * Runs one GraphQL request on the data endpoint: as service, or read-only as `viewAs`. The engine builds the caller
  * from that name alone; a refusal it words as a GraphQL error comes back as a reply, so the page shows it as one.
  */
-export async function runData(projectId: string, query: string, viewAs?: string): Promise<GraphqlReply> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (viewAs) {
-    headers['X-Excalibase-View-As'] = viewAs;
-  }
+export async function runData(projectId: string, query: string, viewAs?: string, extra: GraphqlExtra = {}): Promise<GraphqlReply> {
+  const headers = viewAsHeaders(viewAs, { 'Content-Type': 'application/json' });
   try {
-    return await call<GraphqlReply>('POST', `/data/${encodeURIComponent(projectId)}/graphql`, JSON.stringify({ query }), headers);
+    return await call<GraphqlReply>('POST', `/data/${encodeURIComponent(projectId)}/graphql`, JSON.stringify({ query, ...extra }), headers);
   } catch (failure) {
     if (failure instanceof ApiError && failure.status !== 401 && hasErrors(failure.body)) {
       return { errors: failure.body.errors };
     }
     throw failure;
   }
+}
+
+/** One answer of the REST endpoint, whatever its status: the explorer shows a refusal as it shows a row. */
+export interface RestReply {
+  status: number;
+  contentType: string;
+  body: string;
+}
+
+export interface RestRequest {
+  method: string;
+  /** Path and query under the project's REST surface, checked by `restTarget`. */
+  target: string;
+  body?: string;
+}
+
+/** The engine's OpenAPI document for what the viewer may reach: as service, or as the role the viewer picked. */
+export async function getRestSpec(projectId: string, viewAs?: string): Promise<unknown> {
+  return call('GET', `/data/${encodeURIComponent(projectId)}/rest`, undefined, viewAsHeaders(viewAs, { Accept: 'application/openapi+json' }));
+}
+
+/** Runs one REST request on the admin port's endpoint. The engine picks the caller from `viewAs` alone. */
+export async function runRest(projectId: string, request: RestRequest, viewAs?: string): Promise<RestReply> {
+  const headers = viewAsHeaders(viewAs, { Accept: 'application/json' });
+  if (request.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch(`${BASE}/data/${encodeURIComponent(projectId)}/rest${request.target}`, {
+    method: request.method,
+    headers: { ...headers, [HEADER]: secret },
+    body: request.body,
+    credentials: 'omit',
+    cache: 'no-store',
+    referrerPolicy: 'no-referrer',
+  });
+  if (response.status === 401) {
+    signOut();
+    throw new ApiError(401, 'unauthorized', null);
+  }
+  return { status: response.status, contentType: response.headers.get('Content-Type') ?? '', body: await response.text() };
 }
