@@ -10,7 +10,7 @@ Reads and writes (insert, update, delete by id) go through the same permission f
 |---|---|---|
 | GraphQL | list, get by id, filters, ordering, paging, introspection, insert, update and delete by id | relationships, aggregates, subscriptions |
 | Permissions | select, insert, update and delete per role from `permissions.yaml`: filters, checks, column lists, presets | `_not`, nested groups, relationships, `_exists`, per-role row limits |
-| REST | refused | REST for documents |
+| REST | list, filter, order, page, insert, update and delete by id, under the same permissions ([REST](#rest)) | OpenAPI description, `rpc`, embedding, cursor paging |
 | Console | not served | collection browser |
 | Roles | every role the document names (`anon` and unnamed roles see no collection); the `service` role bypasses the rules | |
 
@@ -116,6 +116,71 @@ A token minted from a secret API key (role and scope both `service`) is not judg
 declared field of every declared collection, with no row filter, check or preset. It still reaches nothing the collections
 file does not declare, and the field values pass the same type checks. A service token that picks another role with
 `X-Excalibase-Role` is judged as that role.
+
+## REST
+
+The same collections are served over PostgREST-style REST at `/{projectId}/api/v1/{collection}`. A REST call is turned
+into the GraphQL request the engine already answers, with every value sent as a variable, so a REST caller meets exactly
+the row filter, check, column list, presets and per-role schema a GraphQL caller meets. The `service` role (a signed
+`scope=service` token) bypasses the rules on declared collections and fields and nothing else.
+
+```bash
+# list, filtered, ordered, paged
+curl "$HOST/shop/api/v1/orders?status=eq.open&total=gte.10&order=total.desc&limit=20&offset=0&select=id,owner,total" \
+  -H "Authorization: Bearer $TOKEN"
+
+# create (the role's presets fill the rest; the document comes back with return=representation)
+curl -X POST "$HOST/shop/api/v1/orders" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Prefer: return=representation" -d '{"status":"new","total":5}'
+
+# change or remove ONE document, by id
+curl -X PATCH  "$HOST/shop/api/v1/orders?id=eq.65f0c0ffee0000000000a001" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"status":"closed"}'
+curl -X DELETE "$HOST/shop/api/v1/orders?id=eq.65f0c0ffee0000000000a001" -H "Authorization: Bearer $TOKEN"
+```
+
+### Filters
+
+`column=operator.value`, several filters are ANDed. The operators a field type has come from the engine's capabilities,
+the same list GraphQL offers:
+
+| Operator | REST | String, int, long, double, datetime | Boolean, id (`objectId`) |
+|---|---|---|---|
+| equal, not equal | `eq`, `neq` | yes | yes |
+| order | `gt`, `gte`, `lt`, `lte` | yes | refused |
+| member | `in.(a,b,c)` (quote a value holding a comma: `in.("a,b",c)`) | yes | yes |
+| null test | `is.null`, `not.is.null` | yes | yes |
+
+An operator the field type does not have answers `400` naming the operator and the field, for example
+`Operator "gt" is not supported on BOOLEAN field "paid"`. Refused with `400`, never ignored: `like`, `ilike`, `match`,
+`cs`, `fts` and every other PostgREST operator, `not.` on anything but `is.null`, the `or`, `and` and `not` groups, a
+repeated operator on one column, a value of the wrong type (`total=eq.abc`), and a column the role cannot see (it is
+reported as unknown, the same as a column that does not exist). A filter can narrow what the role may read, never widen it.
+
+`select=a,b` (or `*`) chooses fields, `order=col.asc,col2.desc` sorts, `limit` and `offset` page (a `limit` above
+`app.max-rows` is a `400`). Embedding (`select=owner(id)`), `Range` paging, cursors, CSV and the singular-object media
+type are not served.
+
+### Writes
+
+- `POST` takes one JSON object. The body may carry only the columns the role may set; a preset (`set:` in the file) is
+  filled by the engine and cannot be sent. The answer is `201`, with the stored document as a one-element list when the
+  request has `Prefer: return=representation` and the role may read it, and no body otherwise.
+- `PATCH` (and `PUT`, which is the same) and `DELETE` change or remove one document and take `id=eq.<id>` and no other
+  parameter. A document the role's filter does not reach is `404`, the same as one that does not exist. The answer is `200`
+  with the document as a one-element list under `return=representation`, and `204` otherwise.
+- A document that fails the role's `check` is `403 permission_check_failed` and nothing is written.
+
+### Status codes
+
+| Status | Meaning |
+|---|---|
+| `400` `bad_request` | a column, operator, value or body the surface refuses, with the reason |
+| `403` `permission_denied` | the role can see the collection but holds no permission for this operation |
+| `403` `permission_check_failed` | the written document fails the role's `check` |
+| `404` `not_found` | no such collection or document, or the role has no permission on the collection at all (a hidden collection is indistinguishable from a missing one) |
+| `501` `surface_not_served` | the OpenAPI description (`GET /{projectId}/api/v1`) and `rpc` |
+| `503` `permissions_unavailable` | the permission document cannot be enforced |
 
 ### How a rule becomes a filter
 

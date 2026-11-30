@@ -13,6 +13,8 @@ import io.github.excalibase.permissions.SelectPermission;
 import io.github.excalibase.permissions.TablePermissions;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.UnknownProjectException;
+import io.github.excalibase.spi.DocumentRestRequest;
+import io.github.excalibase.spi.DocumentRestResponse;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -158,5 +160,64 @@ class DocumentEnginesTest {
 
         engines.close();
         assertThat(CountingProvider.OPEN.get() - openBefore).as("shutdown closes the last").isZero();
+    }
+
+    private static DocumentRestRequest listOrders() {
+        return new DocumentRestRequest(DocumentRestRequest.Method.GET, "orders", Map.of(), null, false);
+    }
+
+    @Test
+    void aRestCallRunsAsTheRequestsOwnCallerOnTheEngineOfTheCurrentDocument() {
+        AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
+        try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
+                PROJECT, serving(held))) {
+            DocumentRestResponse answer = engines.handle(PROJECT, listOrders(), new Principal("service", true, null, Map.of()));
+
+            assertThat(answer.status()).isEqualTo(200);
+            assertThat(CountingProvider.LAST_REST.get().collection()).isEqualTo("orders");
+            assertThat(CountingProvider.LAST_CALLER.get().bypassesPermissions()).isTrue();
+            engines.handle(PROJECT, listOrders(), user());
+            assertThat(CountingProvider.LAST_CALLER.get().bypassesPermissions()).isFalse();
+            assertThat(CountingProvider.LAST_CALLER.get().roles()).containsExactly("user");
+        }
+    }
+
+    @Test
+    void aRestCallForAnotherProjectIsA404AndRunsNothing() {
+        AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
+        try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
+                PROJECT, serving(held))) {
+            CountingProvider.LAST_REST.set(null);
+
+            DocumentRestResponse answer = engines.handle("other", listOrders(), user());
+
+            assertThat(answer.status()).isEqualTo(404);
+            assertThat(String.valueOf(answer.body())).contains("project_not_found");
+            assertThat(CountingProvider.LAST_REST.get()).isNull();
+        }
+    }
+
+    @Test
+    void aRestCallWhilePermissionsCannotBeEnforcedIsA503AndRunsNothing() {
+        AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
+        try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
+                PROJECT, serving(held))) {
+            engines.handle(PROJECT, listOrders(), user());
+            CountingProvider.LAST_REST.set(null);
+            PermissionProvider failing = new PermissionProvider() {
+                @Override public PermissionSet permissionsFor(String projectId) {
+                    throw new PermissionsUnavailableException("gone");
+                }
+                @Override public void evict(String projectId) { /* nothing is cached */ }
+            };
+            try (DocumentEngines broken = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
+                    PROJECT, failing)) {
+                DocumentRestResponse answer = broken.handle(PROJECT, listOrders(), user());
+
+                assertThat(answer.status()).isEqualTo(503);
+                assertThat(String.valueOf(answer.body())).contains("permissions_unavailable");
+            }
+            assertThat(CountingProvider.LAST_REST.get()).isNull();
+        }
     }
 }

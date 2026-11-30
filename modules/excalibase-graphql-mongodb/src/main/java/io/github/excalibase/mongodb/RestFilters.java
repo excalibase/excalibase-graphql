@@ -1,0 +1,257 @@
+package io.github.excalibase.mongodb;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Reads the query string of a REST call on a collection: {@code column=operator.value} filters, {@code order},
+ * {@code limit}, {@code offset} and {@code select}. The vocabulary is closed. A column the caller may not see, an
+ * operator the field type lacks and anything this surface does not have are refused with the reason, never ignored.
+ * The result is the argument map of the GraphQL field the engine already serves, so the permission path is the same.
+ */
+final class RestFilters {
+
+    private static final Set<String> LOGIC = Set.of("or", "and", "not", "not.or", "not.and");
+    private static final String SELECT = "select";
+    private static final String ORDER = "order";
+    private static final String LIMIT = "limit";
+    private static final String OFFSET = "offset";
+    private static final Set<String> PAGING = Set.of(SELECT, ORDER, LIMIT, OFFSET);
+    private static final String IS = "is";
+    private static final String NULL = "null";
+
+    private final MongoCapabilities capabilities;
+
+    RestFilters(MongoCapabilities capabilities) {
+        this.capabilities = capabilities;
+    }
+
+    /** What a list call asks for, in the engine's own argument shapes. */
+    record ListArguments(Map<String, Object> where, List<Map<String, Object>> orderBy, Integer limit, Integer offset,
+                         List<String> select) {
+    }
+
+    ListArguments list(CollectionDef def, MaskView view, Map<String, List<String>> params) {
+        Map<String, Object> where = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> param : params.entrySet()) {
+            if (PAGING.contains(param.getKey())) {
+                continue;
+            }
+            if (LOGIC.contains(param.getKey())) {
+                throw new RequestException("\"" + param.getKey() + "\" groups are not supported on documents: send plain column filters, which are ANDed");
+            }
+            filter(def, view, param.getKey(), param.getValue(), where);
+        }
+        return new ListArguments(where, order(def, view, single(params, ORDER)), paging(LIMIT, single(params, LIMIT)),
+                paging(OFFSET, single(params, OFFSET)), select(def, view, single(params, SELECT)));
+    }
+
+    /** The one id of an update or delete: {@code id=eq.<id>} and no other parameter. */
+    String idOnly(Map<String, List<String>> params) {
+        List<String> ids = params.get(CollectionDef.ID_FIELD);
+        if (params.size() != 1 || ids == null || ids.size() != 1 || !ids.getFirst().startsWith("eq.")) {
+            throw new RequestException("A document is changed or removed by its id alone: send id=eq.<id> and no other parameter");
+        }
+        return ids.getFirst().substring("eq.".length());
+    }
+
+    private void filter(CollectionDef def, MaskView view, String column, List<String> values, Map<String, Object> where) {
+        if (!def.declares(column) || !view.filterable(def).contains(column)) {
+            throw unknown(column);
+        }
+        FieldKind kind = def.kindOf(column);
+        for (String value : values) {
+            int dot = value.indexOf('.');
+            if (dot < 1) {
+                throw new RequestException("The filter for \"" + column + "\" must look like operator.value, for example eq.5");
+            }
+            String operator = value.substring(0, dot);
+            String rest = value.substring(dot + 1);
+            boolean negated = "not".equals(operator);
+            if (negated) {
+                operator = IS;
+                if (!(IS + "." + NULL).equals(rest)) {
+                    throw new RequestException("\"not.\" is supported only as not.is.null on documents");
+                }
+                rest = NULL;
+            }
+            put(where, column, kind, operator, rest, negated);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void put(Map<String, Object> where, String column, FieldKind kind, String operator, String rest, boolean negated) {
+        Op op = op(operator);
+        if (!capabilities.supports(kind, op)) {
+            throw new RequestException("Operator \"" + operator + "\" is not supported on " + kind + " field \"" + column + "\"");
+        }
+        Object value = switch (op) {
+            case IS_NULL -> isNull(column, rest, negated);
+            case IN -> members(column, kind, rest);
+            default -> scalar(column, kind, rest);
+        };
+        Map<String, Object> operators = (Map<String, Object>) where.computeIfAbsent(column, key -> new LinkedHashMap<>());
+        if (operators.put(op.graphqlName(), value) != null) {
+            throw new RequestException("\"" + operator + "\" is sent twice for \"" + column + "\"");
+        }
+    }
+
+    private static RequestException badValue(String column, String expected) {
+        return new RequestException("The value for \"" + column + "\" must be " + expected);
+    }
+
+    private static RequestException unknown(String column) {
+        return new RequestException("Unknown column \"" + column + "\"");
+    }
+
+    private static Op op(String operator) {
+        return switch (operator) {
+            case "eq" -> Op.EQ;
+            case "neq" -> Op.NEQ;
+            case "gt" -> Op.GT;
+            case "gte" -> Op.GTE;
+            case "lt" -> Op.LT;
+            case "lte" -> Op.LTE;
+            case "in" -> Op.IN;
+            case IS -> Op.IS_NULL;
+            default -> throw new RequestException("Operator \"" + operator + "\" is not supported on documents; use eq, neq, gt, gte, lt, lte, in or is.null");
+        };
+    }
+
+    private static Object isNull(String column, String rest, boolean negated) {
+        if (!NULL.equals(rest)) {
+            throw new RequestException("\"is\" on \"" + column + "\" takes null: is.null or not.is.null");
+        }
+        return !negated;
+    }
+
+    private static List<Object> members(String column, FieldKind kind, String rest) {
+        if (rest.length() < 2 || rest.charAt(0) != '(' || rest.charAt(rest.length() - 1) != ')') {
+            throw new RequestException("\"in\" on \"" + column + "\" takes a list in brackets: in.(a,b)");
+        }
+        String inner = rest.substring(1, rest.length() - 1);
+        List<Object> members = new ArrayList<>();
+        if (!inner.isEmpty()) {
+            for (String item : split(inner)) {
+                members.add(scalar(column, kind, item));
+            }
+        }
+        return members;
+    }
+
+    /** Splits on commas outside double quotes; a quoted item may hold commas and is unquoted. */
+    private static List<String> split(String text) {
+        List<String> items = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean quoted = false;
+        for (char c : text.toCharArray()) {
+            if (c == '"') {
+                quoted = !quoted;
+            } else if (c == ',' && !quoted) {
+                items.add(current.toString());
+                current.setLength(0);
+            } else {
+                current.append(c);
+            }
+        }
+        if (quoted) {
+            throw new RequestException("A quoted value in a list is not closed");
+        }
+        items.add(current.toString());
+        return items;
+    }
+
+    private static Object scalar(String column, FieldKind kind, String text) {
+        try {
+            return switch (kind) {
+                case STRING, OBJECT_ID, DATETIME -> text;
+                case INT -> Integer.parseInt(text);
+                case LONG -> Long.parseLong(text);
+                case DOUBLE -> finite(Double.parseDouble(text), column);
+                case BOOLEAN -> bool(column, text);
+            };
+        } catch (NumberFormatException _) {
+            throw badValue(column, "a number of type " + kind);
+        }
+    }
+
+    private static Double finite(double number, String column) {
+        if (!Double.isFinite(number)) {
+            throw badValue(column, "a finite number");
+        }
+        return number;
+    }
+
+    private static Boolean bool(String column, String text) {
+        if ("true".equals(text) || "false".equals(text)) {
+            return Boolean.valueOf(text);
+        }
+        throw badValue(column, "true or false");
+    }
+
+    private static List<Map<String, Object>> order(CollectionDef def, MaskView view, String order) {
+        List<Map<String, Object>> terms = new ArrayList<>();
+        if (order == null || order.isBlank()) {
+            return terms;
+        }
+        for (String term : order.split(",", -1)) {
+            String[] parts = term.split("\\.", -1);
+            String direction = parts.length == 2 ? parts[1] : "asc";
+            if (parts.length > 2 || !("asc".equals(direction) || "desc".equals(direction))) {
+                throw new RequestException("Order terms look like column, column.asc or column.desc");
+            }
+            if (!def.declares(parts[0]) || !view.filterable(def).contains(parts[0])) {
+                throw unknown(parts[0]);
+            }
+            terms.add(Map.of("field", parts[0], "direction", direction.toUpperCase(Locale.ROOT)));
+        }
+        return terms;
+    }
+
+    private static Integer paging(String name, String text) {
+        if (text == null) {
+            return null;
+        }
+        try {
+            int number = Integer.parseInt(text);
+            if (number < 0) {
+                throw new RequestException(name + " must not be negative");
+            }
+            return number;
+        } catch (NumberFormatException _) {
+            throw new RequestException(name + " must be a whole number");
+        }
+    }
+
+    private static List<String> select(CollectionDef def, MaskView view, String select) {
+        List<String> readable = new ArrayList<>();
+        readable.add(CollectionDef.ID_FIELD);
+        def.fields().keySet().stream().filter(view.selectable(def)::contains).forEach(readable::add);
+        if (select == null || select.isBlank() || "*".equals(select)) {
+            return readable;
+        }
+        List<String> chosen = new ArrayList<>();
+        for (String name : select.split(",", -1)) {
+            if (!readable.contains(name)) {
+                throw unknown(name);
+            }
+            chosen.add(name);
+        }
+        return chosen;
+    }
+
+    private static String single(Map<String, List<String>> params, String name) {
+        List<String> values = params.get(name);
+        if (values == null) {
+            return null;
+        }
+        if (values.size() > 1) {
+            throw new RequestException("\"" + name + "\" may be sent once");
+        }
+        return values.getFirst();
+    }
+}

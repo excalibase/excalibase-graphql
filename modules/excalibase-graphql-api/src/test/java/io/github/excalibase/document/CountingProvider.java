@@ -1,6 +1,8 @@
 package io.github.excalibase.document;
 
 import io.github.excalibase.rls.UserContext;
+import io.github.excalibase.spi.DocumentRestRequest;
+import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.spi.QueryEngine;
 import io.github.excalibase.spi.QueryEngineProvider;
 
@@ -20,6 +22,8 @@ public final class CountingProvider implements QueryEngineProvider {
     static final AtomicInteger BUILT = new AtomicInteger();
     /** Who the most recent request ran as, as the engine saw it. */
     public static final AtomicReference<UserContext> LAST_CALLER = new AtomicReference<>();
+    /** The most recent REST call, as the engine received it. */
+    public static final AtomicReference<DocumentRestRequest> LAST_REST = new AtomicReference<>();
 
     /** A ServiceLoader scan builds one of these, so the count shows whether a caller scans. */
     public CountingProvider() {
@@ -40,6 +44,13 @@ public final class CountingProvider implements QueryEngineProvider {
             public Map<String, Object> execute(String query, Map<String, Object> variables, UserContext caller) {
                 LAST_CALLER.set(caller);
                 return Map.of("data", Map.of());
+            }
+
+            @Override
+            public DocumentRestResponse rest(DocumentRestRequest request, UserContext caller) {
+                LAST_CALLER.set(caller);
+                LAST_REST.set(request);
+                return new DocumentRestResponse(200, List.of());
             }
 
             @Override

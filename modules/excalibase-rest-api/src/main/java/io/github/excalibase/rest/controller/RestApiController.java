@@ -29,6 +29,9 @@ import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.RlsContext;
 import io.github.excalibase.security.RlsOp;
 import io.github.excalibase.security.SecurityConstants;
+import io.github.excalibase.spi.DocumentRestGateway;
+import io.github.excalibase.spi.DocumentRestRequest;
+import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.http.Accepts;
 import io.github.excalibase.http.Reply;
 import io.micronaut.context.annotation.Value;
@@ -51,6 +54,7 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
+import jakarta.inject.Inject;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -103,6 +107,7 @@ public class RestApiController {
     private final int maxRows;
     private final boolean capNestedLists;
     private final boolean strictSelectNames;
+    private DocumentRestGateway documents;
 
     public RestApiController(SchemaProvider schemaProvider, NamedParameterJdbcTemplate namedJdbc,
                              TransactionTemplate txTemplate, ObjectMapper mapper,
@@ -116,6 +121,12 @@ public class RestApiController {
         this.txTemplate = txTemplate;
         this.mapper = mapper;
         this.maxRows = maxRows;
+    }
+
+    /** Set when the project is a document database: its REST is answered by the engine, never by SQL. */
+    @Inject
+    public void serveDocuments(@Nullable DocumentRestGateway gateway) {
+        this.documents = gateway;
     }
 
     @Get(produces = "application/openapi+json")
@@ -139,6 +150,9 @@ public class RestApiController {
             @Header("Accept-Profile") @Nullable String acceptProfile,
             HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
+        if (documents != null) {
+            return document(DocumentRestRequest.Method.GET, table, allParams, null, prefer, request);
+        }
 
         var resolved = resolveContext(table, acceptProfile, request);
         if (resolved.refusal() != null) return resolved.refusal();
@@ -226,6 +240,9 @@ public class RestApiController {
             @Header("Content-Profile") @Nullable String cp,
             @QueryValue("on_conflict") @Nullable String onConflict,
             HttpRequest<?> request) {
+        if (documents != null) {
+            return document(DocumentRestRequest.Method.POST, table, allParams(request), body, prefer, request);
+        }
 
         var resolved = resolveContext(table, cp, request);
         if (resolved.refusal() != null) return resolved.refusal();
@@ -394,6 +411,9 @@ public class RestApiController {
             @Header("Prefer") @Nullable String prefer, @Header("Content-Profile") @Nullable String cp,
             HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
+        if (documents != null) {
+            return document(DocumentRestRequest.Method.DELETE, table, allParams, null, prefer, request);
+        }
 
         var resolved = resolveContext(table, cp, request);
         if (resolved.refusal() != null) return resolved.refusal();
@@ -411,6 +431,9 @@ public class RestApiController {
 
 
     private HttpResponse<Object> mutate(String table, Map<String, Object> body, String prefer, String cp, Map<String, List<String>> allParams, HttpRequest<?> request) {
+        if (documents != null) {
+            return document(DocumentRestRequest.Method.PATCH, table, allParams, body, prefer, request);
+        }
         var resolved = resolveContext(table, cp, request);
         if (resolved.refusal() != null) return resolved.refusal();
         var ctx = resolved.context();
@@ -423,6 +446,18 @@ public class RestApiController {
         Integer maxAffected = parseMaxAffected(prefer);
         return executeDml(ctx.compiler().compileUpdate(ctx.tableKey(), body, filters), ctx.scope(filters), rollback,
                 maxAffected, prefer, HttpStatus.OK, null);
+    }
+
+    /** A document database answers REST itself: the engine reads the call, applies the permission document and replies. */
+    private HttpResponse<Object> document(DocumentRestRequest.Method method, String collection, Map<String, List<String>> params,
+                                          Object body, String prefer, HttpRequest<?> request) {
+        String path = request.getPath();
+        String project = path.substring(1, path.indexOf('/', 1));
+        boolean representation = preferContains(prefer, PREFER_REPRESENTATION);
+        DocumentRestResponse answer = documents.handle(project,
+                new DocumentRestRequest(method, collection, params, body, representation), getPrincipal(request));
+        var response = Reply.status(answer.status());
+        return answer.body() == null ? response : response.body(answer.body());
     }
 
     private static HttpResponse<Object> permissionDenied(String message) {
