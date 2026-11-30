@@ -124,6 +124,15 @@ t_start_fails_with_the_logs_hint_when_the_server_never_comes_up() {
   if grep -q "change_password" "$SHIM_LOG" || [ -e "$PRESONAR_SONAR_DIR/.configured-1" ]; then echo "start carried on into setup after the timeout"; return 1; fi
 }
 
+t_start_stops_with_the_sysctl_hint_when_max_map_count_is_too_low() {
+  load
+  echo 65530 > "$PRESONAR_MAP_COUNT_FILE"
+  ( bounded 20 start ) >/dev/null 2>"$REPO/err"
+  [ $? = 2 ] || { echo "start did not exit 2"; return 1; }
+  grep -q "sysctl -w vm.max_map_count=262144" "$REPO/err" || { echo "no sysctl hint"; return 1; }
+  if grep -q "^docker" "$SHIM_LOG" 2>/dev/null; then echo "docker ran despite the low setting"; return 1; fi
+}
+
 t_start_refuses_an_existing_container_from_another_image() {
   load
   up() { return 0; }
