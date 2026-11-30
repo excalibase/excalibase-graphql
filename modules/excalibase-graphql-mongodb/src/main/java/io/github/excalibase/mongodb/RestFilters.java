@@ -16,7 +16,11 @@ import java.util.Set;
 final class RestFilters {
 
     private static final Set<String> LOGIC = Set.of("or", "and", "not", "not.or", "not.and");
-    private static final Set<String> PAGING = Set.of("select", "order", "limit", "offset");
+    private static final String SELECT = "select";
+    private static final String ORDER = "order";
+    private static final String LIMIT = "limit";
+    private static final String OFFSET = "offset";
+    private static final Set<String> PAGING = Set.of(SELECT, ORDER, LIMIT, OFFSET);
     private static final String IS = "is";
     private static final String NULL = "null";
 
@@ -42,8 +46,8 @@ final class RestFilters {
             }
             filter(def, view, param.getKey(), param.getValue(), where);
         }
-        return new ListArguments(where, order(def, view, single(params, "order")), paging("limit", single(params, "limit")),
-                paging("offset", single(params, "offset")), select(def, view, single(params, "select")));
+        return new ListArguments(where, order(def, view, single(params, ORDER)), paging(LIMIT, single(params, LIMIT)),
+                paging(OFFSET, single(params, OFFSET)), select(def, view, single(params, SELECT)));
     }
 
     /** The one id of an update or delete: {@code id=eq.<id>} and no other parameter. */

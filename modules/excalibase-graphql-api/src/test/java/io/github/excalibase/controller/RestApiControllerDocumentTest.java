@@ -67,7 +67,8 @@ class RestApiControllerDocumentTest {
             @Override public void evict(String projectId) { /* nothing is cached */ }
         };
         engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30, PROJECT, permissions);
-        controller = new RestApiController(schemaProvider, jdbc, transactions, new ObjectMapper(), 30, false, false, engines);
+        controller = new RestApiController(schemaProvider, jdbc, transactions, new ObjectMapper(), 30, false, false);
+        controller.serveDocuments(engines);
         CountingProvider.LAST_REST.set(null);
     }
 

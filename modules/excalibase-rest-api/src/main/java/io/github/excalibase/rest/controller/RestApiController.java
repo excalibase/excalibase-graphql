@@ -54,6 +54,7 @@ import io.micronaut.http.annotation.Put;
 import io.micronaut.http.annotation.QueryValue;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.scheduling.TaskExecutors;
+import jakarta.inject.Inject;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -106,15 +107,13 @@ public class RestApiController {
     private final int maxRows;
     private final boolean capNestedLists;
     private final boolean strictSelectNames;
-    private final DocumentRestGateway documents;
+    private DocumentRestGateway documents;
 
     public RestApiController(SchemaProvider schemaProvider, NamedParameterJdbcTemplate namedJdbc,
                              TransactionTemplate txTemplate, ObjectMapper mapper,
                              @Value("${app.max-rows:30}") int maxRows,
                              @Value("${app.cap-nested-lists:false}") boolean capNestedLists,
-                             @Value("${app.rest.strict-select-names:false}") boolean strictSelectNames,
-                             @Nullable DocumentRestGateway documents) {
-        this.documents = documents;
+                             @Value("${app.rest.strict-select-names:false}") boolean strictSelectNames) {
         this.capNestedLists = capNestedLists;
         this.strictSelectNames = strictSelectNames;
         this.schemaProvider = schemaProvider;
@@ -122,6 +121,12 @@ public class RestApiController {
         this.txTemplate = txTemplate;
         this.mapper = mapper;
         this.maxRows = maxRows;
+    }
+
+    /** Set when the project is a document database: its REST is answered by the engine, never by SQL. */
+    @Inject
+    public void serveDocuments(@Nullable DocumentRestGateway gateway) {
+        this.documents = gateway;
     }
 
     @Get(produces = "application/openapi+json")

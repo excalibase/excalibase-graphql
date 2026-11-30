@@ -116,7 +116,7 @@ class DocumentRestEngineTest extends AbstractEngineTest {
 
     private static void assertRefused(DocumentRestResponse response, int status, String code) {
         assertThat(response.status()).as(String.valueOf(response.body())).isEqualTo(status);
-        assertThat(response.body()).isInstanceOfSatisfying(Map.class, body -> assertThat(body.get(CODE)).isEqualTo(code));
+        assertThat(response.body()).isInstanceOfSatisfying(Map.class, body -> assertThat(body).containsEntry(CODE, code));
     }
 
     private Document stored(String id) {
@@ -263,6 +263,31 @@ class DocumentRestEngineTest extends AbstractEngineTest {
         assertRefused(get(engine, reader(), "total=in.(1,x)"), 400, BAD_REQUEST);
         assertRefused(get(engine, reader(), "total=in.1,2"), 400, BAD_REQUEST);
         assertRefused(get(engine, reader(), "owner=is.maybe"), 400, BAD_REQUEST);
+    }
+
+    @Test
+    void namesThatAreNotDeclaredColumnsNeverReachTheQueryText() {
+        QueryEngine engine = engine();
+
+        for (String name : List.of("id}{__schema", "id total", "id)", "__typename", "owner(id)")) {
+            var selected = get(engine, service(), "select=" + name);
+            assertRefused(selected, 400, BAD_REQUEST);
+            assertThat(selected.body().toString()).contains("Unknown column");
+            assertThat(get(engine, service(), "order=" + name + ".asc").body().toString()).contains("Unknown column");
+            assertThat(get(engine, service(), name + "=eq.x").body().toString()).contains("Unknown column");
+        }
+    }
+
+    @Test
+    void aValueOfTheWrongShapeIsAPlainMessageWithNoJavaTypeNames() {
+        QueryEngine engine = engine();
+
+        var response = call(engine, user("u7"), Method.POST, "", Map.of(TOTAL, Map.of("a", 1)), true);
+
+        assertRefused(response, 400, BAD_REQUEST);
+        assertThat(response.body().toString()).contains("wrong type").doesNotContain("Map").doesNotContain("List");
+        assertThat(call(engine, user("u7"), Method.POST, "", Map.of(TOTAL, List.of(1)), true).body().toString())
+                .doesNotContain("List");
     }
 
     @Test

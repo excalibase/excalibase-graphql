@@ -3,7 +3,6 @@ package io.github.excalibase.mongodb;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.security.PermissionErrors;
 import io.github.excalibase.spi.DocumentRestRequest;
-import io.github.excalibase.spi.DocumentRestRequest.Method;
 import io.github.excalibase.spi.DocumentRestResponse;
 
 import java.util.ArrayList;
@@ -186,6 +185,9 @@ final class MongoRest {
         }
         if (INTERNAL_MESSAGE.equals(message)) {
             return failure(500, INTERNAL, message);
+        }
+        if (message.startsWith("Variable ")) {
+            return failure(400, BAD_REQUEST, "A value has the wrong type for its field");
         }
         return failure(400, BAD_REQUEST, message);
     }
