@@ -230,7 +230,7 @@ scripts/sonar-local.sh gaps          # SonarCloud rules the Community build lack
 - **Coverage.** The gate's coverage condition only counts when the analysis had a coverage report; otherwise it is shown as
   skipped. The engine's coverage comes from the JaCoCo reports its tests write (the pom already names them), so run the tests first if you want that condition checked.
 - **Credentials.** A local admin password and token are created on first start in `~/.config/presonar` (mode 600) and are never printed.
-  Data lives in `~/.local/share/presonar-sonarqube` (`PRESONAR_SONAR_DIR` overrides it).
+  Data lives in `~/.local/share/presonar-sonarqube`; set `PRESONAR_SONAR_DIR` to put it on a bigger disk (the image alone is 1 GB and the indexes grow). Credentials never appear on a command line.
 - **Linux only.** It needs docker, curl, jq and python3. Heavy machine? Run scans one at a time.
 - **Gaps.** The Community build lacks some SonarCloud rules, so a clean local scan is a strong hint, not a guarantee:
   java: 595 of 671 rules exist locally; missing are the javasecurity (29), javabugs (9, which includes the S2259 null-pointer bug rule), javaarchitecture (8) and 30 plain rules. `scripts/sonar-local.sh gaps` lists them. TypeScript and JavaScript lose about 64 and 63 rules, mostly the tssecurity taint rules.
