@@ -12,6 +12,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -140,7 +141,7 @@ class GraphqlSchemaManagerReloadTest {
         permissions.manager = manager;
         manager.init();
         JwtClaims claims = new JwtClaims("u-1", "proj-1", "acme", "demo", "", "service", "apikey:1", "service", 1L);
-        Principal service = new Principal(Principal.SERVICE, true, claims, java.util.Map.of());
+        Principal service = new Principal(Principal.SERVICE, true, claims, Map.of());
 
         manager.resolveEngineState("acme", "proj-1", service);
         var next = manager.resolveEngineState("acme", "proj-1", service);
@@ -239,7 +240,7 @@ class GraphqlSchemaManagerReloadTest {
         RequestInTheWindow manager = new RequestInTheWindow(permissions);
         manager.init();
         JwtClaims claims = new JwtClaims("u-1", "proj-1", "acme", "demo", "", "service", "apikey:1", "service", 1L);
-        manager.caller = new Principal(Principal.SERVICE, true, claims, java.util.Map.of());
+        manager.caller = new Principal(Principal.SERVICE, true, claims, Map.of());
         manager.resolveEngineState("acme", "proj-1", manager.caller);   // the old reflection is now cached
 
         manager.columns = List.of("id", "added");
@@ -260,7 +261,7 @@ class GraphqlSchemaManagerReloadTest {
         RequestInTheWindow manager = new RequestInTheWindow(permissions);
         manager.init();
         JwtClaims claims = new JwtClaims("u-1", "proj-1", "acme", "demo", "", "service", "apikey:1", "service", 1L);
-        manager.caller = new Principal(Principal.SERVICE, true, claims, java.util.Map.of());
+        manager.caller = new Principal(Principal.SERVICE, true, claims, Map.of());
         manager.resolveEngineState("acme", "proj-1", manager.caller);
 
         manager.columns = List.of("id", "added");
@@ -279,7 +280,7 @@ class GraphqlSchemaManagerReloadTest {
         ScriptedManager manager = new ScriptedManager(new StallsOneRequest(), true);
         manager.init();
         JwtClaims claims = new JwtClaims("u-1", "proj-1", "acme", "demo", "", "service", "apikey:1", "service", 1L);
-        Principal service = new Principal(Principal.SERVICE, true, claims, java.util.Map.of());
+        Principal service = new Principal(Principal.SERVICE, true, claims, Map.of());
 
         assertThat(manager.resolveEngineState("acme", "proj-1", service))
                 .isSameAs(manager.resolveEngineState("acme", "proj-1", service));
@@ -319,7 +320,7 @@ class GraphqlSchemaManagerReloadTest {
     void draftTestCachesNoStaleReflection() {
         ReloadsWhileReflecting manager = new ReloadsWhileReflecting();
         manager.init();
-        Principal role = new Principal("user", false, null, java.util.Map.of());
+        Principal role = new Principal("user", false, null, Map.of());
         DocumentValidation.Draft draft = new DocumentValidation.Draft(emptyDocument("proj-1"), List.of());
         TenantContext.setTenantId("proj-1");
         try {
@@ -328,7 +329,7 @@ class GraphqlSchemaManagerReloadTest {
             TenantContext.clear();
         }
         JwtClaims claims = new JwtClaims("u-1", "proj-1", "acme", "demo", "", "service", "apikey:1", "service", 1L);
-        Principal service = new Principal(Principal.SERVICE, true, claims, java.util.Map.of());
+        Principal service = new Principal(Principal.SERVICE, true, claims, Map.of());
 
         var next = manager.resolveEngineState("acme", "proj-1", service);
 
