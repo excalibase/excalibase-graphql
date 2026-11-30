@@ -22,7 +22,8 @@ import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
- * Reads the metadata document: a small header ({@code format}, {@code projectId}) around the permission rules, which go to {@link PermissionSetParser} untouched so the rule grammar
+ * Reads the metadata document, in either of its two shapes: the list format, or the rules-only format B that
+ * {@link RulesFileTranslator} turns into it. The list format is a small header ({@code format}, {@code projectId}) around the permission rules, which go to {@link PermissionSetParser} untouched so the rule grammar
  * exists once. The engine at load and {@code excalibase validate} both come through here, so they cannot
  * disagree. Any problem refuses the whole document.
  */
@@ -31,6 +32,8 @@ public final class MetadataDocumentParser {
     private static final Logger log = LoggerFactory.getLogger(MetadataDocumentParser.class);
     public static final int MAX_BYTES = 1024 * 1024;
     static final int FORMAT = 1;
+    /** The project a rules-only file is read for when the caller names none: it only checks the file. */
+    private static final String UNBOUND_PROJECT = "unbound";
     private static final String PROJECT_ID = "projectId";
     private static final String TABLES = "tables";
     private static final String FUNCTIONS = "functions";
@@ -178,16 +181,26 @@ public final class MetadataDocumentParser {
         if (root == null || !root.isObject()) {
             throw new MetadataDocumentException("document: must be an object");
         }
-        ObjectNode document = (ObjectNode) root;
+        RulesFileTranslator rulesFile = RulesFileTranslator.applies(root)
+                ? new RulesFileTranslator(JSON, ConfigText.positions(text)) : null;
+        ObjectNode document = rulesFile == null ? (ObjectNode) root
+                : rulesFile.translate(root, expectedProjectId == null ? UNBOUND_PROJECT : expectedProjectId);
         document.fieldNames().forEachRemaining(key -> {
             if (!KEYS.contains(key)) {
                 throw new MetadataDocumentException(unknownKey(key));
             }
         });
         requireFormat(document);
-        PermissionSet permissions = rules(document, projectId(document), version);
-        refuseReserved(permissions);
-        return withJwt(document, permissions, environment);
+        try {
+            PermissionSet permissions = rules(document, projectId(document), version);
+            refuseReserved(permissions);
+            return withJwt(document, permissions, environment);
+        } catch (MetadataDocumentException e) {
+            if (rulesFile == null) {
+                throw e;
+            }
+            throw new MetadataDocumentException(rulesFile.explain(e.getMessage()), e);
+        }
     }
 
     /** The section decides the verifier, or is refused, or is identical to the engine's and adds nothing. */

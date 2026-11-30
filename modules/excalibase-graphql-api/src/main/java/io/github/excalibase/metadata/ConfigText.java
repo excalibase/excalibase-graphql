@@ -31,8 +31,7 @@ final class ConfigText {
             throw new MetadataDocumentException("document: is empty");
         }
         try {
-            return text.stripLeading().startsWith("{") || text.stripLeading().startsWith("[")
-                    ? json.readTree(text) : yaml(text, json);
+            return isJson(text) ? json.readTree(text) : yaml(text, json);
         } catch (JsonProcessingException e) {
             var location = e.getLocation();
             throw new MetadataDocumentException("json: " + e.getOriginalMessage()
@@ -40,11 +39,26 @@ final class ConfigText {
         }
     }
 
-    private static JsonNode yaml(String text, ObjectMapper json) {
+    static boolean isJson(String text) {
+        String start = text.stripLeading();
+        return start.startsWith("{") || start.startsWith("[");
+    }
+
+    /** Where each key of an already-read text starts, for errors that name a line and column. */
+    static SourcePositions positions(String text) {
+        return SourcePositionReader.of(text, yamlOptions());
+    }
+
+    private static LoaderOptions yamlOptions() {
         LoaderOptions options = new LoaderOptions();
         options.setAllowDuplicateKeys(false);
         options.setMaxAliasesForCollections(50);
         options.setCodePointLimit(MetadataDocumentParser.MAX_BYTES);
+        return options;
+    }
+
+    private static JsonNode yaml(String text, ObjectMapper json) {
+        LoaderOptions options = yamlOptions();
         try {
             Yaml yaml = new Yaml(new TextDates(options));
             Node root = yaml.compose(new StringReader(text));

@@ -126,6 +126,7 @@ nav:
       - Full-Text & Vector Search: features/search-and-vector.md
       - Real-Time Subscriptions: features/subscriptions.md
       - API Permissions: features/permissions.md
+      - Rules file (format B): features/rules-file.md
       - Permission Enforcement: features/rls-architecture.md
       - CORS (per-project origins): features/cors.md
       - Monitoring Level: features/monitoring-level.md
