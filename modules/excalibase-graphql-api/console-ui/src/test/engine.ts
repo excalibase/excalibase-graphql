@@ -47,9 +47,9 @@ export const SCHEMA = {
       name: 'orders',
       kind: 'table',
       columns: [
-        { name: 'id', type: 'int8', primaryKey: true },
-        { name: 'customer_id', type: 'int8', primaryKey: false },
-        { name: 'internal_note', type: 'text', primaryKey: false },
+        { name: 'id', type: 'int8', primaryKey: true, ruleOperators: ['_eq', '_neq', '_gt', '_in', '_is_null'], ruleInput: 'number' },
+        { name: 'customer_id', type: 'int8', primaryKey: false, ruleOperators: ['_eq', '_neq', '_in', '_is_null'], ruleInput: 'number' },
+        { name: 'internal_note', type: 'text', primaryKey: false, ruleOperators: ['_eq', '_neq', '_like', '_is_null'], ruleInput: 'text' },
       ],
       references: [{ schema: 'public', table: 'customers', columns: ['customer_id'], referencedColumns: ['id'] }],
       referencedBy: [{ schema: 'public', table: 'order_items', columns: ['order_id'], referencedColumns: ['id'] }],

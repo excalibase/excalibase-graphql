@@ -3,6 +3,7 @@ package io.github.excalibase.schema;
 import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.access.ProbeRunner;
+import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.security.Principal;
 
 import io.micronaut.core.propagation.MutablePropagatedContext;
@@ -21,6 +22,14 @@ public interface AccessPlans {
      * it runs, and nothing outlives the request.
      */
     AccessPlan planFor(Principal principal, MutablePropagatedContext request);
+
+    /**
+     * As {@link #planFor}, for a role of {@code draft}, a permission document that is not the one served: the engine
+     * is built from it for this request alone and nothing is cached or kept.
+     *
+     * @throws SurfaceNotServedException the database is one that enforces permissions in its own engine
+     */
+    AccessPlan planForDraft(Principal principal, PermissionSet draft, MutablePropagatedContext request);
 
     /**
      * The roles a viewer may be shown the project as: {@code anon} and each role the permission document names,

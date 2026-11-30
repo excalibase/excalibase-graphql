@@ -22,6 +22,10 @@ export interface SchemaColumn {
   name: string;
   type: string;
   primaryKey: boolean;
+  /** The comparisons a row rule may make on this column (`_eq`...), as the engine's dialect types it; absent when it cannot enforce rules. */
+  ruleOperators?: string[];
+  /** The kind of value a rule compares this column with. */
+  ruleInput?: 'number' | 'boolean' | 'text';
 }
 
 export interface TableLink {
@@ -272,14 +276,30 @@ function viewAsHeaders(viewAs: string | undefined, base: Record<string, string>)
 
 const hasErrors = (body: unknown): body is { errors: GraphqlError[] } => Array.isArray((body as { errors?: unknown } | null)?.errors);
 
+/** A read run against permissions text that is not saved: the engine reads the text itself, as it would a save, and serves the role it describes. */
+export interface DraftRun {
+  rules: string;
+  userId: string;
+}
+
 /**
  * Runs one GraphQL request on the data endpoint: as service, or read-only as `viewAs`. The engine builds the caller
  * from that name alone; a refusal it words as a GraphQL error comes back as a reply, so the page shows it as one.
  */
-export async function runData(projectId: string, query: string, viewAs?: string, extra: GraphqlExtra = {}): Promise<GraphqlReply> {
+export async function runData(
+  projectId: string,
+  query: string,
+  viewAs?: string,
+  extra: GraphqlExtra = {},
+  draft?: DraftRun,
+): Promise<GraphqlReply> {
   const headers = viewAsHeaders(viewAs, { 'Content-Type': 'application/json' });
+  if (draft) {
+    headers['X-Excalibase-View-As-User'] = draft.userId;
+  }
+  const body = draft ? { query, ...extra, draftRules: draft.rules } : { query, ...extra };
   try {
-    return await call<GraphqlReply>('POST', `/data/${encodeURIComponent(projectId)}/graphql`, JSON.stringify({ query, ...extra }), headers);
+    return await call<GraphqlReply>('POST', `/data/${encodeURIComponent(projectId)}/graphql`, JSON.stringify(body), headers);
   } catch (failure) {
     if (failure instanceof ApiError && failure.status !== 401 && hasErrors(failure.body)) {
       return { errors: failure.body.errors };

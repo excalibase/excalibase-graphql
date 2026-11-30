@@ -13,6 +13,7 @@ import {
   exportName,
   rewriteLosesText,
   serialize,
+  setCondition,
   setOperation,
   validRole,
   widens,
@@ -20,6 +21,7 @@ import {
   type Change,
   type Operation,
   type PermissionsDoc,
+  type RulePart,
 } from './lib/docmodel';
 import { classify, describe, restoreFailure, UNREACHABLE, type Outcome, type Warning } from './lib/outcome';
 import { patchYaml, treesEqual } from './lib/yamlPatch';
@@ -96,6 +98,8 @@ export interface Workbench extends State {
   reload: () => Promise<void>;
   edit: (text: string) => void;
   toggle: (table: string, role: string, operation: Operation, on: boolean) => boolean;
+  /** Puts one row rule into the draft; false when the draft cannot take it now (it is being read, or a save is running). */
+  setRule: (table: string, role: string, operation: Operation, part: RulePart, rule: Record<string, unknown>) => boolean;
   addRole: (name: string, known: string[]) => string | null;
   /** Takes the `jwt:` section out of the draft: the engine's own settings say how tokens are checked now. */
   removeJwt: () => void;
@@ -318,6 +322,18 @@ export function WorkbenchProvider({ onSignedOut, children }: { onSignedOut: () =
     [rewriteFrom],
   );
 
+  const setRule = useCallback(
+    (table: string, role: string, operation: Operation, part: RulePart, rule: Record<string, unknown>) => {
+      const { tree, treeFor, draft, busy } = latest.current;
+      if (tree && treeFor === draft && !busy) {
+        rewriteFrom(setCondition(tree, table, role, operation, part, rule));
+        return true;
+      }
+      return false;
+    },
+    [rewriteFrom],
+  );
+
   const addRole = useCallback(
     (name: string, known: string[]) => {
       if (!validRole(name)) {
@@ -523,6 +539,7 @@ export function WorkbenchProvider({ onSignedOut, children }: { onSignedOut: () =
     reload,
     edit,
     toggle,
+    setRule,
     addRole,
     removeJwt,
     save,

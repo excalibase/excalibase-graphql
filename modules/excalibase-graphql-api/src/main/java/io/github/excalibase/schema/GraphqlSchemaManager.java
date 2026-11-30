@@ -462,6 +462,18 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     }
 
     @Override
+    public AccessPlan planForDraft(Principal principal, PermissionSet draft, MutablePropagatedContext request) {
+        if (documentMode()) {
+            throw new SurfaceNotServedException("Testing a draft is not served for " + databaseType + " databases yet");
+        }
+        String projectId = TenantContext.getTenantId();
+        Reflection reflection = reflections.computeIfAbsent(projectId, key -> reflect(TenantContext.getOrgSlug(), projectId));
+        EngineState state = build(reflection, projectId, principal.role(), draft);
+        request.add(new ResolvedEngine(principal, projectId, state));
+        return state.plan();
+    }
+
+    @Override
     public Optional<RealtimeAccess> realtime(String orgSlug, String projectId, Principal principal,
                                              String subscriptionKey) {
         if (documentMode) {

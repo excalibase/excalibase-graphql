@@ -60,6 +60,25 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
                   filter: {}
                   columns: "*"
             """;
+    private static final String VIEW_AS_USER = "X-Excalibase-View-As-User";
+    private static final String DRAFT_KEY = "draftRules";
+    private static final String OWN_ROWS = "{ publicOrders { id owner } }";
+    private static final String AUDITOR = "auditor";
+    private static final String DRAFT = """
+            format: 1
+            projectId: proj-admin
+            tables:
+              - table: public.orders
+                role: user
+                select:
+                  filter: {"owner": {"_eq": "X-Excalibase-User-Id"}}
+                  columns: ["id", "owner"]
+              - table: public.orders
+                role: auditor
+                select:
+                  filter: {}
+                  columns: ["id", "owner"]
+            """;
     private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
             .withInitScript("init-admin-data.sql");
 
@@ -95,6 +114,15 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
         headers[1] = SECRET;
         System.arraycopy(extra, 0, headers, 2, extra.length);
         return admin.graphql(DATA, query, headers);
+    }
+
+
+    private HttpAnswer runDraft(String query, String draft, String... extra) {
+        String[] headers = new String[extra.length + 2];
+        headers[0] = HEADER;
+        headers[1] = SECRET;
+        System.arraycopy(extra, 0, headers, 2, extra.length);
+        return admin.postJson(DATA, Map.of("query", query, DRAFT_KEY, draft), headers);
     }
 
     private List<String> auditLines() {
@@ -215,6 +243,132 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
         assertThat(answer.status()).isEqualTo(200);
         assertThat(answer.json().path("roles").findValuesAsText("name")).containsExactlyInAnyOrder("anon", CLERK, USER);
         assertThat(answer.body()).doesNotContain("service\"");
+    }
+
+    // --- testing a draft as a role ---
+
+    @Test
+    @DisplayName("a draft runs as the role with the user id given: only that user's rows come back")
+    void draftRunsAsRoleWithUser() {
+        HttpAnswer ann = runDraft(OWN_ROWS, DRAFT, VIEW_AS, USER, VIEW_AS_USER, "ann");
+        HttpAnswer bob = runDraft(OWN_ROWS, DRAFT, VIEW_AS, USER, VIEW_AS_USER, "bob");
+
+        assertThat(ann.status()).isEqualTo(200);
+        assertThat(ann.body()).contains("ann").doesNotContain("bob").doesNotContain("errors");
+        assertThat(bob.body()).contains("bob").doesNotContain("ann").doesNotContain("errors");
+    }
+
+    @Test
+    @DisplayName("testing a draft leaves what the engine serves as it was")
+    void draftChangesNothingServed() {
+        runDraft(OWN_ROWS, DRAFT, VIEW_AS, USER, VIEW_AS_USER, "ann");
+
+        HttpAnswer served = run("{ publicOrders { id amount } }", VIEW_AS, USER);
+        assertThat(served.body()).contains("10").contains("20");
+        assertThat(run(OWNERS).body()).contains("ann").contains("bob");
+    }
+
+    @Test
+    @DisplayName("a role only the draft names can be tested, and only with the draft")
+    void draftNamesARole() {
+        assertThat(runDraft(OWN_ROWS, DRAFT, VIEW_AS, AUDITOR).body()).contains("ann").contains("bob");
+        assertThat(run(OWN_ROWS, VIEW_AS, AUDITOR).status()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("a rule that needs the user, with no user id given, fails and shows no row")
+    void draftWithoutUserFails() {
+        HttpAnswer answer = runDraft(OWN_ROWS, DRAFT, VIEW_AS, USER);
+
+        assertThat(answer.body()).contains("errors").doesNotContain("ann").doesNotContain("bob");
+    }
+
+    @Test
+    @DisplayName("a draft the parser refuses is a 422 with the parser's words, and runs nothing")
+    void invalidDraftRefused() {
+        String broken = DRAFT.replace("select:", "selct:");
+
+        HttpAnswer answer = runDraft(OWN_ROWS, broken, VIEW_AS, USER, VIEW_AS_USER, "ann");
+
+        assertThat(answer.status()).isEqualTo(422);
+        assertThat(answer.body()).contains("invalid_draft").contains("selct").doesNotContain("bob");
+    }
+
+    @Test
+    @DisplayName("a draft for another project is refused")
+    void draftForAnotherProjectRefused() {
+        HttpAnswer answer = runDraft(OWN_ROWS, DRAFT.replace("proj-admin", "other"), VIEW_AS, USER, VIEW_AS_USER, "ann");
+
+        assertThat(answer.status()).isEqualTo(422);
+        assertThat(answer.body()).doesNotContain("bob");
+    }
+
+    @Test
+    @DisplayName("a draft needs a role to run as: service is never governed by it")
+    void draftNeedsRole() {
+        assertThat(runDraft(OWN_ROWS, DRAFT).status()).isEqualTo(400);
+        assertThat(runDraft(OWN_ROWS, DRAFT, VIEW_AS, SERVICE).status()).isEqualTo(400);
+        assertThat(runDraft(OWN_ROWS, DRAFT).body()).doesNotContain("bob");
+    }
+
+    @Test
+    @DisplayName("a draft that is not text is a 400")
+    void draftMustBeText() {
+        HttpAnswer answer = admin.postJson(DATA, Map.of("query", OWN_ROWS, DRAFT_KEY, Map.of("a", 1)), HEADER, SECRET,
+                VIEW_AS, USER);
+
+        assertThat(answer.status()).isEqualTo(400);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"tab\there"})
+    @DisplayName("a user id with a control character is refused")
+    void userIdWithControlCharactersRefused(String userId) {
+        HttpAnswer answer = runDraft(OWN_ROWS, DRAFT, VIEW_AS, USER, VIEW_AS_USER, userId);
+
+        assertThat(answer.status()).isIn(400, 422);
+        assertThat(answer.body()).doesNotContain("bob");
+    }
+
+    @Test
+    @DisplayName("a user id longer than the limit is refused")
+    void userIdTooLongRefused() {
+        HttpAnswer answer = runDraft(OWN_ROWS, DRAFT, VIEW_AS, USER, VIEW_AS_USER, "a".repeat(129));
+
+        assertThat(answer.status()).isEqualTo(400);
+    }
+
+    @Test
+    @DisplayName("a client's own claims and session headers do not stand in for the user id")
+    void draftIgnoresClientIdentity() {
+        HttpAnswer answer = runDraft(OWN_ROWS, DRAFT, VIEW_AS, USER, VIEW_AS_USER, "ann", "X-Excalibase-User-Id", "bob");
+
+        assertThat(answer.body()).contains("ann").doesNotContain("bob");
+    }
+
+    @Test
+    @DisplayName("a draft run is read-only, as every view as a role is")
+    void draftRunIsReadOnly() {
+        HttpAnswer refused = runDraft(INSERT, DRAFT, VIEW_AS, USER, VIEW_AS_USER, "ann");
+
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(run(OWNERS).body()).doesNotContain("cy");
+    }
+
+    @Test
+    @DisplayName("a draft run needs the admin secret")
+    void draftNeedsSecret() {
+        HttpAnswer answer = admin.postJson(DATA, Map.of("query", OWN_ROWS, DRAFT_KEY, DRAFT), VIEW_AS, USER);
+
+        assertThat(answer.status()).isEqualTo(401);
+    }
+
+    @Test
+    @DisplayName("a draft larger than a document may be is refused")
+    void hugeDraftRefused() {
+        HttpAnswer answer = runDraft(OWN_ROWS, DRAFT + "# " + "x".repeat(1_100_000), VIEW_AS, USER, VIEW_AS_USER, "ann");
+
+        assertThat(answer.status()).isEqualTo(422);
     }
 
     // --- reachability and project binding ---

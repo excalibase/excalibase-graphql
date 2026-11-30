@@ -2,6 +2,8 @@ package io.github.excalibase.admin;
 
 import io.github.excalibase.metadata.AdminMetadataView;
 import io.github.excalibase.metadata.DocumentValidation;
+import io.github.excalibase.permissions.compile.PermissionDialect;
+import io.github.excalibase.permissions.compile.RuleOperators;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.schema.ReservedSchemas;
 import io.github.excalibase.schema.SchemaInfo;
@@ -124,28 +126,43 @@ public class AdminController {
                     .body(Map.<String, Object>of("error", "schema_unavailable"));
         }
         SchemaInfo reflected = state.compiler().schemaInfo();
-        return HttpResponse.ok(schemaView(reflected, validation.reserved()));
+        return HttpResponse.ok(schemaView(reflected, validation.reserved(), ruleDialect(state)));
+    }
+
+    /** The dialect rules compile for, or null when this database cannot enforce them: the console then offers no rule builder. */
+    private static PermissionDialect ruleDialect(GraphqlSchemaManager.EngineState state) {
+        try {
+            return state.compiler().dialect().permissionDialect();
+        } catch (UnsupportedOperationException _) {
+            return null;
+        }
     }
 
     static Map<String, Object> schemaView(SchemaInfo schema, ReservedSchemas reserved) {
+        return schemaView(schema, reserved, null);
+    }
+
+    /** @param dialect adds to each column the comparisons a row rule may make on it; null leaves them out */
+    static Map<String, Object> schemaView(SchemaInfo schema, ReservedSchemas reserved, PermissionDialect dialect) {
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put("tables", tables(schema, reserved));
+        view.put("tables", tables(schema, reserved, dialect));
         view.put("functions", functions(schema, reserved));
         return view;
     }
 
-    private static List<Map<String, Object>> tables(SchemaInfo schema, ReservedSchemas reserved) {
+    private static List<Map<String, Object>> tables(SchemaInfo schema, ReservedSchemas reserved, PermissionDialect dialect) {
         List<Map<String, Object>> tables = new ArrayList<>();
         schema.getTableNames().stream().sorted().forEach(key -> {
             String schemaName = schemaOf(schema, key);
             if (!reserved.isReserved(schemaName)) {
-                tables.add(table(schema, key, schemaName, reserved));
+                tables.add(table(schema, key, schemaName, reserved, dialect));
             }
         });
         return tables;
     }
 
-    private static Map<String, Object> table(SchemaInfo schema, String key, String schemaName, ReservedSchemas reserved) {
+    private static Map<String, Object> table(SchemaInfo schema, String key, String schemaName, ReservedSchemas reserved,
+                                             PermissionDialect dialect) {
         Map<String, Object> table = new LinkedHashMap<>();
         table.put(KEY_SCHEMA, schemaName);
         table.put("name", key.startsWith(schemaName + ".") ? key.substring(schemaName.length() + 1) : key);
@@ -157,6 +174,11 @@ public class AdminController {
             entry.put("name", column);
             entry.put("type", schema.getColumnType(key, column));
             entry.put("primaryKey", primaryKeys.contains(column));
+            if (dialect != null) {
+                RuleOperators.ColumnRule rule = RuleOperators.of(dialect, schema, key, column);
+                entry.put("ruleOperators", rule.operators());
+                entry.put("ruleInput", rule.input());
+            }
             columns.add(entry);
         }
         table.put(KEY_COLUMNS, columns);
