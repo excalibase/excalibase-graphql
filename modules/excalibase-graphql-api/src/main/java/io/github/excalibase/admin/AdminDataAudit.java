@@ -20,20 +20,26 @@ final class AdminDataAudit {
     }
 
     static void write(String address, String projectId, String role, List<String> fields) {
-        log.info("admin_data_write actor={} address={} project={} role={} operation={} fields={}",
-                ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields));
+        if (log.isInfoEnabled()) {
+            log.info("admin_data_write actor={} address={} project={} role={} operation={} fields={}",
+                    ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields));
+        }
     }
 
     static void refused(String address, String projectId, String role, List<String> fields) {
-        log.warn("admin_data_refused actor={} address={} project={} role={} operation={} fields={}",
-                ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields));
+        if (log.isWarnEnabled()) {
+            log.warn("admin_data_refused actor={} address={} project={} role={} operation={} fields={}",
+                    ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields));
+        }
     }
 
     /** How a write that was let through ended: it went through, or the engine refused or failed it. No row values. */
     static void outcome(String address, String projectId, String role, List<String> fields, boolean succeeded) {
-        log.info("admin_data_outcome actor={} address={} project={} role={} operation={} fields={} outcome={}",
-                ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields),
-                succeeded ? "success" : "failure");
+        if (log.isInfoEnabled()) {
+            log.info("admin_data_outcome actor={} address={} project={} role={} operation={} fields={} outcome={}",
+                    ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields),
+                    succeeded ? "success" : "failure");
+        }
     }
 
     /** A value on one log line: a line break or a tab cannot start a second line. */

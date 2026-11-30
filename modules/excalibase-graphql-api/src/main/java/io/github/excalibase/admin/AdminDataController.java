@@ -209,7 +209,7 @@ public class AdminDataController {
         } finally {
             TenantContext.clear();
         }
-        try (PropagatedContext.Scope _ = context.getContext().propagate()) {
+        try (var _ = context.getContext().propagate()) {
             return graphql.graphql(projectId, body, request);
         }
     }
