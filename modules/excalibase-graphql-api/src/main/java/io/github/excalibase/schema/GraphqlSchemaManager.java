@@ -61,6 +61,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     /** Default query-depth limit applied when {@code app.max-query-depth} is unset. */
     public static final int DEFAULT_MAX_QUERY_DEPTH = 15;
 
+    private static final String NOT_SERVED_SUFFIX = " databases yet";
     private static final String MYSQL = "mysql";
     private static final int FINGERPRINT_TIMEOUT_SECONDS = 5;
     private static final int RELOAD_TIMEOUT_SECONDS = 60;
@@ -465,16 +466,12 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     @Override
     public AccessPlan planForDraft(Principal principal, DocumentValidation.Draft draft, MutablePropagatedContext request) {
         if (documentMode()) {
-            throw new SurfaceNotServedException("Testing a draft is not served for " + databaseType + " databases yet");
+            throw new SurfaceNotServedException("Testing a draft is not served for " + databaseType + NOT_SERVED_SUFFIX);
         }
         String projectId = TenantContext.getTenantId();
-        long seen = generation.get();
+        // The draft engine is never cached; the shared reflection is cached by TTLCache, which drops a value whose key was cleared while it was built.
         Reflection reflection = reflections.computeIfAbsent(projectId, key -> reflect(TenantContext.getOrgSlug(), projectId));
         EngineState state = build(reflection, projectId, principal.role(), draft.permissions());
-        if ((seen & 1) != 0 || generation.get() != seen) {
-            // as resolveEngineState: a reflection replaced meanwhile must not stay cached from this request
-            evict(projectId);
-        }
         request.add(new ResolvedEngine(principal, projectId, state));
         return state.plan();
     }
@@ -483,7 +480,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     public Optional<RealtimeAccess> realtime(String orgSlug, String projectId, Principal principal,
                                              String subscriptionKey) {
         if (documentMode) {
-            throw new SurfaceNotServedException("Realtime is not served for " + databaseType + " databases yet");
+            throw new SurfaceNotServedException("Realtime is not served for " + databaseType + NOT_SERVED_SUFFIX);
         }
         EngineState state = resolveEngineState(orgSlug, projectId, principal);
         if (state == null) {
@@ -566,7 +563,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
      */
     private EngineState requireEngineState(Principal principal) {
         if (documentMode()) {
-            throw new SurfaceNotServedException("This surface is not served for " + databaseType + " databases yet");
+            throw new SurfaceNotServedException("This surface is not served for " + databaseType + NOT_SERVED_SUFFIX);
         }
         EngineState state = resolveEngineState(principal);
         if (state == null) {
