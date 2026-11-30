@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks for scripts/sonar-local.sh with shimmed curl/docker: no server needed.
-# shellcheck disable=SC2329,SC1091 # the t_ functions run through the loop at the bottom; the sourced script is checked on its own
+# shellcheck disable=SC2329,SC2317,SC2015,SC1091 # the t_ functions run through the loop at the bottom; the sourced script is checked on its own
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="$HERE/../sonar-local.sh"
