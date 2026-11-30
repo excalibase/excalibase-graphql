@@ -78,13 +78,13 @@ public class AdminDataController {
 
     /** The roles a viewer may pick, from the permission document. */
     @Get("/{projectId}/roles")
-    public HttpResponse<?> roles(@PathVariable String projectId) {
-        HttpResponse<?> refusal = refuseUnknown(projectId);
+    public HttpResponse<Object> roles(@PathVariable String projectId) {
+        HttpResponse<Object> refusal = refuseUnknown(projectId);
         if (refusal != null) {
             return refusal;
         }
         try {
-            return HttpResponse.ok(Map.of("roles", accessPlans.viewableRoles(projectId).stream()
+            return HttpResponse.<Object>ok(Map.of("roles", accessPlans.viewableRoles(projectId).stream()
                     .map(role -> Map.of("name", role)).toList()));
         } catch (PermissionsUnavailableException _) {
             return permissionsUnavailable();
@@ -92,9 +92,9 @@ public class AdminDataController {
     }
 
     @Post("/{projectId}/graphql")
-    public HttpResponse<?> run(@PathVariable String projectId, @Body Map<String, Object> body,
+    public HttpResponse<Object> run(@PathVariable String projectId, @Body Map<String, Object> body,
                                @Header(VIEW_AS_HEADER) @Nullable String viewAs, HttpRequest<?> request) {
-        HttpResponse<?> refusal = refuseUnknown(projectId);
+        HttpResponse<Object> refusal = refuseUnknown(projectId);
         if (refusal != null) {
             return refusal;
         }
@@ -103,32 +103,47 @@ public class AdminDataController {
         try {
             principal = principalFor(projectId, viewAs);
         } catch (ViewAsRefused refused) {
-            return FilterErrors.write(refused.status, refused.getMessage(), refused.code);
+            return refusal(refused.status, refused.getMessage(), refused.code);
         } catch (PermissionsUnavailableException _) {
             return permissionsUnavailable();
         }
         List<String> writes = writtenFields(body);
         if (!writes.isEmpty() && !principal.bypass()) {
             AdminDataAudit.refused(address, projectId, principal.role(), writes);
-            return FilterErrors.write(HttpStatus.FORBIDDEN, "Viewing as a role is read-only", "view_as_read_only");
+            return refusal(HttpStatus.FORBIDDEN, "Viewing as a role is read-only", "view_as_read_only");
         }
         if (!writes.isEmpty()) {
             AdminDataAudit.write(address, projectId, principal.role(), writes);
         }
         request.getAttributes().put(SecurityConstants.PRINCIPAL_ATTR, principal);
-        return servedAs(projectId, principal, body, request);
+        HttpResponse<Object> answer = servedAs(projectId, principal, body, request);
+        if (!writes.isEmpty()) {
+            AdminDataAudit.outcome(address, projectId, principal.role(), writes, succeeded(answer));
+        }
+        return answer;
     }
 
-    private static HttpResponse<?> permissionsUnavailable() {
-        return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Permissions unavailable",
-                PermissionsUnavailableException.CODE);
+    /** A write went through when the answer is not an error status and carries no GraphQL errors. */
+    private static boolean succeeded(HttpResponse<Object> answer) {
+        boolean errors = answer.body() instanceof Map<?, ?> reply && reply.containsKey("errors");
+        return answer.getStatus().getCode() < HttpStatus.BAD_REQUEST.getCode() && !errors;
     }
 
-    private static HttpResponse<?> projectNotFound() {
-        return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+    private static HttpResponse<Object> refusal(HttpStatus status, String message, String code) {
+        HttpResponse<String> error = FilterErrors.write(status, message, code);
+        return HttpResponse.<Object>status(status).contentType(error.getContentType().orElse(MediaType.APPLICATION_JSON_TYPE))
+                .body(error.body());
     }
 
-    private HttpResponse<?> refuseUnknown(String projectId) {
+    private static HttpResponse<Object> permissionsUnavailable() {
+        return refusal(HttpStatus.SERVICE_UNAVAILABLE, "Permissions unavailable", PermissionsUnavailableException.CODE);
+    }
+
+    private static HttpResponse<Object> projectNotFound() {
+        return refusal(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+    }
+
+    private HttpResponse<Object> refuseUnknown(String projectId) {
         try {
             knownProjects.require(projectId);
             return null;
@@ -174,7 +189,7 @@ public class AdminDataController {
     }
 
     /** What the authentication filter does for a public request: the role's plan and guards, on the request's context. */
-    private HttpResponse<?> servedAs(String projectId, Principal principal, Map<String, Object> body,
+    private HttpResponse<Object> servedAs(String projectId, Principal principal, Map<String, Object> body,
                                      HttpRequest<?> request) {
         TenantContext.setTenantId(projectId);
         MutablePropagatedContext context = MutablePropagatedContext.of(PropagatedContext.getOrEmpty());
@@ -188,13 +203,13 @@ public class AdminDataController {
         } catch (UnknownProjectException _) {
             return projectNotFound();
         } catch (ProjectPausedException _) {
-            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
         } catch (VaultCredentialException | SchemaUnavailableException _) {
-            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable");
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable");
         } finally {
             TenantContext.clear();
         }
-        try (PropagatedContext.Scope ignored = context.getContext().propagate()) {
+        try (PropagatedContext.Scope _ = context.getContext().propagate()) {
             return graphql.graphql(projectId, body, request);
         }
     }

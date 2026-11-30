@@ -21,11 +21,27 @@ final class AdminDataAudit {
 
     static void write(String address, String projectId, String role, List<String> fields) {
         log.info("admin_data_write actor={} address={} project={} role={} operation={} fields={}",
-                ACTOR, address, projectId, role, OPERATION, fields);
+                ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields));
     }
 
     static void refused(String address, String projectId, String role, List<String> fields) {
         log.warn("admin_data_refused actor={} address={} project={} role={} operation={} fields={}",
-                ACTOR, address, projectId, role, OPERATION, fields);
+                ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields));
+    }
+
+    /** How a write that was let through ended: it went through, or the engine refused or failed it. No row values. */
+    static void outcome(String address, String projectId, String role, List<String> fields, boolean succeeded) {
+        log.info("admin_data_outcome actor={} address={} project={} role={} operation={} fields={} outcome={}",
+                ACTOR, clean(address), clean(projectId), clean(role), OPERATION, clean(fields),
+                succeeded ? "success" : "failure");
+    }
+
+    /** A value on one log line: a line break or a tab cannot start a second line. */
+    private static String clean(String value) {
+        return value == null ? "" : value.replaceAll("[\\r\\n\\t]", "_");
+    }
+
+    private static List<String> clean(List<String> values) {
+        return values.stream().map(AdminDataAudit::clean).toList();
     }
 }

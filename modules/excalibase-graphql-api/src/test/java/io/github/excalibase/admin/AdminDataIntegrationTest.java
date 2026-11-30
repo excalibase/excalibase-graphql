@@ -169,9 +169,24 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
         assertThat(answer.status()).isEqualTo(200);
         assertThat(answer.body()).doesNotContain("errors");
         String line = String.join("\n", auditLines());
-        assertThat(line).contains("admin_data_write", "actor=admin", "project=" + PROJECT, "role=service",
-                "operation=mutation", "createPublicOrders");
-        assertThat(line).doesNotContain("hush-value-88").doesNotContain("dee").doesNotContain(SECRET);
+        assertThat(line)
+                .contains("admin_data_write", "actor=admin", "project=" + PROJECT, "role=service",
+                        "operation=mutation", "createPublicOrders", "admin_data_outcome", "outcome=success")
+                .doesNotContain("hush-value-88")
+                .doesNotContain("dee")
+                .doesNotContain(SECRET);
+    }
+
+    @Test
+    @DisplayName("a write the database refuses is audited as a failure, still without its values")
+    void failedWriteIsAudited() {
+        String failing = "mutation { createPublicOrders(input: { amount: 1, secret_note: \"hush-value-99\" }) { id } }";
+
+        run(failing);
+
+        assertThat(String.join("\n", auditLines()))
+                .contains("admin_data_write", "admin_data_outcome", "outcome=failure")
+                .doesNotContain("hush-value-99");
     }
 
     @Test
