@@ -124,8 +124,13 @@ test("the docs pane, the completion list and the hover render descriptions under
   await typeQuery(page, "{ publicTodos { ");
   await page.keyboard.press("Control+Space");
   await expect(page.locator(".CodeMirror-hints")).toContainText("title");
-  await page.keyboard.press("ArrowDown");
-  await expect(page.locator(".CodeMirror-hint-information")).toBeVisible();
+  // Only __typename carries a description; which item is highlighted first is not fixed, so step to it by name.
+  const active = page.locator(".CodeMirror-hints li.CodeMirror-hint-active");
+  for (let step = 0; step < 5 && !(await active.textContent()).includes("__typename"); step++) {
+    await page.keyboard.press("ArrowDown");
+  }
+  await expect(active).toHaveText("__typename");
+  await expect(page.locator(".CodeMirror-hint-information")).toContainText("The name of the current Object type at runtime.");
 
   expect(await page.evaluate(() => window.__violations)).toEqual([]);
   expect(logged).toEqual([]);
