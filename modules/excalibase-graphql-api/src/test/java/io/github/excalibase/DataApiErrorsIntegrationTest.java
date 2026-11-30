@@ -109,9 +109,13 @@ class DataApiErrorsIntegrationTest extends EngineIntegrationTest {
 
 
     private static String token() throws Exception {
+        return token(ROLE, "authenticated");
+    }
+
+    private static String token(String role, String scope) throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
                 .subject("u@test.com").claim("userId", "u-1").claim("projectId", PROJECT)
-                .claim("role", ROLE).claim("scope", "authenticated")
+                .claim("role", role).claim("scope", scope)
                 .audience("excalibase:" + PROJECT).issuer("excalibase")
                 .issueTime(Date.from(Instant.parse("2024-01-01T00:00:00Z")))
                 .expirationTime(Date.from(Instant.parse("2099-01-01T00:00:00Z")))
@@ -135,6 +139,14 @@ class DataApiErrorsIntegrationTest extends EngineIntegrationTest {
 
     @Nested
     class Rest {
+
+        @Test
+        void aServiceWriteNamingAnUnknownColumn_isABadRequest() throws Exception {
+            http.post("/" + PROJECT + "/api/v1/customers", "{\"nope\":1}", "Content-Type", "application/json",
+                            "Authorization", "Bearer " + token("service", "service"), "Content-Profile", "public")
+                    .expect(status().isBadRequest())
+                    .expect(content().string(not(containsString("INSERT"))));
+        }
 
         @Test
         void aDuplicate_isAConflictNamingTheConstraint() throws Exception {

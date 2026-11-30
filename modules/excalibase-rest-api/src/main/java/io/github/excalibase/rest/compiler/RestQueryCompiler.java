@@ -652,12 +652,6 @@ public class RestQueryCompiler {
         return schemaInfo.hasPrimaryKey(table) ? schemaInfo.getPrimaryKeys(table) : List.of();
     }
 
-    /**
-     * {@code row} as it will be written: only columns the caller may set for {@code op}, then the
-     * permission's presets over it. Without permissions an unknown column is skipped, as before; with
-     * them it is refused (see {@link TableAccess#requireSettable}), so a client cannot write a column by
-     * naming it.
-     */
     /** A caller without limits may set any column of the table; a name that is not one is refused, never dropped. */
     private void requireKnownColumns(String table, RlsOp op, Collection<String> names) {
         Set<String> known = schemaInfo.getColumns(table);
@@ -668,6 +662,12 @@ public class RestQueryCompiler {
         }
     }
 
+    /**
+     * {@code row} as it will be written: only columns the caller may set for {@code op}, then the
+     * permission's presets over it. A column the table does not have is refused either way (see
+     * {@link TableAccess#requireSettable} with permissions, {@code requireKnownColumns} without), so a client
+     * cannot write a column by naming it.
+     */
     private Map<String, Object> writable(String table, RlsOp op, Map<String, Object> row) {
         if (access.enforced()) {
             access.requireSettable(table, op, row.keySet(), schemaInfo);

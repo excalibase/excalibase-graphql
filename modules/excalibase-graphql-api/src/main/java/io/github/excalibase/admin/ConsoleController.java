@@ -28,8 +28,11 @@ public class ConsoleController {
     static final String LEGACY_POLICY = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
             + "img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'";
 
-    /** The built console also loads its two typefaces, from this origin only. */
-    static final String BUNDLE_POLICY = LEGACY_POLICY + "; font-src 'self'";
+    /**
+     * The built console also loads its two typefaces, from this origin only. It names the one Trusted Types policy it
+     * may have ({@code default}, made by its own script), so no code can add another, more permissive one.
+     */
+    static final String BUNDLE_POLICY = LEGACY_POLICY + "; font-src 'self'; trusted-types default";
 
     private static final String STYLE_SELF = "style-src 'self';";
     private static final int NONCE_BYTES = 16;
