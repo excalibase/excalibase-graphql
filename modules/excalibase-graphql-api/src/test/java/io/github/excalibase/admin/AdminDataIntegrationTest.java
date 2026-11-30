@@ -356,6 +356,17 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    @DisplayName("a draft that would let the role write still cannot: the draft engine is read-only too")
+    void draftThatGrantsInsertStillRefusesWrites() {
+        String draft = DRAFT.replace("role: user\n", "role: user\n    insert: {check: {}, columns: \"*\"}\n");
+
+        HttpAnswer refused = runDraft(INSERT, draft, VIEW_AS, USER, VIEW_AS_USER, "ann");
+
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(run(OWNERS).body()).doesNotContain("cy");
+    }
+
+    @Test
     @DisplayName("a draft run needs the admin secret")
     void draftNeedsSecret() {
         HttpAnswer answer = admin.postJson(DATA, Map.of("query", OWN_ROWS, DRAFT_KEY, DRAFT), VIEW_AS, USER);

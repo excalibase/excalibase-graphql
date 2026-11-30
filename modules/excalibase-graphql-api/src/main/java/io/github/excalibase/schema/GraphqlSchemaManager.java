@@ -467,8 +467,13 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
             throw new SurfaceNotServedException("Testing a draft is not served for " + databaseType + " databases yet");
         }
         String projectId = TenantContext.getTenantId();
+        long seen = generation.get();
         Reflection reflection = reflections.computeIfAbsent(projectId, key -> reflect(TenantContext.getOrgSlug(), projectId));
         EngineState state = build(reflection, projectId, principal.role(), draft);
+        if ((seen & 1) != 0 || generation.get() != seen) {
+            // as resolveEngineState: a reflection replaced meanwhile must not stay cached from this request
+            evict(projectId);
+        }
         request.add(new ResolvedEngine(principal, projectId, state));
         return state.plan();
     }

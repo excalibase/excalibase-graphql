@@ -6,6 +6,7 @@ import {
   emptyGroup,
   fromRule,
   newTest,
+  readRule,
   ruleLine,
   sentence,
   setMode,
@@ -242,5 +243,42 @@ describe('setMode', () => {
     expect(setMode(root, root.id, 'or').mode).toBe('or');
     expect((setMode(root, inner.id, 'or').items[0] as Group).mode).toBe('or');
     expect(root.mode).toBe('and');
+  });
+});
+
+describe('readRule: a rule is shown only when writing it back gives the same rule', () => {
+  const same = (rule: unknown) => {
+    const read = readRule(rule, COLUMNS);
+    expect(read).not.toBeNull();
+    expect(toRule(read as Group, COLUMNS)).toEqual({ ok: true, rule });
+  };
+
+  it.each([
+    ['every row', {}],
+    ['a number', { id: { _eq: 5 } }],
+    ['text', { status: { _eq: 'open' } }],
+    ['a boolean', { done: { _eq: true } }],
+    ['the user', { owner_id: { _eq: USER_VARIABLE } }],
+    ['a list', { status: { _in: ['a', 'b'] } }],
+    ['a null test', { status: { _is_null: false } }],
+    ['and', { _and: [{ id: { _eq: 1 } }, { status: { _eq: 'x' } }] }],
+    ['or inside and', { _and: [{ id: { _eq: 1 } }, { _or: [{ done: { _eq: true } }, { status: { _eq: 'x' } }] }] }],
+    ['a single test', { id: { _gt: 1 } }],
+  ])('shows %s and writes it back unchanged', (_name, rule) => same(rule));
+
+  it.each([
+    ['a list value holding a comma', { status: { _in: ['a,b'] } }],
+    ['a list value that is empty text', { status: { _in: ['', 'x'] } }],
+    ['a list value with spaces around it', { status: { _in: [' a'] } }],
+    ['a number where the column takes text', { status: { _eq: 5 } }],
+    ['text where the column takes a number', { id: { _eq: '5' } }],
+    ['two operators on one column', { id: { _gt: 1, _lt: 5 } }],
+    ['two columns in one object', { id: { _eq: 1 }, status: { _eq: 'x' } }],
+    ['an unknown column', { nope: { _eq: 1 } }],
+    ['an operator the column does not take', { id: { _like: '1' } }],
+    ['an empty text value', { status: { _eq: '' } }],
+    ['a single-item and', { _and: [{ id: { _eq: 1 } }] }],
+  ])('leaves %s as it is, never rewriting it', (_name, rule) => {
+    expect(readRule(rule, COLUMNS)).toBeNull();
   });
 });

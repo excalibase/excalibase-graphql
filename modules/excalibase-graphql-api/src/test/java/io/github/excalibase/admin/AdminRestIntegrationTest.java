@@ -166,6 +166,29 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    @DisplayName("the user id header of a draft test means nothing to REST: the same role sees the same rows")
+    void restIgnoresTheViewAsUserHeader() {
+        HttpAnswer plain = get(ORDERS + SELECT_ID_AMOUNT, VIEW_AS, USER);
+        HttpAnswer withUser = get(ORDERS + SELECT_ID_AMOUNT, VIEW_AS, USER, "X-Excalibase-View-As-User", "ann");
+
+        assertThat(withUser.status()).isEqualTo(plain.status());
+        assertThat(withUser.body()).isEqualTo(plain.body());
+    }
+
+    @Test
+    @DisplayName("a draft in a REST body is not read: it grants nothing, and a write as a role is still refused")
+    void restDoesNotReadADraft() {
+        String draft = DOCUMENT.replace("role: user\n    select:", "role: user\n    insert: {check: {}, columns: '*'}\n    select:")
+                .replace("\n", "\\n").replace("\"", "\\\"");
+        String row = "{\"owner\":\"zed\",\"amount\":60,\"secret_note\":\"" + NEW_ROW + "\",\"draftRules\":\"" + draft + "\"}";
+
+        HttpAnswer refused = send(POST, ORDERS, row, CONTENT_TYPE, JSON, VIEW_AS, USER);
+
+        assertThat(refused.status()).isIn(400, 403);
+        assertThat(get(ORDERS).body()).doesNotContain("zed");
+    }
+
+    @Test
     @DisplayName("a write that names a column the table does not have is a 400, not a server error")
     void unknownColumnIsBadRequest() {
         HttpAnswer answer = send(POST, ORDERS, "{\"nope\":1}", CONTENT_TYPE, JSON);

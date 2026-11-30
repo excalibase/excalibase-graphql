@@ -310,3 +310,27 @@ export function setMode(tree: Group, id: string, mode: Group['mode']): Group {
   }
   return changeItem(tree, id, (item) => (item.kind === 'group' ? { ...item, mode } : item));
 }
+
+function sameTree(left: unknown, right: unknown): boolean {
+  if (Array.isArray(left) || Array.isArray(right)) {
+    return Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((item, index) => sameTree(item, right[index]));
+  }
+  if (isObject(left) && isObject(right)) {
+    const keys = Object.keys(left);
+    return keys.length === Object.keys(right).length && keys.every((key) => key in right && sameTree(left[key], right[key]));
+  }
+  return Object.is(left, right);
+}
+
+/**
+ * The group a rule is, only when writing that group back gives exactly the same rule: a list value holding a comma, a
+ * number the column takes as text, two operators on one column and the like are not shown, so they are never rewritten.
+ */
+export function readRule(rule: unknown, columns: ColumnInfo[]): Group | null {
+  const group = fromRule(rule);
+  if (group === null) {
+    return null;
+  }
+  const written = toRule(group, columns);
+  return written.ok && sameTree(written.rule, rule) ? group : null;
+}

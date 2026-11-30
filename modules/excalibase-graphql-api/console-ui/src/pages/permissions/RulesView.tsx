@@ -3,11 +3,11 @@ import type { SchemaTable } from '../../api';
 import { Empty, Loading } from '../../components/ui';
 import { conditionOf, READ_PART, RULE_PARTS, tableKeysOf, type Operation, type RulePart } from '../../lib/docmodel';
 import { listRoles } from '../../lib/roles';
-import { emptyGroup, fromRule, type Group } from '../../lib/ruleBuilder';
+import { emptyGroup, readRule, type Group } from '../../lib/ruleBuilder';
 import { hrefOf, navigate } from '../../router';
 import { keyOf, useSchema } from '../../schema';
 import { useWorkbench } from '../../workbench';
-import { RuleEditor } from './RuleEditor';
+import { columnsOf, RuleEditor } from './RuleEditor';
 
 export interface RuleTarget {
   table: string;
@@ -59,7 +59,7 @@ export function RulesView({ arg }: { arg: string }) {
   const go = (next: Partial<RuleTarget>) => navigate(PAGE, argOf({ ...target, ...next }));
   const projectId = typeof doc.projectId === 'string' ? doc.projectId : '';
   const condition = conditionOf(doc, target.table, target.role, target.operation, target.part);
-  const read = condition === undefined ? emptyGroup('and') : fromRule(condition);
+  const read = condition === undefined ? emptyGroup('and') : readRule(condition, table ? columnsOf(table) : []);
   const identity = `${argOf(target)}|${JSON.stringify(condition ?? null)}`;
   return (
     <section aria-label="Row rules" className="content">
@@ -126,7 +126,7 @@ function Body({ table, read, started, onStart, identity, target, projectId }: Bo
   if (read === null && !started) {
     return (
       <div role="status" className="notice info">
-        <p>This rule uses something the builder does not show (a relationship, “not”, “exists” or a session variable), so it is left as it is.</p>
+        <p>This rule uses something the builder does not show (a relationship, “not”, “exists” or a session variable) or would change when written back (a list value with a comma, a number in a text column, two comparisons on one column), so it is left exactly as it is.</p>
         <div className="actions">
           <a className="btn" href={hrefOf(PAGE, 'yaml')}>
             Open the YAML view

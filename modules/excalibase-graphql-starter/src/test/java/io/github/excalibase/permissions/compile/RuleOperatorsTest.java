@@ -86,4 +86,44 @@ class RuleOperatorsTest {
                     assertThat(ComparisonOperator.fromJsonName(name)).isPresent());
         }
     }
+
+    private RuleOperators.ColumnRule mysql(String columnType) {
+        SchemaInfo info = new SchemaInfo();
+        info.setTableSchema("shop.items", "shop");
+        info.addColumn("shop.items", "c", "tinyint");
+        info.addColumnDeclaration("shop.items", "c", new SchemaInfo.ColumnDeclaration(columnType, null, null));
+        return RuleOperators.of(PermissionDialect.MYSQL, info, "shop.items", "c");
+    }
+
+    @Test
+    void mysqlTinyint1IsABoolean() {
+        RuleOperators.ColumnRule rule = mysql("tinyint(1)");
+
+        assertThat(rule.operators()).containsExactly(EQUALITY, NOT_EQUAL, NULL_TEST);
+        assertThat(rule.input()).isEqualTo("boolean");
+    }
+
+    @Test
+    void mysqlEnumIsEqualityAndListsOnly() {
+        RuleOperators.ColumnRule rule = mysql("enum('a','b')");
+
+        assertThat(rule.operators()).containsExactly(EQUALITY, NOT_EQUAL, LIST, NOT_IN_LIST, NULL_TEST);
+    }
+
+    @Test
+    void mysqlWiderIntegerIsANumberThatOrders() {
+        RuleOperators.ColumnRule rule = mysql("int unsigned");
+
+        assertThat(rule.input()).isEqualTo("number");
+        assertThat(rule.operators()).contains(GREATER);
+    }
+
+    @Test
+    void mysqlColumnWithoutADeclarationOffersNothing() {
+        SchemaInfo info = new SchemaInfo();
+        info.setTableSchema("shop.items", "shop");
+        info.addColumn("shop.items", "c", "int");
+
+        assertThat(RuleOperators.of(PermissionDialect.MYSQL, info, "shop.items", "c").operators()).containsExactly(NULL_TEST);
+    }
 }

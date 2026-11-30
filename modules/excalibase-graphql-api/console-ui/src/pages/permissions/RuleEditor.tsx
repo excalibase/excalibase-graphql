@@ -20,7 +20,7 @@ interface Props {
   initial: Group;
 }
 
-const columnsOf = (table: SchemaTable): ColumnInfo[] =>
+export const columnsOf = (table: SchemaTable): ColumnInfo[] =>
   table.columns.map((column) => ({ name: column.name, operators: column.ruleOperators ?? [], input: column.ruleInput ?? 'text' }));
 
 /** The builder for one rule: its tests, what they say in words and in the file, the draft it applies to, and the test as a role. */
