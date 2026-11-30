@@ -113,3 +113,10 @@ the engine cannot govern are all errors. A typo cannot grant access.
 
 `excalibase validate <file>` reads it exactly as the engine does. Functions and function
 permissions are not part of format B yet: use the list format for those.
+
+## The console
+
+The console reads and edits a rules file as it does the list format, and writes back in the file's own
+format: YAML stays YAML (comments kept), JSON stays JSON. A rule it cannot show as tests (`_not`,
+`_exists`, a related row, the `$user` key) is left as it is and stays editable in the YAML view. A
+text value that starts with `$` cannot be written from the builder.
