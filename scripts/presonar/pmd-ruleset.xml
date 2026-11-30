@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<ruleset name="presonar" xmlns="http://pmd.sourceforge.net/ruleset/2.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://pmd.sourceforge.net/ruleset/2.0.0 https://pmd.sourceforge.io/ruleset_2_0_0.xsd">
+  <description>Closest PMD equivalents of the SonarCloud Java rules that fail our PRs.</description>
+
+  <!-- java:S3776 cognitive complexity, Sonar flags above 15, PMD reportLevel is inclusive -->
+  <rule ref="category/java/design.xml/CognitiveComplexity">
+    <properties><property name="reportLevel" value="16"/></properties>
+  </rule>
+  <!-- java:S107 more than 7 parameters; PMD reports at minimum -->
+  <rule ref="category/java/design.xml/ExcessiveParameterList">
+    <properties><property name="minimum" value="8"/></properties>
+  </rule>
+  <!-- java:S1192 literal duplicated 3 times (PMD counts from maxDuplicateLiterals) -->
+  <rule ref="category/java/errorprone.xml/AvoidDuplicateLiterals">
+    <properties>
+      <property name="maxDuplicateLiterals" value="3"/>
+      <property name="minimumLength" value="5"/>
+      <property name="skipAnnotations" value="true"/>
+    </properties>
+  </rule>
+  <!-- java:S1128 unused import, java:S1481 unused local variable -->
+  <rule ref="category/java/codestyle.xml/UnnecessaryImport"/>
+  <rule ref="category/java/bestpractices.xml/UnusedLocalVariable"/>
+  <!-- java:S1612 lambda that is a method reference (java:S1488 lives in java_rules.py: PMD has only a deprecated rule) -->
+  <rule ref="category/java/codestyle.xml/LambdaCanBeMethodReference"/>
+  <!-- java:S1186 empty method without a comment -->
+  <rule ref="category/java/documentation.xml/UncommentedEmptyMethodBody"/>
+</ruleset>
