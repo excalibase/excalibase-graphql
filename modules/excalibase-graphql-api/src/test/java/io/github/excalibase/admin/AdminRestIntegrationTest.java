@@ -16,7 +16,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
-import java.util.List;
 import java.util.Map;
 
 import static io.github.excalibase.admin.AdminTestEngine.HEADER;
@@ -60,6 +59,15 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
                 select:
                   filter: {}
                   columns: "*"
+              - table: public.orders
+                role: writer
+                select:
+                  filter: {}
+                  columns: "*"
+                insert:
+                  check: {}
+                  columns: "*"
+                  set: {}
             """;
     private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
             .withInitScript("init-admin-data.sql");
@@ -146,6 +154,27 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    @DisplayName("view as a role that may insert is still refused, and writes nothing")
+    void viewAsRoleWithInsertRightIsRefused() {
+        String row = "{\"owner\":\"wes\",\"amount\":50,\"secret_note\":\"" + NEW_ROW + "\"}";
+
+        HttpAnswer refused = send(POST, ORDERS, row, CONTENT_TYPE, JSON, VIEW_AS, "writer");
+
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(refused.body()).contains("view_as_read_only");
+        assertThat(get(ORDERS).body()).doesNotContain("wes").doesNotContain(NEW_ROW);
+    }
+
+    @Test
+    @DisplayName("a write that names a column the table does not have is a 400, not a server error")
+    void unknownColumnIsBadRequest() {
+        HttpAnswer answer = send(POST, ORDERS, "{\"nope\":1}", CONTENT_TYPE, JSON);
+
+        assertThat(answer.status()).isEqualTo(400);
+        assertThat(answer.body()).doesNotContain("INSERT");
+    }
+
+    @Test
     @DisplayName("view as a role cannot call a function with a write either")
     void viewAsRefusesRpcPost() {
         HttpAnswer refused = send(POST, REST + "/rpc/anything", "{}", CONTENT_TYPE, JSON, VIEW_AS, CLERK);
@@ -218,6 +247,6 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
 
         assertThat(answer.status()).isIn(400, 404);
         assertThat(answer.body()).doesNotContain(ANN_NOTE);
-        assertThat(List.of(get("/_admin/v1/data/rest/orders").status())).allMatch(status -> status >= 400);
+        assertThat(get("/_admin/v1/data/rest/orders").status()).isGreaterThanOrEqualTo(400);
     }
 }

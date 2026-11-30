@@ -658,9 +658,21 @@ public class RestQueryCompiler {
      * them it is refused (see {@link TableAccess#requireSettable}), so a client cannot write a column by
      * naming it.
      */
+    /** A caller without limits may set any column of the table; a name that is not one is refused, never dropped. */
+    private void requireKnownColumns(String table, RlsOp op, Collection<String> names) {
+        Set<String> known = schemaInfo.getColumns(table);
+        for (String name : names) {
+            if (!known.contains(name)) {
+                throw new IllegalArgumentException("Unknown column '" + name + "' in " + op.name().toLowerCase(Locale.ROOT) + " of " + table);
+            }
+        }
+    }
+
     private Map<String, Object> writable(String table, RlsOp op, Map<String, Object> row) {
         if (access.enforced()) {
             access.requireSettable(table, op, row.keySet(), schemaInfo);
+        } else {
+            requireKnownColumns(table, op, row.keySet());
         }
         Set<String> settable = access.settableColumns(table, op, schemaInfo);
         Map<String, Object> written = new LinkedHashMap<>();

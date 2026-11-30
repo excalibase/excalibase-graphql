@@ -54,6 +54,19 @@ class RestQueryCompilerTest {
     compiler = new RestQueryCompiler(schema, dialect, "public", 30);
   }
 
+  @Test
+  @DisplayName("a write naming a column the table does not have is refused, not dropped, for a caller without limits")
+  void unlimitedCallerCannotWriteUnknownColumn() {
+    Map<String, Object> unknown = Map.of("nope", 1);
+    Map<String, Object> filter = Map.of("name", "x");
+
+    assertThrows(IllegalArgumentException.class, () -> compiler.compileInsert("public.products", unknown));
+    assertThrows(IllegalArgumentException.class, () -> compiler.compileBulkInsert("public.products", List.of(unknown)));
+    assertThrows(IllegalArgumentException.class, () -> compiler.compileUpdate("public.products", unknown,
+        List.of(new RestQueryCompiler.FilterSpec("id", "eq", "1", false))));
+    assertNotNull(compiler.compileInsert("public.products", filter).sql());
+  }
+
   @Nested
   class SelectQueries {
 

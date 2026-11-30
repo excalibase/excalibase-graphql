@@ -103,3 +103,30 @@ test("the explorer needs the secret, and on the public port the view-as header g
   expect(await open.text()).not.toContain("write the rules");
   expect((await request.get(publicPort + "/_admin/v1/data/my-app/rest/todos", { headers: { ...AUTH, ...asRole } })).status()).toBe(404);
 });
+
+test("the docs pane, the completion list and the hover render descriptions under Trusted Types with no violation", async ({ page }) => {
+  await watchViolations(page);
+  const logged = [];
+  page.on("console", (message) => message.type() === "error" && logged.push(message.text()));
+  page.on("pageerror", (error) => logged.push(error.message));
+  await signIn(page, "#/explorer");
+  await expect(page.locator(".graphiql-container")).toBeVisible();
+
+  await page.getByRole("button", { name: /Show Documentation Explorer/ }).click();
+  await expect(page.getByText("A GraphQL schema provides a root type")).toBeVisible();
+  await page.getByRole("link", { name: "String", exact: true }).click();
+  await expect(page.locator(".graphiql-markdown-description").first()).toBeVisible();
+
+  await typeQuery(page, "{ publicTodos @include(if: true) { id } }");
+  await page.locator(".graphiql-query-editor .cm-atom, .graphiql-query-editor .cm-meta").filter({ hasText: "include" }).first().hover();
+  await expect(page.locator(".CodeMirror-info")).toContainText("include");
+
+  await typeQuery(page, "{ publicTodos { ");
+  await page.keyboard.press("Control+Space");
+  await expect(page.locator(".CodeMirror-hints")).toContainText("title");
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator(".CodeMirror-hint-information")).toBeVisible();
+
+  expect(await page.evaluate(() => window.__violations)).toEqual([]);
+  expect(logged).toEqual([]);
+});
