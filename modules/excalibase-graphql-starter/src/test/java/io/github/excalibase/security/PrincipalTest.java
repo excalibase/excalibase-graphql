@@ -101,6 +101,17 @@ class PrincipalTest {
     }
 
     @Test
+    void userId_isNeverDefinedByAFreeFormClaim() {
+        Map<String, Object> raw = userClaims();
+        raw.remove("userId");
+        raw.put("user-id", "attacker-chosen");
+        raw.put("User-Id", "attacker-chosen");
+        Principal principal = new Principal("user", false, passwordToken(raw), Map.of());
+
+        assertThat(principal.sessionVariables(PROJECT)).doesNotContainKey("x-excalibase-user-id");
+    }
+
+    @Test
     void email_comesOnlyFromTheEmailClaim_neverFromSub() {
         Map<String, Object> raw = userClaims();
         raw.remove("email");
