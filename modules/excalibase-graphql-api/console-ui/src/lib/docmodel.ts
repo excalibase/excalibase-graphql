@@ -2,7 +2,8 @@
 // The document is the list format or a rules file (format B); a rules file is read into the list format's rule shape and
 // written back in its own words, so everything below works on one shape.
 import { ruleLine } from './ruleBuilder';
-import { isRulesFile, listView, rulesCondition, withRuleInFile } from './rulesFile';
+import { stringify } from 'yaml';
+import { hasAll, isRulesFile, listView, rulesCondition, withRuleInFile } from './rulesFile';
 
 export const OPERATIONS = ['select', 'insert', 'update', 'delete'] as const;
 export type Operation = (typeof OPERATIONS)[number];
@@ -94,6 +95,9 @@ export function allows(doc: PermissionsDoc, table: string, role: string, operati
   const rule = ruleOf(doc, table, role);
   return rule !== null && rule[operation] !== undefined;
 }
+
+/** True when a rules file gives the role `all: true` on the table: every action, aggregations included. */
+export const isEverything = hasAll;
 
 /** A rule that is not the plain "every row, every column" the grid writes: it is edited as text. */
 export function isCustom(doc: PermissionsDoc, table: string, role: string, operation: Operation): boolean {
@@ -283,9 +287,14 @@ export function serialize(doc: PermissionsDoc): string {
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
+/** The document written anew in the format of the text it replaces: JSON stays JSON and anything else is written as YAML. */
+export function serializeLike(original: string, doc: PermissionsDoc): string {
+  return original.trimStart().startsWith('{') ? serialize(doc) : stringify(doc, { version: '1.1', lineWidth: 0 });
+}
+
 /** True when saving the document as the grid writes it would change the text beyond its content: comments, layout, order. */
 export function rewriteLosesText(text: string, doc: PermissionsDoc): boolean {
-  return text.trim() !== serialize(doc).trim();
+  return text.trim() !== serializeLike(text, doc).trim();
 }
 
 /** The file name and type an export carries: a JSON text stays JSON, anything else is YAML. A label tells two files apart. */

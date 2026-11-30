@@ -5,6 +5,8 @@ import {
   conditionOf,
   describeChanges,
   isCustom,
+  isEverything,
+  serializeLike,
   rolesOf,
   ruleOf,
   ruleText,
@@ -176,6 +178,17 @@ describe('editing a rules file keeps it a rules file', () => {
     expect(next.todos).toEqual(FILE.todos);
   });
 
+  it('is still a rules file after its last rule is removed, so the next change is written in the same format', () => {
+    const only: PermissionsDoc = { todos: { user: { select: true } } };
+
+    const emptied = setOperation(only, 'public.todos', 'user', 'select', false);
+    const again = setOperation(emptied, 'public.todos', 'user', 'delete', true);
+
+    expect(emptied).toEqual({});
+    expect(again).toEqual({ todos: { user: { delete: true } } });
+    expect('tables' in again).toBe(false);
+  });
+
   it('turns all into the actions that stay when one is unticked', () => {
     const next = setOperation(FILE, 'public.todos', 'admin', 'select', false);
 
@@ -256,5 +269,33 @@ describe('what a save changes in a rules file', () => {
     const respelled: PermissionsDoc = { ...FILE, 'shop.items': { anon: { select: { where: {}, columns: '*' } } } };
 
     expect(describeChanges(FILE, respelled)).toEqual([]);
+  });
+});
+
+describe('a role that has all', () => {
+  it('is told apart from a rule written by hand: it is every action, aggregations included', () => {
+    expect(isEverything(FILE, 'public.todos', 'admin')).toBe(true);
+    expect(isEverything(FILE, 'public.todos', 'user')).toBe(false);
+    expect(isEverything(FILE, 'shop.items', 'anon')).toBe(false);
+    expect(isEverything({ tables: [] }, 'public.todos', 'admin')).toBe(false);
+  });
+});
+
+describe('writing a document anew keeps its format', () => {
+  it('writes JSON for a JSON text', () => {
+    expect(JSON.parse(serializeLike('{"a":1}', FILE))).toEqual(FILE);
+  });
+
+  it('writes YAML for a YAML text, so a YAML file never turns into JSON', () => {
+    const written = serializeLike(YAML_FILE, FILE);
+
+    expect(written.trimStart().startsWith('{')).toBe(false);
+    expect(yamlTree(written)).toEqual(FILE);
+  });
+
+  it('writes YAML in which a $-value and the role names on and y stay text', () => {
+    const doc: PermissionsDoc = { todos: { on: { select: { where: { a: '$user', b: 'no' } } }, y: { delete: true } } };
+
+    expect(yamlTree(serializeLike(YAML_FILE, doc))).toEqual(doc);
   });
 });

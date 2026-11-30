@@ -90,7 +90,7 @@ export function RuleEditor({ doc, table, role, operation, part, projectId, initi
         ) : null}
       </section>
       {projectId === '' ? (
-        <p className="hint">The file names no project, so the console cannot run a test as a role here.</p>
+        <p className="hint">The engine names no project, so the console cannot run a test as a role here.</p>
       ) : operation === 'select' && part === 'filter' ? (
         <RuleTest projectId={projectId} table={table} role={role} columns={readable} draft={workbench.draft} applied={applied} />
       ) : (

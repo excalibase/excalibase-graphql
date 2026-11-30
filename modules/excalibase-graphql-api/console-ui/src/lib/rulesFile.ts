@@ -29,10 +29,18 @@ const same = (left: unknown, right: unknown): boolean => JSON.stringify(left) ==
 const qualified = (name: string): string => (name.includes('.') ? name : DEFAULT_SCHEMA + name);
 const shortName = (table: string): string => (table.startsWith(DEFAULT_SCHEMA) ? table.slice(DEFAULT_SCHEMA.length) : table);
 
-/** True for a document the engine reads as a rules file: it has a table or more and none of the list format's own keys. */
+/** True for a document the engine reads as a rules file: none of the list format's own keys (an empty one is a rules file too). */
 export function isRulesFile(doc: PermissionsDoc): boolean {
-  const keys = Object.keys(doc);
-  return keys.length > 0 && keys.every((key) => !LIST_KEYS.has(key) && isPlain(doc[key]));
+  return Object.keys(doc).every((key) => !LIST_KEYS.has(key) && isPlain(doc[key]));
+}
+
+/** True when the role holds `all: true` in a rules file: every action, every row, aggregations included. */
+export function hasAll(doc: PermissionsDoc, table: string, role: string): boolean {
+  if (!isRulesFile(doc)) {
+    return false;
+  }
+  const roles = doc[keyFor(doc, table, role)];
+  return isPlain(roles) && isPlain(roles[role]) && roles[role].all === true;
 }
 
 // ---- the file's conditions into the list format's ----

@@ -183,3 +183,39 @@ test("a rule in a rules file that the builder cannot show is left as it is", asy
   await expect(page.getByRole("link", { name: "Open the YAML view" })).toBeVisible();
   await expect(page.getByLabel("Column")).toHaveCount(0);
 });
+
+test("on a rules file, which carries no project, a rule is tried as a role with the project the engine names", async ({ page, request }) => {
+  await putDocument(request, FILE_B_YAML);
+  expect((await metadata(request)).projectId).toBe("my-app");
+  await signIn(page, READ_RULE);
+
+  await expect(page.getByText("owner_id is the signed-in user")).toBeVisible();
+  await page.getByLabel("Test with this user id").fill("alice");
+  await page.getByRole("button", { name: "Test as user" }).click();
+  await expect(page.getByText("1 row came back for user.")).toBeVisible();
+  await expect(page.getByText(/names no project/)).toHaveCount(0);
+});
+
+test("a rules file whose last rule is removed in the grid is still a rules file after the next change", async ({ page, request }) => {
+  await putDocument(request, "todos:\n  user:\n    select: true\n");
+  await signIn(page, "#/permissions/%40user");
+
+  await page.getByRole("button", { name: /user can read todos: All rows/ }).click();
+  await page.getByRole("button", { name: /user can read todos: None/ }).waitFor();
+  await page.getByRole("button", { name: /user can insert todos: None/ }).click();
+  await page.getByRole("button", { name: "Save and apply" }).first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save and apply" }).click();
+  await expect(page.getByText(/Saved\. The engine now uses version/)).toBeVisible();
+
+  const text = (await metadata(request)).document;
+  expect(text).not.toContain("tables");
+  expect(await served(request)).toEqual({ todos: { user: { insert: true } } });
+});
+
+test("the grid shows a role with all as everything, not as a rule written by hand", async ({ page, request }) => {
+  await putDocument(request, "todos:\n  admin:\n    all: true\n");
+  await signIn(page, "#/permissions/%40admin");
+
+  await expect(page.getByRole("button", { name: /admin can read todos: All rows \(all: every action, aggregations included\)/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /admin can delete todos: All rows/ })).toBeVisible();
+});

@@ -10,9 +10,9 @@ const YAML_TEXT = '# orders\norders:\n  user:\n    select: { where: { customer_i
 const JSON_TEXT = `${JSON.stringify(FILE, null, 2)}\n`;
 
 /** An engine serving a rules file as the given text; /parse answers with the tree of whatever text it is sent. */
-const serving = (text: string, tree: unknown = FILE) =>
+const serving = (text: string, tree: unknown = FILE, projectId?: string) =>
   healthy({
-    'GET /metadata': { body: { ...META, document: text } },
+    'GET /metadata': { body: { ...META, document: text, ...(projectId === undefined ? {} : { projectId }) } },
     'POST /parse': ({ body }) => {
       const sent = body ?? '';
       return { body: { valid: true, tree: sent === text ? tree : sent.trim().startsWith('{') ? JSON.parse(sent) : parse(sent, { version: '1.1' }) } };
@@ -97,12 +97,36 @@ describe('the row-rule builder on a rules file (format B)', () => {
     expect(screen.getByRole('button', { name: /user can insert orders: None/ })).toBeVisible();
   });
 
-  it('says why a test cannot run when the file names no project', async () => {
+  it('says why a test cannot run when the engine names no project, and offers none', async () => {
     await openConsole(ORDERS_RULES, serving(YAML_TEXT));
     await screen.findByLabelText('Column');
 
     expect(screen.queryByRole('button', { name: 'Test as user' })).toBeNull();
     expect(screen.getByText(/names no project/)).toBeVisible();
+  });
+
+  it('tests as a role on a file that carries no project, with the project the engine names', async () => {
+    const rows = { data: { publicOrders: [{ id: 1, customer_id: 7 }] } };
+    const routes = { ...serving(YAML_TEXT, FILE, 'my-app'), 'POST /data/my-app/graphql': { body: rows } };
+    const { user, engine } = await openConsole(ORDERS_RULES, routes);
+    await screen.findByLabelText('Column');
+
+    await user.type(screen.getByLabelText('Test with this user id'), 'u-7');
+    await user.click(screen.getByRole('button', { name: 'Test as user' }));
+
+    expect(await screen.findByText('1 row came back for user.')).toBeVisible();
+    expect(engine.calls.some((call) => call.path === '/data/my-app/graphql')).toBe(true);
+    expect(screen.queryByText(/names no project/)).toBeNull();
+  });
+
+  it('shows the grid cell of a role that has all as everything, aggregations included, not as a hand-written rule', async () => {
+    const all = { orders: { admin: { all: true } } };
+    await openConsole('#/permissions/%40admin', serving(JSON.stringify(all), all));
+
+    const read = await screen.findByRole('button', { name: /admin can read orders: All rows/ });
+    expect(read).toHaveAccessibleName(/aggregations included/);
+    expect(screen.getByRole('button', { name: /admin can delete orders: All rows/ })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /some rows|some columns/i })).toBeNull();
   });
 
   it('refuses to apply a value the file cannot hold', async () => {

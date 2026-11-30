@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { serialize, type PermissionsDoc } from '../lib/docmodel';
-import { healthy, META, type Routes } from '../test/engine';
+import { parse } from 'yaml';
+import { healthy, META, TODOS_YAML, type Routes } from '../test/engine';
 import { openConsole } from '../test/render';
 
 const PLAIN: Record<string, unknown> = {
@@ -50,7 +51,16 @@ describe('a save that gives more access always asks', () => {
   });
 
   it('"Do not warn me about comments again" hides the comment notice only, never a widening', async () => {
-    const yaml = healthy({ 'POST /parse': ({ body }) => ({ body: { valid: true, tree: (body ?? '').trim().startsWith('{') ? JSON.parse(body ?? '') : docWith(rule('anon', 'select')) } }),
+    // the engine first reads the patched text as something else, so the console writes the whole document as YAML
+    let refused = false;
+    const yaml = healthy({ 'POST /parse': ({ body }) => {
+      const text = body ?? '';
+      if (text === TODOS_YAML || (!refused && !text.trim().startsWith('{'))) {
+        refused = refused || text !== TODOS_YAML;
+        return { body: { valid: true, tree: docWith(rule('anon', 'select')) } };
+      }
+      return { body: { valid: true, tree: text.trim().startsWith('{') ? JSON.parse(text) : parse(text, { version: '1.1' }) } };
+    },
       'PUT /metadata': { body: { version: 4, historyRecorded: true, warnings: [] } } });
     const { user, engine } = await openConsole('#/permissions/%40anon', yaml);
     await user.click(await cell(/anon can insert todos: None/));

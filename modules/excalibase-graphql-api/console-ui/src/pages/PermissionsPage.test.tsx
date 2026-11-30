@@ -91,7 +91,7 @@ describe('the permissions grid', () => {
 
   it('counts the unsaved changes and keeps Save off until there is one', async () => {
     const { user } = await openConsole('#/permissions/%40user', healthy({
-      'POST /parse': ({ body }) => ({ body: { valid: true, tree: (body ?? '').includes('"insert"') ? { tables: [{ ...DOC.tables[0], insert: { check: {}, columns: '*' } }] } : DOC } }),
+      'POST /parse': ({ body }) => ({ body: { valid: true, tree: (body ?? '').includes('insert') ? { tables: [{ ...DOC.tables[0], insert: { check: {}, columns: '*' } }] } : DOC } }),
     }));
     const save = await screen.findByRole('button', { name: 'Save and apply' });
     expect(save).toBeDisabled();
@@ -104,7 +104,7 @@ describe('the permissions grid', () => {
 
   it('asks before a save that gives more access, lists it, and sends the saved version in If-Match', async () => {
     const { user, engine } = await openConsole('#/permissions/%40user', healthy({
-      'POST /parse': ({ body }) => ({ body: { valid: true, tree: (body ?? '').includes('"insert"') ? { tables: [{ ...DOC.tables[0], insert: { check: {}, columns: '*' } }] } : DOC } }),
+      'POST /parse': ({ body }) => ({ body: { valid: true, tree: (body ?? '').includes('insert') ? { tables: [{ ...DOC.tables[0], insert: { check: {}, columns: '*' } }] } : DOC } }),
       'PUT /metadata': { body: { version: 4, historyRecorded: true, warnings: [] } },
     }));
     await user.click(await cell(/user can insert orders: None/));

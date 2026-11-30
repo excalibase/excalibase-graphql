@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Empty, ErrorList, Loading } from '../../components/ui';
-import { allows, isCustom, OPERATIONS, ruleOf, tableKeysOf, type Operation, type PermissionsDoc } from '../../lib/docmodel';
+import { allows, isCustom, isEverything, OPERATIONS, ruleOf, tableKeysOf, type Operation, type PermissionsDoc } from '../../lib/docmodel';
 import { hrefOf } from '../../router';
 import { useSchema } from '../../schema';
 import { useWorkbench } from '../../workbench';
@@ -21,13 +21,16 @@ function levelOf(doc: PermissionsDoc, table: string, role: string, operation: Op
   if (!allows(doc, table, role, operation)) {
     return 'none';
   }
-  if (!isCustom(doc, table, role, operation)) {
+  if (!isCustom(doc, table, role, operation) || isEverything(doc, table, role)) {
     return 'all';
   }
   const rule = ruleOf(doc, table, role)?.[operation] as { filter?: object; check?: object; columns?: unknown } | undefined;
   const limitsRows = [rule?.filter, rule?.check].some((part) => part !== undefined && Object.keys(part).length > 0);
   return !limitsRows && Array.isArray(rule?.columns) && Object.keys(rule).every((key) => ['filter', 'check', 'columns'].includes(key)) ? 'columns' : 'some';
 }
+
+/** What a role that has `all: true` is said to have, so its cells are not read as a plain tick. */
+const EVERYTHING = ' (all: every action, aggregations included)';
 
 const shown = (key: string): string => (key.startsWith('public.') ? key.slice('public.'.length) : key);
 
@@ -100,12 +103,13 @@ export function AccessGrid({ role }: { role: string }) {
                   </th>
                   {OPERATIONS.map((operation) => {
                     const level = levelOf(doc, table, role, operation);
+                    const everything = level === 'all' && isEverything(doc, table, role);
                     return (
                       <td key={operation}>
                         <button
                           type="button"
                           className="cell"
-                          aria-label={`${role} can ${LABELS[operation].toLowerCase()} ${shown(table)}: ${TEXT[level]}${HINT[level]}`}
+                          aria-label={`${role} can ${LABELS[operation].toLowerCase()} ${shown(table)}: ${TEXT[level]}${everything ? EVERYTHING : ''}${HINT[level]}`}
                           ref={(node) => {
                             if (node) {
                               cells.current.set(cellKey({ table, operation }), node);
