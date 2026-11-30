@@ -184,7 +184,7 @@ async function call<T>(
 ): Promise<T> {
   const headers: Record<string, string> = { ...extraHeaders, [HEADER]: secret };
   if (body !== undefined) {
-    headers['Content-Type'] = 'text/plain';
+    headers['Content-Type'] ??= 'text/plain';
   }
   const response = await fetch(BASE + path, {
     method,
@@ -243,3 +243,38 @@ export const getHistoryEntry = (id: string): Promise<HistoryEntry & { text: stri
 /** Puts an earlier version back: a save of its text, conditional on the version the page started from. */
 export const restoreHistory = (id: string, sourceVersion: string | number): Promise<SaveReply> =>
   call('POST', `/history/${encodeURIComponent(id)}/restore`, undefined, { 'If-Match': `"${sourceVersion}"` });
+
+export interface GraphqlError {
+  message: string;
+  extensions?: { code?: string };
+}
+
+export interface GraphqlReply {
+  data?: Record<string, unknown> | null;
+  errors?: GraphqlError[];
+}
+
+/** The roles the data browser may view as, from the engine's own list; `service` is the default and is not in it. */
+export const getDataRoles = (projectId: string): Promise<{ roles: Array<{ name: string }> }> =>
+  call('GET', `/data/${encodeURIComponent(projectId)}/roles`);
+
+const hasErrors = (body: unknown): body is { errors: GraphqlError[] } => Array.isArray((body as { errors?: unknown } | null)?.errors);
+
+/**
+ * Runs one GraphQL request on the data endpoint: as service, or read-only as `viewAs`. The engine builds the caller
+ * from that name alone; a refusal it words as a GraphQL error comes back as a reply, so the page shows it as one.
+ */
+export async function runData(projectId: string, query: string, viewAs?: string): Promise<GraphqlReply> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (viewAs) {
+    headers['X-Excalibase-View-As'] = viewAs;
+  }
+  try {
+    return await call<GraphqlReply>('POST', `/data/${encodeURIComponent(projectId)}/graphql`, JSON.stringify({ query }), headers);
+  } catch (failure) {
+    if (failure instanceof ApiError && failure.status !== 401 && hasErrors(failure.body)) {
+      return { errors: failure.body.errors };
+    }
+    throw failure;
+  }
+}
