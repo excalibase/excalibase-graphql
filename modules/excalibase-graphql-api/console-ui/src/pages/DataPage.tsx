@@ -5,6 +5,7 @@ import { fieldName, selectQuery, type Filter } from '../lib/dataQuery';
 import { hiddenColumns } from '../lib/roles';
 import { hrefOf } from '../router';
 import { keyOf, useSchema } from '../schema';
+import { useProjectId } from '../projectId';
 import { useRequest } from '../session';
 import { useDocument } from '../workbench';
 import { FilterBar } from './data/FilterBar';
@@ -147,7 +148,7 @@ function DataBrowser({ projectId, table }: BrowserProps) {
 export function DataPage({ arg }: { arg: string }) {
   const schema = useSchema();
   const workbench = useDocument();
-  const projectId = typeof workbench.tree?.projectId === 'string' ? workbench.tree.projectId : '';
+  const projectId = useProjectId();
   const tables = schema.data?.tables ?? [];
   const table = tables.find((entry) => keyOf(entry) === arg) ?? (arg === '' ? tables[0] : undefined);
 

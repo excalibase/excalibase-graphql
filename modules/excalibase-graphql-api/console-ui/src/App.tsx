@@ -3,11 +3,11 @@ import { signedIn, signOut as endSession } from './api';
 import { Shell } from './components/Shell';
 import { LoginPage } from './pages/LoginPage';
 import { DataPage } from './pages/DataPage';
+import { ExplorerPage } from './pages/ExplorerPage';
 import { PermissionsPage } from './pages/PermissionsPage';
 import { ReplicasPage } from './pages/ReplicasPage';
 import { SchemaPage } from './pages/SchemaPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { SoonPage } from './pages/SoonPage';
 import { useRoute, type Route } from './router';
 import { SchemaProvider } from './schema';
 import { SessionContext } from './session';
@@ -25,7 +25,7 @@ function PageFor({ route }: { route: Route }) {
     case 'settings':
       return <SettingsPage arg={route.arg} />;
     case 'explorer':
-      return <SoonPage title="API explorer" trail="API explorer" what="Try your GraphQL and REST calls here, as any role you choose, and see exactly what that role gets back." />;
+      return <ExplorerPage arg={route.arg} />;
     default:
       return <DataPage arg={route.arg} />;
   }
