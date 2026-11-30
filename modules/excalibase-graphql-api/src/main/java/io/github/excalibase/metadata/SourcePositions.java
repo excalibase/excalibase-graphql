@@ -19,7 +19,7 @@ final class SourcePositions {
 
     private final Map<List<String>, Position> byPath = new HashMap<>();
 
-    void record(List<String> path, int line, int column) {
+    void put(List<String> path, int line, int column) {
         byPath.put(List.copyOf(path), new Position(line, column));
     }
 

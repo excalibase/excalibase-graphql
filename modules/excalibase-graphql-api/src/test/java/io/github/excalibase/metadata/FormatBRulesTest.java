@@ -141,7 +141,7 @@ class FormatBRulesTest {
                           - { status: [open, closed] }
                           - { rank: { _gt: 3, _lt: 9 } }
                           - { _not: { archived: true } }
-                          - { deleted_at: null }
+                          - { deleted_at: { _is_null: true } }
                           - { author: { name: { _like: "a%" } } }
                           - _exists: { _table: other, _where: { owner_id: $user } }
                 """);
@@ -292,6 +292,67 @@ class FormatBRulesTest {
 
         assertThatThrownBy(() -> parse(text)).hasMessageContaining("posts.user.select.where")
                 .hasMessageNotContaining("tables[0]").hasMessageContaining("line 2, column 3");
+    }
+
+    @Test
+    void aBlankValue_isRefusedWithItsPlace_andSaysToWriteIsNullExplicitly() {
+        String text = "posts:\n  user:\n    delete:\n      where:\n        owner_id:\n";
+
+        assertThatThrownBy(() -> parse(text)).hasMessageContaining("posts.user.delete.where.owner_id")
+                .hasMessageContaining("_is_null: true").hasMessageContaining("line 5, column 9");
+    }
+
+    @Test
+    void aTildeValue_isRefused() {
+        String text = "posts:\n  user:\n    select:\n      where: { owner_id: ~ }\n";
+
+        assertThatThrownBy(() -> parse(text)).hasMessageContaining("_is_null: true");
+    }
+
+    @Test
+    void anExplicitIsNull_stillWorks() {
+        var select = rule(parse("posts:\n  user:\n    select:\n      where: { owner_id: { _is_null: true } }\n"),
+                "user").select().orElseThrow();
+
+        assertThat(select.filter()).isNotEqualTo(BoolExp.TRUE);
+    }
+
+    @Test
+    void yesNoOnOff_areNotBooleans_wherePermissionIsGranted() {
+        for (String word : new String[] {"yes", "on", "Yes", "ON", "y"}) {
+            assertThatThrownBy(() -> parse("posts:\n  user:\n    select: " + word + "\n"))
+                    .hasMessageContaining("posts.user.select").hasMessageContaining("true");
+            assertThatThrownBy(() -> parse("posts:\n  user:\n    all: " + word + "\n"))
+                    .hasMessageContaining("posts.user.all").hasMessageContaining("true");
+        }
+    }
+
+    @Test
+    void trueAndFalse_areTheOnlyBooleans() {
+        assertThat(rule(parse("posts:\n  user:\n    select: true\n"), "user").select()).isPresent();
+        assertThat(rule(parse("posts:\n  user:\n    all: true\n"), "user").select()).isPresent();
+    }
+
+    @Test
+    void aStringThatLooksLikeAYamlOneOneBoolean_staysAString() {
+        var select = rule(parse("posts:\n  user:\n    select:\n      where: { country: NO }\n"), "user")
+                .select().orElseThrow();
+        var listFormat = rule(parse("""
+                posts:
+                  user:
+                    select:
+                      where: { country: "NO" }
+                """), "user").select().orElseThrow();
+
+        assertThat(select.filter()).isEqualTo(listFormat.filter());
+    }
+
+    @Test
+    void userInsideANestedSetObject_isRefused() {
+        String text = "posts:\n  user:\n    insert:\n      columns: [meta]\n      set: { meta: { owner: $user } }\n";
+
+        assertThatThrownBy(() -> parse(text)).hasMessageContaining("posts.user.insert.set.meta")
+                .hasMessageContaining("$user");
     }
 
     @Test

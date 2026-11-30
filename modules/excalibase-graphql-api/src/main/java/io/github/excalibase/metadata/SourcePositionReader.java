@@ -42,13 +42,13 @@ final class SourcePositionReader {
     }
 
     private static void yaml(Node node, List<String> path, SourcePositions positions) {
-        positions.record(path, node.getStartMark().getLine() + 1, node.getStartMark().getColumn() + 1);
+        positions.put(path, node.getStartMark().getLine() + 1, node.getStartMark().getColumn() + 1);
         if (node instanceof MappingNode mapping) {
             for (NodeTuple entry : mapping.getValue()) {
                 if (entry.getKeyNode() instanceof ScalarNode key) {
                     List<String> child = append(path, key.getValue());
                     yaml(entry.getValueNode(), child, positions);
-                    positions.record(child, key.getStartMark().getLine() + 1, key.getStartMark().getColumn() + 1);
+                    positions.put(child, key.getStartMark().getLine() + 1, key.getStartMark().getColumn() + 1);
                 }
             }
         } else if (node instanceof SequenceNode sequence) {
@@ -77,25 +77,31 @@ final class SourcePositionReader {
         Deque<Frame> open = new ArrayDeque<>();
         try (JsonParser parser = new JsonFactory().createParser(text)) {
             for (JsonToken token = parser.nextToken(); token != null; token = parser.nextToken()) {
-                if (token == JsonToken.FIELD_NAME) {
-                    open.peek().key = parser.currentName();
-                    open.peek().keyPosition = new SourcePositions.Position(
-                            parser.currentTokenLocation().getLineNr(), parser.currentTokenLocation().getColumnNr());
-                } else if (token == JsonToken.END_OBJECT || token == JsonToken.END_ARRAY) {
-                    open.pop();
-                } else {
-                    List<String> path = childPath(open.peek());
-                    SourcePositions.Position at = open.peek() != null && open.peek().object
-                            ? open.peek().keyPosition
-                            : new SourcePositions.Position(parser.currentTokenLocation().getLineNr(),
-                                    parser.currentTokenLocation().getColumnNr());
-                    positions.record(path, at.line(), at.column());
-                    if (token == JsonToken.START_OBJECT || token == JsonToken.START_ARRAY) {
-                        open.push(new Frame(path, token == JsonToken.START_OBJECT));
+                switch (token) {
+                    case FIELD_NAME -> {
+                        open.peek().key = parser.currentName();
+                        open.peek().keyPosition = tokenPosition(parser);
                     }
+                    case END_OBJECT, END_ARRAY -> open.pop();
+                    default -> value(token, parser, open, positions);
                 }
             }
         }
+    }
+
+    private static void value(JsonToken token, JsonParser parser, Deque<Frame> open, SourcePositions positions) {
+        Frame parent = open.peek();
+        List<String> path = childPath(parent);
+        SourcePositions.Position at = parent != null && parent.object ? parent.keyPosition : tokenPosition(parser);
+        positions.put(path, at.line(), at.column());
+        if (token == JsonToken.START_OBJECT || token == JsonToken.START_ARRAY) {
+            open.push(new Frame(path, token == JsonToken.START_OBJECT));
+        }
+    }
+
+    private static SourcePositions.Position tokenPosition(JsonParser parser) {
+        return new SourcePositions.Position(parser.currentTokenLocation().getLineNr(),
+                parser.currentTokenLocation().getColumnNr());
     }
 
     private static List<String> childPath(Frame parent) {

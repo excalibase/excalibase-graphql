@@ -173,6 +173,10 @@ public final class MetadataDocumentParser {
         }
     }
 
+    private String boundProject() {
+        return expectedProjectId == null ? UNBOUND_PROJECT : expectedProjectId;
+    }
+
     private Parsed read(String text, long version, UnaryOperator<String> environment) {
         if (text.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES) {
             throw new MetadataDocumentException("document is larger than 1 MiB");
@@ -184,7 +188,7 @@ public final class MetadataDocumentParser {
         RulesFileTranslator rulesFile = RulesFileTranslator.applies(root)
                 ? new RulesFileTranslator(JSON, ConfigText.positions(text)) : null;
         ObjectNode document = rulesFile == null ? (ObjectNode) root
-                : rulesFile.translate(root, expectedProjectId == null ? UNBOUND_PROJECT : expectedProjectId);
+                : rulesFile.translate(root, boundProject());
         document.fieldNames().forEachRemaining(key -> {
             if (!KEYS.contains(key)) {
                 throw new MetadataDocumentException(unknownKey(key));

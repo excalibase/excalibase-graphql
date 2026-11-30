@@ -54,6 +54,7 @@ final class RulesFileTranslator {
             Pattern.compile("^[a-z_][a-z0-9_$]{0,62}(\\.[a-z_][a-z0-9_$]{0,62})?$");
     private static final Pattern LIST_PATH = Pattern.compile("^tables\\[(\\d+)]");
     private static final Pattern RESERVED_TABLE = Pattern.compile("^tables: (\\S+) names");
+    private static final Set<String> YAML_ONE_ONE_BOOLEANS = Set.of("yes", "no", "on", "off", "y", "n");
     private static final Map<String, String> LIST_TO_B = Map.of(
             "." + FILTER, "." + WHERE, ".allowAggregations", ".aggregations");
 
@@ -149,7 +150,7 @@ final class RulesFileTranslator {
     private void everything(ObjectNode rule, JsonNode node, List<String> path) {
         List<String> allPath = append(path, ALL);
         if (!node.get(ALL).isBoolean() || !node.get(ALL).booleanValue()) {
-            throw fail(allPath, "must be true; leave a role out to give it nothing");
+            throw fail(allPath, "must be true" + notBoolean(node.get(ALL)) + "; leave a role out to give it nothing");
         }
         if (node.size() > 1) {
             throw fail(allPath, "stands for every action, so it cannot be combined with another");
@@ -199,7 +200,7 @@ final class RulesFileTranslator {
             };
         }
         if (!node.isObject()) {
-            throw fail(path, "must be true (every row, every column) or an object");
+            throw fail(path, "must be true (every row, every column) or an object" + notBoolean(node));
         }
         return switch (action) {
             case SELECT -> select(node, path);
@@ -267,9 +268,42 @@ final class RulesFileTranslator {
         requireObject(node.get(SET), setPath, "must map column names to values");
         ObjectNode presets = json.createObjectNode();
         for (Map.Entry<String, JsonNode> entry : node.get(SET).properties()) {
-            presets.set(entry.getKey(), value(entry.getValue(), append(setPath, entry.getKey())));
+            List<String> valuePath = append(setPath, entry.getKey());
+            if (entry.getValue().isContainerNode()) {
+                requireNoVariables(entry.getValue(), valuePath);
+            }
+            presets.set(entry.getKey(), value(entry.getValue(), valuePath));
         }
         target.set(SET, presets);
+    }
+
+    /** A variable is read only as a whole value; inside an object or list it would be stored as literal text. */
+    private void requireNoVariables(JsonNode node, List<String> path) {
+        if (node.isObject()) {
+            for (Map.Entry<String, JsonNode> entry : node.properties()) {
+                requireNoVariables(entry.getValue(), append(path, entry.getKey()));
+            }
+        } else if (node.isArray()) {
+            int index = 0;
+            for (JsonNode element : node) {
+                requireNoVariables(element, append(path, String.valueOf(index++)));
+            }
+        } else if (node.isTextual() && isVariable(node.textValue())) {
+            throw fail(path, "\"" + node.textValue() + "\" is not read inside a nested value; $user works only "
+                    + "as the whole value of a column");
+        }
+    }
+
+    private static boolean isVariable(String text) {
+        return text.startsWith("$") || text.toLowerCase(Locale.ROOT).startsWith(ENGINE_PREFIX);
+    }
+
+    /** YAML 1.1 spellings of a boolean get a hint, since they read as text here. */
+    private static String notBoolean(JsonNode node) {
+        if (node.isTextual() && YAML_ONE_ONE_BOOLEANS.contains(node.textValue().toLowerCase(Locale.ROOT))) {
+            return " (\"" + node.textValue() + "\" is text, not a boolean; write true or false)";
+        }
+        return "";
     }
 
     private void copyIfPresent(JsonNode from, String key, ObjectNode to, String as) {
@@ -350,7 +384,8 @@ final class RulesFileTranslator {
         }
         ObjectNode compare = json.createObjectNode();
         if (node.isNull()) {
-            compare.put("_is_null", true);
+            throw fail(path, "has no value; write _is_null: true to match rows where it is empty, "
+                    + "or give the value (for example $user)");
         } else if (node.isArray()) {
             compare.set("_in", values(node, path));
         } else {

@@ -3,6 +3,7 @@ package io.github.excalibase.metadata;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
@@ -10,9 +11,12 @@ import org.yaml.snakeyaml.error.MarkedYAMLException;
 import org.yaml.snakeyaml.error.YAMLException;
 import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
+import org.yaml.snakeyaml.nodes.NodeId;
 import org.yaml.snakeyaml.nodes.NodeTuple;
 import org.yaml.snakeyaml.nodes.SequenceNode;
 import org.yaml.snakeyaml.nodes.Tag;
+import org.yaml.snakeyaml.representer.Representer;
+import org.yaml.snakeyaml.resolver.Resolver;
 
 import java.io.StringReader;
 
@@ -60,7 +64,8 @@ final class ConfigText {
     private static JsonNode yaml(String text, ObjectMapper json) {
         LoaderOptions options = yamlOptions();
         try {
-            Yaml yaml = new Yaml(new TextDates(options));
+            Yaml yaml = new Yaml(new TextDates(options), new Representer(new DumperOptions()), new DumperOptions(),
+                    options, new TrueFalseOnly());
             Node root = yaml.compose(new StringReader(text));
             if (root != null) {
                 requirePlain(root);
@@ -98,6 +103,20 @@ final class ConfigText {
         }
         if (!Tag.STR.equals(key.getTag())) {
             throw new MetadataDocumentException("yaml: keys must be text (line " + line + ")");
+        }
+    }
+
+    /**
+     * YAML 1.1 reads yes, no, on and off as booleans, so {@code select: yes} would grant access and
+     * {@code country: NO} would compare as false. Only {@code true} and {@code false} are booleans here; the
+     * rest stay text, and a place that needs a boolean refuses text.
+     */
+    private static final class TrueFalseOnly extends Resolver {
+        @Override
+        public Tag resolve(NodeId kind, String value, boolean implicit) {
+            Tag tag = super.resolve(kind, value, implicit);
+            boolean plainBoolean = "true".equals(value) || "false".equals(value);
+            return Tag.BOOL.equals(tag) && !plainBoolean ? Tag.STR : tag;
         }
     }
 
