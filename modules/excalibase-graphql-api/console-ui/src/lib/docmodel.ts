@@ -110,6 +110,32 @@ export function setOperation(doc: PermissionsDoc, table: string, role: string, o
   });
 }
 
+export type RulePart = 'filter' | 'check';
+
+/** The five places a row rule lives: the rows a role sees or touches (`filter`) and the rows it may write (`check`). */
+export const READ_PART = { operation: 'select', part: 'filter', label: 'Read: the rows this role can see' } as const;
+export const RULE_PARTS: ReadonlyArray<{ operation: Operation; part: RulePart; label: string }> = [
+  READ_PART,
+  { operation: 'insert', part: 'check', label: 'Insert: the rows this role may add' },
+  { operation: 'update', part: 'filter', label: 'Update: the rows this role may change' },
+  { operation: 'update', part: 'check', label: 'Update: the rows a change may leave behind' },
+  { operation: 'delete', part: 'filter', label: 'Delete: the rows this role may remove' },
+];
+
+/** The condition one part of a rule holds, or undefined when the role has no such operation or part. */
+export function conditionOf(doc: PermissionsDoc, table: string, role: string, operation: Operation, part: RulePart): unknown {
+  const found = ruleOf(doc, table, role)?.[operation] as Record<string, unknown> | undefined;
+  return found?.[part];
+}
+
+/** The document with one condition replaced; a role without the operation gets its plain form first. */
+export function setCondition(doc: PermissionsDoc, table: string, role: string, operation: Operation, part: RulePart, condition: unknown): PermissionsDoc {
+  return withRule(doc, table, role, (rule) => {
+    const held = (rule[operation] ?? structuredClone(DEFAULTS[operation])) as Record<string, unknown>;
+    return { ...rule, [operation]: { ...held, [part]: structuredClone(condition) } };
+  });
+}
+
 /** The document without its token section: the console only reads a section an older document holds, it never writes one. */
 export function withoutJwt(doc: PermissionsDoc): PermissionsDoc {
   return omit(doc, 'jwt');

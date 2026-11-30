@@ -6,6 +6,7 @@ import graphql.language.OperationDefinition;
 import io.github.excalibase.compiler.ParsedQueries;
 import io.github.excalibase.controller.GraphqlController;
 import io.github.excalibase.http.AdminPortFilter;
+import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.security.Principal;
@@ -50,9 +51,11 @@ public class AdminDataController {
     private final AccessPlans accessPlans;
     private final AdminCaller caller;
     private final ParsedQueries parsedQueries;
+    private final AdminDraft drafts;
 
     public AdminDataController(GraphqlController graphql, AccessPlans accessPlans, AdminCaller caller,
-                               ParsedQueries parsedQueries) {
+                               ParsedQueries parsedQueries, AdminDraft drafts) {
+        this.drafts = drafts;
         this.graphql = graphql;
         this.accessPlans = accessPlans;
         this.caller = caller;
@@ -76,15 +79,18 @@ public class AdminDataController {
 
     @Post("/{projectId}/graphql")
     public HttpResponse<Object> run(@PathVariable String projectId, @Body Map<String, Object> body,
-                               @Header(VIEW_AS_HEADER) @Nullable String viewAs, HttpRequest<?> request) {
+                               @Header(VIEW_AS_HEADER) @Nullable String viewAs,
+                               @Header(AdminCaller.VIEW_AS_USER_HEADER) @Nullable String viewAsUser, HttpRequest<?> request) {
         HttpResponse<Object> refusal = caller.refuseUnknown(projectId);
         if (refusal != null) {
             return refusal;
         }
         String address = AdminPortFilter.peer(request);
+        DocumentValidation.Draft draft;
         Principal principal;
         try {
-            principal = caller.principalFor(projectId, viewAs);
+            draft = drafts.read(body, viewAs);
+            principal = caller.principalFor(projectId, viewAs, viewAsUser, draft);
         } catch (AdminCaller.ViewAsRefused refused) {
             return refused.response();
         } catch (PermissionsUnavailableException _) {
@@ -98,7 +104,8 @@ public class AdminDataController {
         if (!writes.isEmpty()) {
             AdminDataAudit.write(address, projectId, principal.role(), writes);
         }
-        HttpResponse<Object> answer = caller.servedAs(projectId, principal, request, () -> graphql.graphql(projectId, body, request));
+        HttpResponse<Object> answer = caller.servedAs(projectId, principal, request, draft,
+                () -> graphql.graphql(projectId, AdminDraft.withoutDraft(body), request));
         if (!writes.isEmpty()) {
             AdminDataAudit.outcome(address, projectId, principal.role(), writes, succeeded(answer));
         }

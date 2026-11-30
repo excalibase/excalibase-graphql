@@ -1,5 +1,6 @@
 package io.github.excalibase.admin;
 
+import io.github.excalibase.permissions.compile.PermissionDialect;
 import io.github.excalibase.schema.ReservedSchemas;
 import io.github.excalibase.schema.SchemaInfo;
 import org.junit.jupiter.api.Test;
@@ -59,6 +60,26 @@ class AdminControllerSchemaViewTest {
         assertThat(list(orders, "columns")).extracting(column -> column.get("name")).containsExactly("id", "total");
         assertThat(list(orders, "columns").getFirst()).containsEntry("type", "int4").containsEntry("primaryKey", true);
         assertThat(list(orders, "columns").get(1)).containsEntry("primaryKey", false);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void saysWhichComparisonsEachColumnTakesWhenTheDialectIsKnown() {
+        Map<String, Object> view = AdminController.schemaView(reflected(), ReservedSchemas.fromConfig(null), PermissionDialect.POSTGRES);
+
+        Map<String, Object> orders = list(view, "tables").stream()
+                .filter(table -> "orders".equals(table.get("name"))).findFirst().orElseThrow();
+        Map<String, Object> id = list(orders, "columns").getFirst();
+        assertThat(id).containsEntry("ruleInput", "number");
+        assertThat((List<String>) id.get("ruleOperators")).contains("_eq", "_gt", "_in").doesNotContain("_like");
+    }
+
+    @Test
+    void offersNoRuleOperatorsWhenTheDialectCannotEnforceRules() {
+        Map<String, Object> view = AdminController.schemaView(reflected(), ReservedSchemas.fromConfig(null), null);
+
+        assertThat(list(view, "tables")).allSatisfy(table -> assertThat(list(table, "columns"))
+                .allSatisfy(column -> assertThat(column).doesNotContainKey("ruleOperators").doesNotContainKey("ruleInput")));
     }
 
     @Test

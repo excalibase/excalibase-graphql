@@ -6,16 +6,21 @@ import { hrefOf } from '../router';
 import { useDocument } from '../workbench';
 import { AccessGrid } from './permissions/AccessGrid';
 import { HistoryView } from './permissions/HistoryView';
+import { RulesView } from './permissions/RulesView';
 import { YamlView } from './permissions/YamlView';
 
-type View = 'access' | 'yaml' | 'history';
+type View = 'access' | 'rules' | 'yaml' | 'history';
 const TABS: Array<{ view: View; arg: string; label: string }> = [
   { view: 'access', arg: '', label: 'Access' },
+  { view: 'rules', arg: 'rules', label: 'Row rules' },
   { view: 'yaml', arg: 'yaml', label: 'YAML' },
   { view: 'history', arg: 'history', label: 'History' },
 ];
 
 function viewOf(arg: string): View {
+  if (arg === 'rules' || arg.startsWith('rules/')) {
+    return 'rules';
+  }
   return arg === 'yaml' || arg === 'history' ? arg : 'access';
 }
 
@@ -94,6 +99,7 @@ export function PermissionsPage({ arg }: { arg: string }) {
         </div>
         <OutcomeView outcome={workbench.outcome} theirs={workbench.theirs} handlers={{ onTakeTheirs: () => void workbench.takeTheirs(), onOverwrite: workbench.overwrite }} />
         {view === 'access' ? <AccessGrid key={role} role={role} /> : null}
+        {view === 'rules' ? <RulesView arg={arg} /> : null}
         {view === 'yaml' ? <YamlView /> : null}
         {view === 'history' ? <HistoryView /> : null}
       </div>

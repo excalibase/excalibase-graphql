@@ -14,9 +14,11 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 
 /**
@@ -28,6 +30,7 @@ public final class DocumentValidation {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentValidation.class);
     private static final ObjectMapper TREE_MAPPER = new ObjectMapper();
+    private static final String NOT_UTF8 = "the document is not UTF-8 text";
 
     private DocumentValidation() {
     }
@@ -122,7 +125,7 @@ public final class DocumentValidation {
         try {
             text = FileMetadataSource.decodeUtf8(body);
         } catch (IOException _) {
-            return refused("the document is not UTF-8 text");
+            return refused(NOT_UTF8);
         }
         try {
             MetadataDocumentParser.Checked checked = new MetadataDocumentParser(reserved, projectId, engineAuth)
@@ -160,6 +163,52 @@ public final class DocumentValidation {
             answer.put("tree", TREE_MAPPER.convertValue(root, new TypeReference<Map<String, Object>>() { }));
         }
         return answer;
+    }
+
+    /**
+     * A posted document read as the engine reads one, kept as the rules it holds so they can be run without being saved.
+     *
+     * @param permissions the rules, or null when the document is refused
+     * @param errors      why it is refused; empty when it is not
+     */
+    public record Draft(PermissionSet permissions, List<String> errors) {
+
+        /** The roles the draft describes, with {@code anon}: what a viewer may be shown it as. Never {@code service}. */
+        public Set<String> roles() {
+            Set<String> roles = new HashSet<>(Set.of("anon"));
+            if (permissions != null) {
+                permissions.tables().forEach(rule -> roles.add(rule.role()));
+                permissions.functionPermissions().forEach(grant -> roles.add(grant.role()));
+            }
+            roles.remove("service");
+            return roles;
+        }
+    }
+
+    /** Reads {@code body} with the checks of {@link #validate}, and nothing is fetched, swapped in or written. */
+    public static Draft draft(byte[] body, ReservedSchemas reserved, String projectId, EngineAuth engineAuth,
+                              UnaryOperator<String> environment) {
+        String refusal = unreadable(body);
+        if (refusal != null) {
+            return new Draft(null, List.of(refusal));
+        }
+        try {
+            String text = FileMetadataSource.decodeUtf8(body);
+            return new Draft(new MetadataDocumentParser(reserved, projectId, engineAuth)
+                    .checkWithNotes(text, 1, environment).permissions(), List.of());
+        } catch (MetadataDocumentException e) {
+            return new Draft(null, List.of(e.getMessage()));
+        } catch (IOException _) {
+            return new Draft(null, List.of(NOT_UTF8));
+        }
+    }
+
+    private static String unreadable(byte[] body) {
+        if (body == null || body.length == 0) {
+            return "the document is empty";
+        }
+        return body.length > MetadataDocumentParser.MAX_BYTES
+                ? "the document is too large: at most " + MetadataDocumentParser.MAX_BYTES + " bytes" : null;
     }
 
     private static List<Warning> warnings(PermissionSet permissions, SchemaCheck schemaCheck) {

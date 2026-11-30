@@ -203,5 +203,13 @@ Every save through the console or the admin API adds the text it replaces to `pe
 - **The data browser, the API explorer and the row-rule builder are not built yet.** Their menu entries say so. The
   console has the tables and their relationships, the permissions grid and YAML view, a sample token, the history of
   a file source, replicas and export. Rules with a row filter show as "Some rows" and are edited as YAML.
+- **Row rules (Permissions, Row rules) build a rule from tests.** Pick a table, a role and which rule (the rows a
+  role reads, adds, changes or removes), then add tests such as "owner_id is the signed-in user", grouped as "all of"
+  or "any of". Each column offers only the comparisons its type takes on your database. Apply puts the rule into the
+  draft; the usual Save and apply then goes through the same check as any save, and asks first when it widens access.
+  "Test as role" runs the draft on the server as that role, with the user id you type, and shows the rows it gets: it
+  reads only, saves nothing, and needs the console's admin secret like every call. A rule that uses a relationship,
+  `_not`, `_exists` or a session variable other than the user id is not shown in the builder and stays as written;
+  edit it in the YAML view. The builder writes the list format; a rules-only (format B) file is not edited here yet.
 - **A change takes time to apply.** The engine applies a change after the poll that saw it and one more poll that
   reads the same content, so about two poll intervals.
