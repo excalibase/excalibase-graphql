@@ -622,6 +622,21 @@ class DocumentRestEngineTest extends AbstractEngineTest {
     }
 
     @Test
+    void aPatchByFilterWhereOnlyALaterDocumentFailsTheCheckChangesNoEarlierOne() {
+        QueryEngine engine = engine();
+        try (var client = backend().client()) {
+            client.getDatabase(database()).getCollection(ORDERS).updateOne(eq("_id", new ObjectId(ID_2)),
+                    new Document("$set", new Document(STATUS, SHIPPED)));
+        }
+
+        var response = call(engine, user("u1"), Method.PATCH, "total=gte.0", Map.of(TOTAL, 99), true);
+
+        assertRefused(response, 403, "permission_check_failed");
+        assertThat(stored(ID_1).getInteger(TOTAL)).isEqualTo(10);
+        assertThat(stored(ID_2).getInteger(TOTAL)).isEqualTo(20);
+    }
+
+    @Test
     void aPatchByFilterWhoseResultFailsTheCheckForAnyDocumentChangesNone() {
         QueryEngine engine = engine();
 

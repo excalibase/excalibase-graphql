@@ -179,7 +179,7 @@ type are not served.
   set; a preset (`set:` in the file) is filled by the engine and cannot be sent. The answer is `201`, with the stored
   documents as a list when the request has `Prefer: return=representation` and the role may read them, and no body
   otherwise. A bulk insert holds 1 to 1000 documents (`Empty bulk insert` and `Bulk insert exceeds maximum of 1000` are
-  `400`) and every document is checked before the first is stored, so one bad document stores none. A repeated or
+  `400`) and every document is checked before the first is stored, so one bad document stores none. The insert itself is not a transaction: an id taken by a racing write, or a driver failure, in the middle of the batch can leave the earlier documents stored. A repeated or
   already-taken `id` is refused. With `return=representation` a bulk insert may hold at most `app.max-rows` documents.
 - `PATCH` (and `PUT`, which is the same) and `DELETE` with `id=eq.<id>` and no other parameter change or remove ONE
   document. A document the role's filter does not reach is `404`, the same as one that does not exist. The answer is `200`
