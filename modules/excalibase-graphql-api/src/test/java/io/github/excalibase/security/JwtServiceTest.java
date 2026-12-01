@@ -48,7 +48,7 @@ class JwtServiceTest {
         jwtService = new JwtService(publicKey).requireAudience(false, null);
     }
 
-    private String signJwt(ECPrivateKey key, long userId, String projectId, String role, String email, Instant exp) throws Exception {
+    private String signJwt(ECPrivateKey key, long userId, String projectId, String role, Instant exp) throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
                 .subject(String.valueOf(userId))
                 .claim("projectId", projectId)
@@ -80,14 +80,14 @@ class JwtServiceTest {
 
         assertEquals("alice@test.com", jwtService.verify(signed.serialize()).email());
 
-        String subjectOnly = signJwt(privateKey, 42, "my-project", "user", "alice@test.com",
+        String subjectOnly = signJwt(privateKey, 42, "my-project", "user",
                 Instant.now().plusSeconds(3600));
         assertNull(jwtService.verify(subjectOnly).email(), "sub is never read as the address");
     }
 
     @Test
     void validToken_returnsClaims() throws Exception {
-        String token = signJwt(privateKey, 42, "my-project", "user", "alice@test.com",
+        String token = signJwt(privateKey, 42, "my-project", "user",
                 Instant.now().plusSeconds(3600));
 
         JwtClaims claims = jwtService.verify(token);
@@ -160,7 +160,7 @@ class JwtServiceTest {
 
     @Test
     void expiredToken_throws() throws Exception {
-        String token = signJwt(privateKey, 1, "p", "user", "a@b.com",
+        String token = signJwt(privateKey, 1, "p", "user",
                 Instant.now().minusSeconds(60));
 
         assertThrows(JwtVerificationException.class, () -> jwtService.verify(token));
@@ -168,7 +168,7 @@ class JwtServiceTest {
 
     @Test
     void wrongKey_throws() throws Exception {
-        String token = signJwt(wrongPrivateKey, 1, "p", "user", "a@b.com",
+        String token = signJwt(wrongPrivateKey, 1, "p", "user",
                 Instant.now().plusSeconds(3600));
 
         assertThrows(JwtVerificationException.class, () -> jwtService.verify(token));
@@ -176,7 +176,7 @@ class JwtServiceTest {
 
     @Test
     void tamperedToken_throws() throws Exception {
-        String token = signJwt(privateKey, 1, "p", "user", "a@b.com",
+        String token = signJwt(privateKey, 1, "p", "user",
                 Instant.now().plusSeconds(3600));
         // Flip a character in the payload
         String tampered = token.substring(0, token.lastIndexOf('.') - 1) + "X" +
