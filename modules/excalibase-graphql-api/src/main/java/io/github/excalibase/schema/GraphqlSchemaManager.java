@@ -37,6 +37,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import javax.sql.DataSource;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import io.micronaut.core.propagation.MutablePropagatedContext;
@@ -99,6 +100,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     static final long NO_DOCUMENT = -1;
 
+    private final ChangeStreamChecks changeStreamChecks = new ChangeStreamChecks(Instant::now);
     private final AtomicReference<EngineState> engineState = new AtomicReference<>();
     private final AtomicReference<Reflection> defaultReflection = new AtomicReference<>();
     /** The catalog fingerprint taken just before the default database was last reflected; null when unknown. */
@@ -490,6 +492,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         if (!dialect.supports(DialectFeature.SUBSCRIPTIONS)) {
             throw new SubscriptionsUnsupportedException(dialect.databaseName() + " does not support subscriptions");
         }
+        changeStreamChecks.require(String.valueOf(projectId), dialect, state.probes());
         return tableFor(state, subscriptionKey).filter(table -> !reservedSchemas.isReservedObject(table)).flatMap(table ->
                 state.plan().changes(table, sessionVariables(principal, projectId))
                         .map(filter -> new RealtimeAccess(table, filter, state.probes(), state.plan().view(),

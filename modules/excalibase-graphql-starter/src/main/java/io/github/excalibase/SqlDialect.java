@@ -1,5 +1,6 @@
 package io.github.excalibase;
 
+import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.permissions.compile.PermissionDialect;
@@ -163,6 +164,16 @@ public interface SqlDialect {
     /** The optional features this database runs; the schema offers only these. A new database declares its own. */
     default Set<DialectFeature> features() {
         return Set.of();
+    }
+
+    /**
+     * What keeps this database's change stream from carrying every change, asked of the database itself, one
+     * message per problem; empty when the stream is sound or the database needs no setting. A database that
+     * declares {@link DialectFeature#SUBSCRIPTIONS} overrides this, so a misconfigured server is refused with
+     * its reasons instead of subscribing quietly to nothing.
+     */
+    default List<String> changeStreamProblems(ProbeRunner probes) {
+        return List.of();
     }
 
     /** Whether this database runs {@code feature}. */

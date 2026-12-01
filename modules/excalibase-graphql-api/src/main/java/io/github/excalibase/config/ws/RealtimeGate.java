@@ -8,6 +8,7 @@ import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
+import io.github.excalibase.schema.ChangeStreamUnavailableException;
 import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.SubscriptionsUnsupportedException;
 import io.github.excalibase.schema.SurfaceNotServedException;
@@ -122,7 +123,7 @@ final class RealtimeGate {
             return new Opening(null, PermissionsUnavailableException.CODE, true);
         } catch (SurfaceNotServedException _) {
             return Opening.refused(SurfaceNotServedException.CODE);
-        } catch (SubscriptionsUnsupportedException e) {
+        } catch (SubscriptionsUnsupportedException | ChangeStreamUnavailableException e) {
             return Opening.refused(e.getMessage());
         } catch (ProjectPausedException _) {
             return new Opening(null, "project_paused", true);

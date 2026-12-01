@@ -122,6 +122,32 @@ class NatsCDCServiceTest {
     }
 
     @Test
+    @DisplayName("a TRUNCATE is acknowledged and never reaches a subscriber, as on every database")
+    void handleMessage_truncate_isAckedAndNotPublished() throws Exception {
+        CDCEvent event = new CDCEvent("TRUNCATE", "shop", "orders", "{\"options\":0}", 1000L);
+        Message msg = mockMessage(event);
+
+        invokeHandleMessage(msg);
+
+        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(msg).ack();
+    }
+
+    @Test
+    @DisplayName("a MySQL TRUNCATE arrives as DDL: the schema reloads, no subscriber is told")
+    void handleMessage_mysqlTruncateAsDdl_reloadsButPublishesNothing() throws Exception {
+        AtomicInteger reloads = new AtomicInteger();
+        service.setSchemaReloadCallback(reloads::incrementAndGet);
+        CDCEvent event = new CDCEvent("DDL", "shop", null, "TRUNCATE TABLE orders", 1000L);
+        Message msg = mockMessage(event);
+
+        invokeHandleMessage(msg);
+
+        assertThat(reloads).hasValue(1);
+        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+    }
+
+    @Test
     @DisplayName("handleMessage with DML event but null table does not publish")
     void handleMessage_dmlWithNullTable_doesNotPublish() throws Exception {
         CDCEvent event = new CDCEvent("INSERT", "public", null, "{}", 1000L);

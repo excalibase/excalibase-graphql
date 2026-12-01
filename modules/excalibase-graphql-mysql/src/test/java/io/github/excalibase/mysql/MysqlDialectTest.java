@@ -1,6 +1,7 @@
 package io.github.excalibase.mysql;
 
 import io.github.excalibase.DialectFeature;
+import io.github.excalibase.access.ProbeRunner;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -67,9 +68,46 @@ class MysqlDialectTest {
     }
 
     @Test
-    @DisplayName("MySQL leaves out subscriptions, vector search and DISTINCT ON until each is supported")
+    @DisplayName("MySQL runs subscriptions, and leaves out vector search and DISTINCT ON until each is supported")
     void featuresLeaveOutWhatIsNotSupported() {
-        assertThat(dialect.features()).containsExactlyInAnyOrder(DialectFeature.AGGREGATES, DialectFeature.UPSERT)
-                .doesNotContain(DialectFeature.SUBSCRIPTIONS, DialectFeature.VECTOR_SEARCH, DialectFeature.DISTINCT_ON);
+        assertThat(dialect.features()).containsExactlyInAnyOrder(DialectFeature.AGGREGATES, DialectFeature.UPSERT,
+                        DialectFeature.SUBSCRIPTIONS)
+                .doesNotContain(DialectFeature.VECTOR_SEARCH, DialectFeature.DISTINCT_ON);
+    }
+
+    @Test
+    @DisplayName("a server that logs every row in full has no change-stream problem")
+    void aReadyServerHasNoProblem() {
+        assertThat(dialect.changeStreamProblems(server(true, true, true))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("each setting that would starve the stream is named, all at once")
+    void everyWrongSettingIsNamed() {
+        assertThat(dialect.changeStreamProblems(server(false, false, false)))
+                .hasSize(3)
+                .anySatisfy(problem -> assertThat(problem).contains("log_bin"))
+                .anySatisfy(problem -> assertThat(problem).contains("binlog_format").contains("ROW"))
+                .anySatisfy(problem -> assertThat(problem).contains("binlog_row_image").contains("FULL"));
+    }
+
+    @Test
+    @DisplayName("a statement-format log alone is reported as the format")
+    void aStatementLogIsReportedAsTheFormat() {
+        assertThat(dialect.changeStreamProblems(server(true, false, true)))
+                .singleElement().asString().contains("binlog_format");
+    }
+
+    /** A server whose three settings answer as given, to the probe that asks each by name. */
+    private static ProbeRunner server(boolean logBin, boolean rowFormat, boolean fullImage) {
+        return (sql, params) -> {
+            if (sql.contains("log_bin")) {
+                return logBin;
+            }
+            if (sql.contains("binlog_format")) {
+                return rowFormat;
+            }
+            return sql.contains("binlog_row_image") && fullImage;
+        };
     }
 }

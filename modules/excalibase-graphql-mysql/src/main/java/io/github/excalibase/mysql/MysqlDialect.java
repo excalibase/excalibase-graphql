@@ -4,6 +4,7 @@ import io.github.excalibase.DialectFeature;
 import io.github.excalibase.ExactNumbers;
 import io.github.excalibase.FilterCapabilities;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.permissions.compile.PermissionDialect;
@@ -11,9 +12,11 @@ import io.github.excalibase.permissions.compile.PermissionDialect;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -53,10 +56,31 @@ public class MysqlDialect implements SqlDialect {
         return MysqlErrors.isDuplicateKey(failure);
     }
 
-    /** No DISTINCT ON, no vector search, and no subscriptions until the watcher's binlog stream is tested. */
+    /** No DISTINCT ON and no vector search; subscriptions run on the watcher's binlog stream. */
     @Override
     public Set<DialectFeature> features() {
-        return EnumSet.of(DialectFeature.AGGREGATES, DialectFeature.UPSERT);
+        return EnumSet.of(DialectFeature.AGGREGATES, DialectFeature.UPSERT, DialectFeature.SUBSCRIPTIONS);
+    }
+
+    /**
+     * The binlog the watcher reads must exist, hold whole rows and be row-based: a statement-format log carries
+     * no row to deliver, and a minimal row image carries too few columns to judge a delete by the subscriber's
+     * permissions. The login the watcher streams with is checked by the watcher itself, which refuses to start
+     * without REPLICATION SLAVE, REPLICATION CLIENT and SELECT.
+     */
+    @Override
+    public List<String> changeStreamProblems(ProbeRunner probes) {
+        List<String> problems = new ArrayList<>();
+        if (!probes.exists("SELECT @@GLOBAL.log_bin = 1", Map.of())) {
+            problems.add("log_bin is off, so the server keeps no binlog; start it with --log-bin");
+        }
+        if (!probes.exists("SELECT UPPER(@@GLOBAL.binlog_format) = 'ROW'", Map.of())) {
+            problems.add("binlog_format must be ROW, or the binlog holds no row to deliver");
+        }
+        if (!probes.exists("SELECT UPPER(@@GLOBAL.binlog_row_image) = 'FULL'", Map.of())) {
+            problems.add("binlog_row_image must be FULL, or a change carries too few columns to judge by permission");
+        }
+        return problems;
     }
 
     @Override
