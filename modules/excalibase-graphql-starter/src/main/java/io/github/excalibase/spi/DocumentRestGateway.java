@@ -22,8 +22,8 @@ public interface DocumentRestGateway {
     /**
      * The collections the project serves, for the console.
      *
-     * @throws io.github.excalibase.security.UnknownProjectException {@code project} is not the one served
-     * @throws io.github.excalibase.permissions.PermissionsUnavailableException the engine cannot be built
+     * A project that is not the one served, or an engine that cannot be built, is refused with the engine's own
+     * exceptions (an unknown project, permissions unavailable).
      */
     List<DocumentCollection> collections(String project);
 }
