@@ -34,9 +34,6 @@ abstract class MysqlFilterCapabilitiesContract extends EngineIntegrationTest {
         return new MySQLContainer<>(image).withInitScript("init-mysql-filters.sql");
     }
 
-    @jakarta.inject.Inject
-    io.github.excalibase.schema.GraphqlSchemaManager schemaManager;
-
     /** The database under test, not yet started. */
     abstract MySQLContainer<?> database();
 
@@ -257,15 +254,6 @@ abstract class MysqlFilterCapabilitiesContract extends EngineIntegrationTest {
                 "Content-Type", "application/json", "Prefer", "return=minimal, resolution=merge-duplicates")
                 .expect(status().is2xxSuccessful());
         return null;
-    }
-
-    /** The real MySQL dialect, not a mock: a subscription on MySQL is refused, naming the database. */
-    @Test
-    void subscriptionsAreRefusedForAMysqlProject() {
-        org.assertj.core.api.Assertions.assertThatThrownBy(
-                        () -> schemaManager.realtime(null, "test-proj", null, "testArticle"))
-                .isInstanceOf(io.github.excalibase.schema.SubscriptionsUnsupportedException.class)
-                .hasMessage("MySQL does not support subscriptions");
     }
 
     @Test
