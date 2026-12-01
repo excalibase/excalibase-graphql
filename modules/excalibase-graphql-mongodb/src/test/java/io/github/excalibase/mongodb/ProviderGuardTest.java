@@ -94,4 +94,28 @@ class ProviderGuardTest {
             assertThat(engine.healthy()).isFalse();
         }
     }
+
+    @Test
+    void theRelationDepthMustBeAWholeNumberFromZeroToFive() {
+        for (Object bad : List.of(-1, 6, 2.5, "2", 100)) {
+            Map<String, Object> settings = settings();
+            settings.put("openCollections", List.of("orders"));
+            settings.put("maxRelationDepth", bad);
+            MongoQueryEngineProvider provider = new MongoQueryEngineProvider();
+            assertThatThrownBy(() -> provider.create(settings))
+                    .as(String.valueOf(bad)).isInstanceOf(IllegalStateException.class).hasMessageContaining("maxRelationDepth");
+        }
+    }
+
+    @Test
+    void zeroAndFiveAreValidRelationDepths() {
+        for (int ok : new int[] {0, 5}) {
+            Map<String, Object> settings = settings();
+            settings.put("openCollections", List.of("orders"));
+            settings.put("maxRelationDepth", ok);
+            try (var engine = new MongoQueryEngineProvider().create(settings)) {
+                assertThat(engine).isNotNull();
+            }
+        }
+    }
 }

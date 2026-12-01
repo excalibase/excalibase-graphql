@@ -45,7 +45,8 @@ final class MongoQueryEngine implements QueryEngine {
     private static final Logger log = LoggerFactory.getLogger(MongoQueryEngine.class);
     private static final String CALLER = "caller";
     private static final String VIEW = "view";
-    private static final int MAX_DEPTH = 3;
+    /** The scalar level and the collection's own level, on top of the relations a request may follow. */
+    private static final int DEPTH_BESIDE_RELATIONS = 2;
     private static final int MAX_CACHED_SCHEMAS = 64;
 
     private final Catalog catalog;
@@ -54,16 +55,23 @@ final class MongoQueryEngine implements QueryEngine {
     private final WriteSecurity writes;
     private final MongoWrites mutations;
     private final PipelineRunner runner;
+    private final Relations relations;
     private final WhereCompiler where;
     private final GraphqlSchemas schemas;
     private final MongoRest restSurface;
     private final MongoOpenApi openApi;
     private final int maxRows;
     private final int maxFields;
+    private final int maxHops;
     private final Map<String, GraphQL> engines = new ConcurrentHashMap<>();
 
     /** What one request may ask for: rows in one list, and fields in one query. */
-    record Limits(int maxRows, int maxFields) {
+    record Limits(int maxRows, int maxFields, int maxHops) {
+        static final int DEFAULT_MAX_HOPS = 2;
+
+        Limits(int maxRows, int maxFields) {
+            this(maxRows, maxFields, DEFAULT_MAX_HOPS);
+        }
     }
 
     MongoQueryEngine(Catalog catalog, RowSecurity rows, ColumnSecurity columns, WriteSecurity writes, PipelineRunner runner,
@@ -74,10 +82,12 @@ final class MongoQueryEngine implements QueryEngine {
         this.writes = writes;
         this.mutations = new MongoWrites(rows, writes, runner);
         this.runner = runner;
+        this.relations = new Relations(catalog, rows, runner, limits.maxRows());
         this.where = new WhereCompiler(capabilities);
         this.schemas = new GraphqlSchemas(catalog, capabilities, limits.maxRows());
         this.maxRows = limits.maxRows();
         this.maxFields = limits.maxFields();
+        this.maxHops = limits.maxHops();
         this.restSurface = new MongoRest(catalog, capabilities, who -> MaskView.of(catalog, columns, rows, writes, who), this::execute,
                 new BulkEngine(mutations, where), limits.maxRows());
         this.openApi = new MongoOpenApi(catalog, capabilities, limits.maxRows());
@@ -124,7 +134,7 @@ final class MongoQueryEngine implements QueryEngine {
                         this::delete)))
                 .defaultDataFetcherExceptionHandler(new SafeErrors())
                 .instrumentation(new ChainedInstrumentation(List.of(
-                        new MaxQueryDepthInstrumentation(MAX_DEPTH),
+                        new MaxQueryDepthInstrumentation(maxHops + DEPTH_BESIDE_RELATIONS),
                         new MaxQueryComplexityInstrumentation(maxFields))))
                 .build());
     }
@@ -136,8 +146,8 @@ final class MongoQueryEngine implements QueryEngine {
         Cond user = where.compile(def, view.filterable(def), whereArgument(env));
         ListQuery query = new ListQuery(user, order(orderBy(env)), number(env, "limit", maxRows), number(env, "offset", 0));
         List<Document> stages = PipelineCompiler.list(def, rows.filter(def.name(), caller, Operation.SELECT), query,
-                projection(def, view, env.getSelectionSet()), maxRows);
-        return runner.run(def.name(), stages).stream().map(doc -> row(def, doc, env.getSelectionSet())).toList();
+                relations.projection(def, view, env.getSelectionSet()), maxRows);
+        return relations.rowsOf(def, runner.run(def.name(), stages), env.getSelectionSet(), caller, view);
     }
 
     private Object byId(DataFetchingEnvironment env) {
@@ -145,9 +155,8 @@ final class MongoQueryEngine implements QueryEngine {
         UserContext caller = env.getGraphQlContext().get(CALLER);
         MaskView view = env.getGraphQlContext().get(VIEW);
         List<Document> stages = PipelineCompiler.byId(def, rows.filter(def.name(), caller, Operation.SELECT),
-                env.getArgument("id"), projection(def, view, env.getSelectionSet()));
-        List<Document> found = runner.run(def.name(), stages);
-        return found.isEmpty() ? null : row(def, found.getFirst(), env.getSelectionSet());
+                env.getArgument("id"), relations.projection(def, view, env.getSelectionSet()));
+        return one(def, runner.run(def.name(), stages), env, caller, view);
     }
 
     private Object create(DataFetchingEnvironment env) {
@@ -171,24 +180,30 @@ final class MongoQueryEngine implements QueryEngine {
         CollectionDef def = writeCollection(env, GraphqlSchemas::deleteField);
         UserContext caller = env.getGraphQlContext().get(CALLER);
         MaskView view = env.getGraphQlContext().get(VIEW);
-        Projection projection = projection(def, view, env.getSelectionSet());
-        return mutations.delete(def, caller, env.getArgument("id")).map(doc -> row(def, shape(doc, projection), env.getSelectionSet()))
-                .orElse(null);
+        Projection projection = relations.projection(def, view, env.getSelectionSet());
+        return mutations.delete(def, caller, env.getArgument("id"))
+                .map(doc -> one(def, List.of(shape(doc, projection)), env, caller, view)).orElse(null);
     }
 
     /** The written document as the caller's select permission shows it, or null when that filter does not reach it. */
     private Object readBack(CollectionDef def, UserContext caller, DataFetchingEnvironment env, Object stored) {
         MaskView view = env.getGraphQlContext().get(VIEW);
         List<Document> stages = PipelineCompiler.byId(def, rows.filter(def.name(), caller, Operation.SELECT),
-                ValueCodec.formatId(stored), projection(def, view, env.getSelectionSet()));
-        List<Document> found = runner.run(def.name(), stages);
-        return found.isEmpty() ? null : row(def, found.getFirst(), env.getSelectionSet());
+                ValueCodec.formatId(stored), relations.projection(def, view, env.getSelectionSet()));
+        return one(def, runner.run(def.name(), stages), env, caller, view);
+    }
+
+    /** The first of the documents as a row with its relations filled in, or null when there is none. */
+    private Object one(CollectionDef def, List<Document> found, DataFetchingEnvironment env, UserContext caller, MaskView view) {
+        return found.isEmpty() ? null
+                : relations.rowsOf(def, List.of(found.getFirst()), env.getSelectionSet(), caller, view).getFirst();
     }
 
     /** A removed document, cut down the way the read pipeline's projection cuts it: masked fields become null. */
     private static Document shape(Document removed, Projection projection) {
         Document shaped = new Document(CollectionDef.MONGO_ID, removed.get(CollectionDef.MONGO_ID));
         projection.select().forEach(field -> shaped.put(CollectionDef.storedName(field), removed.get(CollectionDef.storedName(field))));
+        projection.sliced().keySet().forEach(field -> shaped.put(field, removed.get(field)));
         projection.nulled().forEach(field -> shaped.put(field, null));
         return shaped;
     }
@@ -234,7 +249,7 @@ final class MongoQueryEngine implements QueryEngine {
         return keys;
     }
 
-    private static Projection projection(CollectionDef def, MaskView view, DataFetchingFieldSelectionSet selection) {
+    static Projection projection(CollectionDef def, MaskView view, DataFetchingFieldSelectionSet selection) {
         Set<String> asked = new LinkedHashSet<>();
         for (SelectedField field : selection.getImmediateFields()) {
             asked.add(field.getName());
@@ -247,7 +262,7 @@ final class MongoQueryEngine implements QueryEngine {
         return new Projection(select, nulled);
     }
 
-    private static Map<String, Object> row(CollectionDef def, Document doc, DataFetchingFieldSelectionSet selection) {
+    static Map<String, Object> row(CollectionDef def, Document doc, DataFetchingFieldSelectionSet selection) {
         Map<String, Object> row = new LinkedHashMap<>();
         for (SelectedField field : selection.getImmediateFields()) {
             String name = field.getName();

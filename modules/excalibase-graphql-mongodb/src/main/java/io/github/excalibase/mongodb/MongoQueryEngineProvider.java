@@ -17,7 +17,7 @@ import javax.net.ssl.SSLContext;
  * {@code uri}, {@code database}, {@code collections} (declared fields, see {@link Catalog}),
  * {@code policies} / {@code columnPolicies} (the shared rls-core models), {@code openCollections}
  * (names, or {@code "*"}, served without row rules), and the limits {@code maxRows},
- * {@code maxFields} and {@code maxTimeMs}, and an optional {@code sslContext} for a private CA. Writes are granted only
+ * {@code maxFields}, {@code maxTimeMs} and {@code maxRelationDepth} (relations followed in a row, 0 to 5, default 2), and an optional {@code sslContext} for a private CA. Writes are granted only
  * by {@code permissions}: hand-written policies govern reads and grant no insert, update or delete to any role. The
  * service role is not judged by either source, so it can write under both.
  */
@@ -26,6 +26,7 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
     private static final int DEFAULT_MAX_ROWS = 30;
     private static final int DEFAULT_MAX_FIELDS = 100;
     private static final long DEFAULT_MAX_TIME_MS = 5_000;
+    private static final int MAX_RELATION_DEPTH = 5;
 
     @Override
     public List<String> supportedTypes() {
@@ -42,17 +43,30 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
         ColumnSecurity columns = new ColumnSecurity(catalog, rules.columnPolicies());
         requireGoverned(catalog, rows, rules.open());
 
+        int hops = hops(settings);
         PipelineRunner runner = new DriverPipelineRunner(uri, database,
                 number(settings, "maxTimeMs", DEFAULT_MAX_TIME_MS), sslContext(settings));
         try {
             return new MongoQueryEngine(catalog, rows, columns, new WriteSecurity(catalog, rules.writes()), runner,
                     MongoCapabilities.STANDARD, new MongoQueryEngine.Limits(
                             (int) number(settings, "maxRows", DEFAULT_MAX_ROWS),
-                            (int) number(settings, "maxFields", DEFAULT_MAX_FIELDS)));
+                            (int) number(settings, "maxFields", DEFAULT_MAX_FIELDS), hops));
         } catch (RuntimeException e) {
             runner.close();
             throw e;
         }
+    }
+
+    /** How many relations a request may follow one after another: the depth cap on nested fields. 0 turns them off. */
+    private static int hops(Map<String, Object> settings) {
+        Object value = settings.get("maxRelationDepth");
+        if (value == null) {
+            return MongoQueryEngine.Limits.DEFAULT_MAX_HOPS;
+        }
+        if (value instanceof Integer hops && hops >= 0 && hops <= MAX_RELATION_DEPTH) {
+            return hops;
+        }
+        throw new IllegalStateException("Setting \"maxRelationDepth\" must be a whole number from 0 to " + MAX_RELATION_DEPTH);
     }
 
     /** The row and column rules to enforce, and the collections named open on purpose. */

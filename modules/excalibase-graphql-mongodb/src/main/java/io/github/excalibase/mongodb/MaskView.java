@@ -48,6 +48,21 @@ record MaskView(Map<String, MaskingPlan> plans, Map<String, Access> access) {
         return fields;
     }
 
+    /**
+     * Whether the caller's schema carries the relation: the target is readable, and the column that ties the two is
+     * one the caller sees as it is. A hidden or masked tie would let a caller learn through the relation what the
+     * column rule keeps from them.
+     */
+    boolean follows(CollectionDef def, CollectionDef target, Relation relation) {
+        if (!access(target).read()) {
+            return false;
+        }
+        if (relation.readsOwnColumn()) {
+            return !plan(def).hidden().contains(relation.field()) && !plan(def).masked().containsKey(relation.field());
+        }
+        return filterable(target).contains(relation.field());
+    }
+
     Set<String> nulled(CollectionDef def) {
         Set<String> fields = new TreeSet<>();
         plan(def).masked().forEach((field, mode) -> {

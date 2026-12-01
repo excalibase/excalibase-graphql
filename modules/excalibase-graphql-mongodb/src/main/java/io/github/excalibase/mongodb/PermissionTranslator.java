@@ -129,14 +129,14 @@ final class PermissionTranslator {
             return Optional.empty();
         }
         for (String name : columns.names()) {
-            if (!def.declares(name) && !CollectionDef.MONGO_ID.equals(name)) {
+            if (!def.declares(name) && !def.hasColumn(name) && !CollectionDef.MONGO_ID.equals(name)) {
                 throw new IllegalStateException(where + "column \"" + name + "\" is not declared on " + def.name());
             }
         }
         if (!columns.permits(ID) && !columns.permits(CollectionDef.MONGO_ID)) {
             throw new IllegalStateException(where + "the column list must include id, which every request needs");
         }
-        Set<String> hidden = new LinkedHashSet<>(def.fields().keySet());
+        Set<String> hidden = new LinkedHashSet<>(def.columns());
         hidden.removeAll(columns.names());
         return hidden.isEmpty() ? Optional.empty() : Optional.of(hidden);
     }

@@ -25,9 +25,11 @@ final class RestFilters {
     private static final String NULL = "null";
 
     private final MongoCapabilities capabilities;
+    private final Catalog catalog;
 
-    RestFilters(MongoCapabilities capabilities) {
+    RestFilters(MongoCapabilities capabilities, Catalog catalog) {
         this.capabilities = capabilities;
+        this.catalog = catalog;
     }
 
     /** What a list call asks for, in the engine's own argument shapes. */
@@ -251,7 +253,7 @@ final class RestFilters {
         }
     }
 
-    private static List<String> select(CollectionDef def, MaskView view, String select) {
+    private List<String> select(CollectionDef def, MaskView view, String select) {
         List<String> readable = new ArrayList<>();
         readable.add(CollectionDef.ID_FIELD);
         def.fields().keySet().stream().filter(view.selectable(def)::contains).forEach(readable::add);
@@ -259,13 +261,59 @@ final class RestFilters {
             return readable;
         }
         List<String> chosen = new ArrayList<>();
-        for (String name : select.split(",", -1)) {
-            if (!readable.contains(name)) {
+        for (String name : topLevel(select)) {
+            if (name.endsWith(")") && name.contains("(") && !name.startsWith("(")) {
+                chosen.add(embed(def, view, name));
+            } else if (readable.contains(name)) {
+                chosen.add(name);
+            } else {
                 throw unknown(name);
             }
-            chosen.add(name);
         }
         return chosen;
+    }
+
+    /** {@code relation(a,b)} as the nested GraphQL selection it asks for; the relation must be one the caller follows. */
+    private String embed(CollectionDef def, MaskView view, String item) {
+        int open = item.indexOf('(');
+        String name = item.substring(0, open);
+        Relation relation = def.relations().get(name);
+        CollectionDef target = relation == null ? null : catalog.collection(relation.to()).orElse(null);
+        if (target == null || !view.follows(def, target, relation)) {
+            throw unknown(name);
+        }
+        String inner = item.substring(open + 1, item.length() - 1);
+        if (inner.isBlank()) {
+            throw new RequestException("\"" + name + "\" embeds nothing: name the fields to read, as in " + name + "(id)");
+        }
+        return name + " { " + String.join(" ", select(target, view, inner)) + " }";
+    }
+
+    private static RequestException unbalanced(String select) {
+        return new RequestException("Unknown column in \"" + select + "\": the brackets of an embed must open and close");
+    }
+
+    /** Splits on the commas outside brackets, so an embed keeps its own list of fields. */
+    private static List<String> topLevel(String select) {
+        List<String> items = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < select.length(); i++) {
+            char c = select.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')' && --depth < 0) {
+                throw unbalanced(select);
+            } else if (c == ',' && depth == 0) {
+                items.add(select.substring(start, i));
+                start = i + 1;
+            }
+        }
+        if (depth != 0) {
+            throw unbalanced(select);
+        }
+        items.add(select.substring(start));
+        return items;
     }
 
     private static String single(Map<String, List<String>> params, String name) {

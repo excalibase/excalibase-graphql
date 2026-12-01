@@ -45,7 +45,7 @@ final class ColumnSecurity {
                     throw new IllegalStateException("Column policy \"" + policy.name()
                             + "\" masks the id of " + def.name() + ", which every request needs");
                 }
-                if (!def.fields().containsKey(column)) {
+                if (!def.hasColumn(column)) {
                     throw new IllegalStateException("Column policy \"" + policy.name() + "\" masks \"" + column
                             + "\", which " + def.name() + " does not declare");
                 }

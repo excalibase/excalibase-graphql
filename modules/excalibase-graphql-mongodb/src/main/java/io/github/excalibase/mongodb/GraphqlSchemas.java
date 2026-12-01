@@ -17,6 +17,7 @@ import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLOutputType;
 import graphql.schema.GraphQLScalarType;
 import graphql.schema.GraphQLSchema;
+import graphql.schema.GraphQLTypeReference;
 
 import java.util.EnumMap;
 import java.util.Locale;
@@ -35,6 +36,9 @@ final class GraphqlSchemas {
     static final String SORT_DIRECTION = "SortDirection";
     private static final Set<String> RESERVED = Set.of(QUERY, SORT_DIRECTION, "String", "Int", "Float", "Boolean", "ID",
             "Long", MUTATION, "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter");
+
+    /** The engine fills a relation under the key the request asked it as, so two aliases of one relation keep their own fields. */
+    private static final DataFetcher<Object> BY_RESULT_KEY = env -> ((Map<?, ?>) env.getSource()).get(env.getField().getResultKey());
 
     private final Catalog catalog;
     private final MongoCapabilities capabilities;
@@ -102,7 +106,7 @@ final class GraphqlSchemas {
 
         for (CollectionDef def : catalog.all()) {
             Access access = view.access(def);
-            GraphQLObjectType object = access.read() ? objectType(def, view) : null;
+            GraphQLObjectType object = access.read() ? objectType(def, view, registry) : null;
             if (access.read()) {
                 addReads(def, view, object, shared, query, registry, fetchers);
                 anyQuery = true;
@@ -194,14 +198,27 @@ final class GraphqlSchemas {
         return any ? input.build() : null;
     }
 
-    private static GraphQLObjectType objectType(CollectionDef def, MaskView view) {
+    private GraphQLObjectType objectType(CollectionDef def, MaskView view, GraphQLCodeRegistry.Builder registry) {
         GraphQLObjectType.Builder object = GraphQLObjectType.newObject().name(typeName(def));
         for (String field : view.selectable(def)) {
             GraphQLOutputType type = outputType(def.kindOf(field));
             object.field(GraphQLFieldDefinition.newFieldDefinition().name(field)
                     .type(CollectionDef.ID_FIELD.equals(field) ? GraphQLNonNull.nonNull(type) : type));
         }
+        def.relations().values().stream()
+                .filter(relation -> view.follows(def, catalog.collection(relation.to()).orElseThrow(), relation))
+                .forEach(relation -> {
+                    object.field(relationField(relation));
+                    registry.dataFetcher(FieldCoordinates.coordinates(typeName(def), relation.name()), BY_RESULT_KEY);
+                });
         return object.build();
+    }
+
+    /** The target is named, not built, so two collections may point at each other. */
+    private GraphQLFieldDefinition.Builder relationField(Relation relation) {
+        GraphQLOutputType target = GraphQLTypeReference.typeRef(typeName(catalog.collection(relation.to()).orElseThrow()));
+        return GraphQLFieldDefinition.newFieldDefinition().name(relation.name())
+                .type(relation.list() ? GraphQLNonNull.nonNull(GraphQLList.list(GraphQLNonNull.nonNull(target))) : target);
     }
 
     private GraphQLInputObjectType whereType(CollectionDef def, MaskView view, Map<FieldKind, GraphQLInputObjectType> filters) {

@@ -71,7 +71,7 @@ final class MongoRest {
     MongoRest(Catalog catalog, MongoCapabilities capabilities, MaskViews views, Executor executor, BulkWrites bulk,
               int maxRows) {
         this.catalog = catalog;
-        this.filters = new RestFilters(capabilities);
+        this.filters = new RestFilters(capabilities, catalog);
         this.views = views;
         this.executor = executor;
         this.bulk = bulk;
