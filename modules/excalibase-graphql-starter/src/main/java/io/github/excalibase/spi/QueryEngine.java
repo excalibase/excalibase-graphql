@@ -3,6 +3,7 @@ package io.github.excalibase.spi;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.schema.SurfaceNotServedException;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,6 +40,11 @@ public interface QueryEngine extends AutoCloseable {
      */
     default Map<String, Object> openApi(UserContext caller) {
         throw new SurfaceNotServedException("REST is not served for this database yet");
+    }
+
+    /** The collections this engine serves, with their declared fields: what the console lists. An engine with none says so. */
+    default List<DocumentCollection> collections() {
+        return List.of();
     }
 
     @Override

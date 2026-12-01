@@ -43,6 +43,8 @@ export interface SchemaTable {
   schema: string;
   name: string;
   kind: 'table' | 'view';
+  /** True for a collection of a document database, which is browsed through that engine's own GraphQL. */
+  document?: boolean;
   columns: SchemaColumn[];
   references?: TableLink[];
   referencedBy?: TableLink[];

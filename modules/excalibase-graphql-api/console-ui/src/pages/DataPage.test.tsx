@@ -216,3 +216,33 @@ describe('without what it needs', () => {
     expect(await screen.findByRole('heading', { name: 'orders' })).toBeVisible();
   });
 });
+
+describe('a collection of a document database', () => {
+  const COLLECTIONS = {
+    tables: [
+      {
+        schema: 'shop',
+        name: 'orders',
+        kind: 'table',
+        document: true,
+        columns: [
+          { name: 'id', type: 'objectid', primaryKey: true },
+          { name: 'total', type: 'int4', primaryKey: false },
+        ],
+        references: [],
+        referencedBy: [],
+      },
+    ],
+    functions: [],
+  };
+
+  it('is read by its own name and offers only the comparisons the engine has', async () => {
+    const { routes, sent } = withData(() => ({ body: { data: { orders: [{ id: 'a1', total: 5 }] } } }));
+    await openConsole('#/data/shop.orders', { ...routes, 'GET /schema': { body: COLLECTIONS } });
+
+    expect(await screen.findByRole('cell', { name: 'a1' })).toBeVisible();
+    expect(sent[0]?.query).toBe('{ orders(limit: 25, offset: 0) { id total } }');
+    const operators = within(screen.getByRole('combobox', { name: 'Filter operator' })).getAllByRole('option').map((option) => option.textContent);
+    expect(operators).toEqual(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'isNull']);
+  });
+});

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { SchemaTable } from '../../api';
-import { OPERATORS, type Filter, type Operator } from '../../lib/dataQuery';
+import { operatorsFor, type Filter, type Operator } from '../../lib/dataQuery';
 
 interface Props {
   table: SchemaTable;
@@ -30,7 +30,7 @@ export function FilterBar({ table, applied, onApply }: Props) {
         ))}
       </select>
       <select className="input" aria-label="Filter operator" value={op} onChange={(event) => setOp(event.target.value as Operator)}>
-        {OPERATORS.map((operator) => (
+        {operatorsFor(table).map((operator) => (
           <option key={operator} value={operator}>
             {operator}
           </option>

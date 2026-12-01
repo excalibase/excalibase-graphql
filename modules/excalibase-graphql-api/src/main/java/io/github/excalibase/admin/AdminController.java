@@ -2,11 +2,14 @@ package io.github.excalibase.admin;
 
 import io.github.excalibase.metadata.AdminMetadataView;
 import io.github.excalibase.metadata.DocumentValidation;
+import io.github.excalibase.permissions.PermissionsUnavailableException;
+import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.permissions.compile.PermissionDialect;
 import io.github.excalibase.permissions.compile.RuleOperators;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.schema.ReservedSchemas;
 import io.github.excalibase.schema.SchemaInfo;
+import io.github.excalibase.spi.DocumentRestGateway;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
@@ -50,9 +53,11 @@ public class AdminController {
     private final GraphqlSchemaManager schemas;
     private final AdminConfig.ValidationSettings validation;
     private final AdminSchemaCheck schemaCheck;
+    private final DocumentRestGateway documents;
 
     public AdminController(AdminMetadataView metadata, GraphqlSchemaManager schemas,
-                           AdminConfig.ValidationSettings validation) {
+                           AdminConfig.ValidationSettings validation, @Nullable DocumentRestGateway documents) {
+        this.documents = documents;
         this.metadata = metadata;
         this.schemas = schemas;
         this.validation = validation;
@@ -129,6 +134,9 @@ public class AdminController {
 
     @Get("/schema")
     public HttpResponse<Map<String, Object>> schema() {
+        if (schemas.documentMode()) {
+            return documentSchema();
+        }
         GraphqlSchemaManager.EngineState state = schemas.getEngineState();
         if (state == null) {
             return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -136,6 +144,16 @@ public class AdminController {
         }
         SchemaInfo reflected = state.compiler().schemaInfo();
         return HttpResponse.ok(schemaView(reflected, validation.reserved(), ruleDialect(state)));
+    }
+
+    /** A document database's collections, shaped as tables so the console lists, browses and edits them the same way. */
+    private HttpResponse<Map<String, Object>> documentSchema() {
+        try {
+            return HttpResponse.ok(DocumentSchemaView.of(documents.database(), documents.collections(validation.projectId())));
+        } catch (PermissionsUnavailableException | UnknownProjectException _) {
+            return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
+                    .body(Map.<String, Object>of("error", "schema_unavailable"));
+        }
     }
 
     /** The dialect rules compile for, or null when this database cannot enforce them: the console then offers no rule builder. */

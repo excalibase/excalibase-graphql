@@ -453,8 +453,7 @@ public class RestApiController {
 
     /** A document database describes its own collections: only those the caller may reach, as the engine serves them. */
     private HttpResponse<Object> documentOpenApi(HttpRequest<?> request) {
-        String path = request.getPath();
-        String project = path.substring(1, path.indexOf('/', 1));
+        String project = projectOf(request);
         DocumentRestResponse answer = documents.openApi(project, getPrincipal(request));
         var response = Reply.status(answer.status());
         if (answer.status() == HttpStatus.OK.getCode()) {
@@ -466,13 +465,20 @@ public class RestApiController {
     /** A document database answers REST itself: the engine reads the call, applies the permission document and replies. */
     private HttpResponse<Object> document(DocumentRestRequest.Method method, String collection, Map<String, List<String>> params,
                                           Object body, String prefer, HttpRequest<?> request) {
-        String path = request.getPath();
-        String project = path.substring(1, path.indexOf('/', 1));
+        String project = projectOf(request);
         boolean representation = preferContains(prefer, PREFER_REPRESENTATION);
         DocumentRestResponse answer = documents.handle(project,
                 new DocumentRestRequest(method, collection, params, body, representation), getPrincipal(request));
         var response = Reply.status(answer.status());
         return answer.body() == null ? response : response.body(answer.body());
+    }
+
+    /** The first segment of the public path, unless the caller named the project itself (the console's explorer). */
+    private static String projectOf(HttpRequest<?> request) {
+        return request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElseGet(() -> {
+            String path = request.getPath();
+            return path.substring(1, path.indexOf('/', 1));
+        });
     }
 
     private static HttpResponse<Object> permissionDenied(String message) {

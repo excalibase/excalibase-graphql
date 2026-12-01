@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SchemaTable } from '../api';
-import { createMutation, deleteMutation, fieldName, literal, selectQuery, updateMutation } from './dataQuery';
+import { createMutation, deleteMutation, fieldName, literal, operatorsFor, selectQuery, updateMutation } from './dataQuery';
 
 const ORDERS: SchemaTable = {
   schema: 'public',
@@ -95,5 +95,38 @@ describe('identifiers', () => {
 
   it('accepts names with underscores and digits', () => {
     expect(fieldName({ schema: '_app1', name: 'order_2' })).toBe('app1Order2');
+  });
+});
+
+describe('a collection of a document database', () => {
+  const ORDERS_COLLECTION: SchemaTable = {
+    schema: 'shop',
+    name: 'orders',
+    kind: 'table',
+    document: true,
+    columns: [
+      { name: 'id', type: 'objectid', primaryKey: true },
+      { name: 'total', type: 'int4', primaryKey: false },
+    ],
+  };
+
+  it('is a root field by its own name, with no schema in front', () => {
+    expect(fieldName(ORDERS_COLLECTION)).toBe('orders');
+    expect(selectQuery(ORDERS_COLLECTION, ['id', 'total'], [], { limit: 25, offset: 0 })).toBe(
+      '{ orders(limit: 25, offset: 0) { id total } }',
+    );
+  });
+
+  it('is changed by id: the id is its own argument, never part of the input', () => {
+    expect(createMutation(ORDERS_COLLECTION, { total: '5' }, ['id'])).toBe('mutation { createOrders(input: {total: 5}) { id } }');
+    expect(updateMutation(ORDERS_COLLECTION, { id: 'a1' }, { total: '6' }, ['id'])).toBe(
+      'mutation { updateOrders(id: "a1", input: {total: 6}) { id } }',
+    );
+    expect(deleteMutation(ORDERS_COLLECTION, { id: 'a1' }, ['id'])).toBe('mutation { deleteOrders(id: "a1") { id } }');
+  });
+
+  it('offers only the comparisons the document engine has', () => {
+    expect(operatorsFor(ORDERS_COLLECTION)).toEqual(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'isNull']);
+    expect(operatorsFor(ORDERS)).toContain('contains');
   });
 });
