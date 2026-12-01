@@ -134,6 +134,9 @@ public class RestApiController {
         if (!Accepts.includes(request, "application", "openapi+json")) {
             throw new HttpStatusException(HttpStatus.NOT_ACCEPTABLE, "Only application/openapi+json is produced");
         }
+        if (documents != null) {
+            return documentOpenApi(request);
+        }
         var principal = getPrincipal(request);
         var schemaInfo = schemaProvider.resolveSchemaInfo(principal);
         return Reply.ok(OpenApiGenerator.generate(schemaInfo, schemaProvider.resolveAccess(principal),
@@ -446,6 +449,18 @@ public class RestApiController {
         Integer maxAffected = parseMaxAffected(prefer);
         return executeDml(ctx.compiler().compileUpdate(ctx.tableKey(), body, filters), ctx.scope(filters), rollback,
                 maxAffected, prefer, HttpStatus.OK, null);
+    }
+
+    /** A document database describes its own collections: only those the caller may reach, as the engine serves them. */
+    private HttpResponse<Object> documentOpenApi(HttpRequest<?> request) {
+        String path = request.getPath();
+        String project = path.substring(1, path.indexOf('/', 1));
+        DocumentRestResponse answer = documents.openApi(project, getPrincipal(request));
+        var response = Reply.status(answer.status());
+        if (answer.status() == HttpStatus.OK.getCode()) {
+            response = response.contentType(MediaType.of("application/openapi+json"));
+        }
+        return answer.body() == null ? response : response.body(answer.body());
     }
 
     /** A document database answers REST itself: the engine reads the call, applies the permission document and replies. */

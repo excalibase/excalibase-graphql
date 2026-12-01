@@ -57,6 +57,7 @@ final class MongoQueryEngine implements QueryEngine {
     private final WhereCompiler where;
     private final GraphqlSchemas schemas;
     private final MongoRest restSurface;
+    private final MongoOpenApi openApi;
     private final int maxRows;
     private final int maxFields;
     private final Map<String, GraphQL> engines = new ConcurrentHashMap<>();
@@ -77,7 +78,9 @@ final class MongoQueryEngine implements QueryEngine {
         this.schemas = new GraphqlSchemas(catalog, capabilities, limits.maxRows());
         this.maxRows = limits.maxRows();
         this.maxFields = limits.maxFields();
-        this.restSurface = new MongoRest(catalog, capabilities, who -> MaskView.of(catalog, columns, rows, writes, who), this::execute);
+        this.restSurface = new MongoRest(catalog, capabilities, who -> MaskView.of(catalog, columns, rows, writes, who), this::execute,
+                new BulkEngine(mutations, where), limits.maxRows());
+        this.openApi = new MongoOpenApi(catalog, capabilities, limits.maxRows());
     }
 
     @Override
@@ -95,6 +98,11 @@ final class MongoQueryEngine implements QueryEngine {
     @Override
     public DocumentRestResponse rest(DocumentRestRequest request, UserContext caller) {
         return restSurface.handle(request, caller);
+    }
+
+    @Override
+    public Map<String, Object> openApi(UserContext caller) {
+        return openApi.describe(MaskView.of(catalog, columns, rows, writes, caller));
     }
 
     @Override
@@ -251,7 +259,7 @@ final class MongoQueryEngine implements QueryEngine {
         return row;
     }
 
-    private static Object shown(Object stored) {
+    static Object shown(Object stored) {
         if (stored instanceof Instant instant) {
             return instant.toString();
         }

@@ -2,6 +2,7 @@ package io.github.excalibase.mongodb;
 
 import com.mongodb.ConnectionString;
 import com.mongodb.ErrorCategory;
+import com.mongodb.MongoBulkWriteException;
 import com.mongodb.MongoClientSettings;
 import com.mongodb.MongoWriteException;
 import com.mongodb.client.MongoClient;
@@ -78,6 +79,18 @@ final class DriverPipelineRunner implements PipelineRunner {
             collection(collection).insertOne(document);
         } catch (MongoWriteException e) {
             if (e.getError().getCategory() == ErrorCategory.DUPLICATE_KEY) {
+                throw new RequestException("The write was refused");
+            }
+            throw e;
+        }
+    }
+
+    @Override
+    public void insertMany(String collection, List<Document> documents) {
+        try {
+            collection(collection).insertMany(documents);
+        } catch (MongoBulkWriteException e) {
+            if (e.getWriteErrors().stream().anyMatch(error -> error.getCategory() == ErrorCategory.DUPLICATE_KEY)) {
                 throw new RequestException("The write was refused");
             }
             throw e;

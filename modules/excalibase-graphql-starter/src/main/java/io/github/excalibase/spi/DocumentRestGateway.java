@@ -10,4 +10,7 @@ import io.github.excalibase.security.Principal;
 public interface DocumentRestGateway {
 
     DocumentRestResponse handle(String project, DocumentRestRequest request, Principal principal);
+
+    /** The OpenAPI document of the collections {@code principal} may reach, answered like {@link #handle}. */
+    DocumentRestResponse openApi(String project, Principal principal);
 }

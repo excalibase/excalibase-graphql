@@ -31,6 +31,11 @@ final class FakeRunner implements PipelineRunner {
     }
 
     @Override
+    public void insertMany(String collection, List<Document> documents) {
+        inserted.addAll(documents);
+    }
+
+    @Override
     public long updateOne(String collection, Document filter, Document set) {
         updateFilters.add(filter);
         updateSets.add(set);

@@ -13,6 +13,9 @@ interface PipelineRunner extends AutoCloseable {
     /** Stores one new document. A document with the same {@code _id} is a {@link RequestException}. */
     void insertOne(String collection, Document document);
 
+    /** Stores the documents in order; a duplicate {@code _id} is a {@link RequestException}. */
+    void insertMany(String collection, List<Document> documents);
+
     /** Sets the fields of the one document {@code filter} matches, and returns how many it matched (0 or 1). */
     long updateOne(String collection, Document filter, Document set);
 

@@ -6,6 +6,7 @@ import org.bson.Document;
 import org.bson.types.ObjectId;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -40,16 +41,53 @@ final class MongoWrites {
     /** @return the stored id of the new document */
     Object insert(CollectionDef def, UserContext caller, Map<String, Object> input) {
         WriteGrant grant = granted(def, caller, Operation.INSERT);
+        Document document = newDocument(def, caller, grant, input, security.presets(def, grant, caller));
+        runner.insertOne(def.name(), document);
+        return document.get(CollectionDef.MONGO_ID);
+    }
+
+    /**
+     * Stores every document: each is built and checked before the first is written, and ids named by the
+     * request are refused when repeated or already taken.
+     *
+     * @return the stored ids, in the order sent
+     */
+    List<Object> insertMany(CollectionDef def, UserContext caller, List<Map<String, Object>> inputs) {
+        WriteGrant grant = granted(def, caller, Operation.INSERT);
+        Map<String, Object> presets = security.presets(def, grant, caller);
+        List<Document> documents = new ArrayList<>();
+        Set<Object> ids = new LinkedHashSet<>();
+        List<Object> named = new ArrayList<>();
+        for (Map<String, Object> input : inputs) {
+            Document document = newDocument(def, caller, grant, input, presets);
+            Object id = document.get(CollectionDef.MONGO_ID);
+            if (!ids.add(id)) {
+                throw new RequestException("The same id is sent twice");
+            }
+            if (input.containsKey(CollectionDef.ID_FIELD)) {
+                named.add(id);
+            }
+            documents.add(document);
+        }
+        if (!named.isEmpty() && !runner.run(def.name(), List.of(new Document("$match",
+                new Document(CollectionDef.MONGO_ID, new Document("$in", named))), new Document("$limit", 1L))).isEmpty()) {
+            throw new RequestException("The write was refused");
+        }
+        runner.insertMany(def.name(), documents);
+        return List.copyOf(ids);
+    }
+
+    private Document newDocument(CollectionDef def, UserContext caller, WriteGrant grant, Map<String, Object> input,
+                                 Map<String, Object> presets) {
         Map<String, Object> values = values(def, grant, input);
-        values.putAll(security.presets(def, grant, caller));
+        values.putAll(presets);
         Object id = values.containsKey(CollectionDef.ID_FIELD) ? values.remove(CollectionDef.ID_FIELD) : generatedId(def);
         Document document = new Document(CollectionDef.MONGO_ID, id);
         values.forEach(document::put);
         if (!security.insertAllowed(def, caller, image(def, document))) {
             throw new PermissionCheckException();
         }
-        runner.insertOne(def.name(), document);
-        return id;
+        return document;
     }
 
     /** @return the stored id when a document was updated, empty when the caller's filter reaches none */
@@ -87,6 +125,70 @@ final class MongoWrites {
         Cond filter = Cond.and(List.of(rows.filter(def.name(), caller, Operation.DELETE),
                 Cond.of(new Document(CollectionDef.MONGO_ID, stored))));
         return runner.deleteOne(def.name(), filter.doc());
+    }
+
+    /**
+     * Changes every document the caller's update filter and {@code user} both reach, or none: the document each would
+     * become is judged before the first is written. A document changed by someone else in between stops the write
+     * where it stands, so the documents before it keep their change.
+     *
+     * @param cap the most documents one call may reach
+     * @return the stored ids of the documents changed
+     */
+    List<Object> updateWhere(CollectionDef def, UserContext caller, Cond user, Map<String, Object> input, int cap) {
+        WriteGrant grant = granted(def, caller, Operation.UPDATE);
+        Map<String, Object> changes = values(def, grant, input);
+        changes.putAll(security.presets(def, grant, caller));
+        if (changes.isEmpty()) {
+            throw new RequestException("There is nothing to update: send at least one field the role may set");
+        }
+        Cond filter = rows.filter(def.name(), caller, Operation.UPDATE);
+        List<Document> reached = reached(def, filter, user, cap);
+        for (Document before : reached) {
+            Map<String, Object> after = image(def, before);
+            after.putAll(changes);
+            if (!security.updateAllowed(def, caller, after)) {
+                throw new PermissionCheckException();
+            }
+        }
+        List<Object> ids = new ArrayList<>();
+        for (Document before : reached) {
+            Object stored = before.get(CollectionDef.MONGO_ID);
+            Cond unchanged = Cond.and(List.of(filter, Cond.of(new Document(CollectionDef.MONGO_ID, stored)), asRead(def, before)));
+            if (runner.updateOne(def.name(), unchanged.doc(), new Document(changes)) == 0) {
+                throw new RequestException("A document changed while it was being updated, and the documents before it were already changed: "
+                        + "send the same request again, it is safe to repeat because it sets the same values");
+            }
+            ids.add(stored);
+        }
+        return ids;
+    }
+
+    /**
+     * Removes every document the caller's delete filter and {@code user} both reach.
+     *
+     * @param cap the most documents one call may reach
+     * @return the removed documents; one that vanished in between is not among them
+     */
+    List<Document> deleteWhere(CollectionDef def, UserContext caller, Cond user, int cap) {
+        granted(def, caller, Operation.DELETE);
+        Cond filter = rows.filter(def.name(), caller, Operation.DELETE);
+        List<Document> removed = new ArrayList<>();
+        for (Document found : reached(def, filter, user, cap)) {
+            Cond one = Cond.and(List.of(filter, user, Cond.of(new Document(CollectionDef.MONGO_ID, found.get(CollectionDef.MONGO_ID)))));
+            runner.deleteOne(def.name(), one.doc()).ifPresent(removed::add);
+        }
+        return removed;
+    }
+
+    /** The documents both filters reach, refused when there are more than {@code cap}. */
+    private List<Document> reached(CollectionDef def, Cond security, Cond user, int cap) {
+        List<Document> found = runner.run(def.name(),
+                PipelineCompiler.matching(security, user, new Projection(selectable(def), Set.of()), cap + 1));
+        if (found.size() > cap) {
+            throw new RequestException("The filter reaches more than " + cap + " documents: narrow it");
+        }
+        return found;
     }
 
     private WriteGrant granted(CollectionDef def, UserContext caller, Operation operation) {

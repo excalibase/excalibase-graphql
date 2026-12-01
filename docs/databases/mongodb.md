@@ -10,7 +10,7 @@ Reads and writes (insert, update, delete by id) go through the same permission f
 |---|---|---|
 | GraphQL | list, get by id, filters, ordering, paging, introspection, insert, update and delete by id | relationships, aggregates, subscriptions |
 | Permissions | select, insert, update and delete per role from `permissions.yaml`: filters, checks, column lists, presets | `_not`, nested groups, relationships, `_exists`, per-role row limits |
-| REST | list, filter, order, page, insert, update and delete by id, under the same permissions ([REST](#rest)) | OpenAPI description, `rpc`, embedding, cursor paging |
+| REST | list, filter, order, page, bulk insert, update and delete by id or by filter, OpenAPI description, under the same permissions ([REST](#rest)) | `rpc`, embedding, cursor paging |
 | Console | not served | collection browser |
 | Roles | every role the document names (`anon` and unnamed roles see no collection); the `service` role bypasses the rules | |
 
@@ -133,6 +133,18 @@ curl "$HOST/shop/api/v1/orders?status=eq.open&total=gte.10&order=total.desc&limi
 curl -X POST "$HOST/shop/api/v1/orders" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -H "Prefer: return=representation" -d '{"status":"new","total":5}'
 
+# create many (an array of up to 1000 documents)
+curl -X POST "$HOST/shop/api/v1/orders" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '[{"status":"new","total":5},{"status":"new","total":6}]'
+
+# change or remove every document a filter matches (a filter is required)
+curl -X PATCH  "$HOST/shop/api/v1/orders?status=eq.open&total=lt.10" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"status":"closed"}'
+curl -X DELETE "$HOST/shop/api/v1/orders?status=eq.closed" -H "Authorization: Bearer $TOKEN"
+
+# the OpenAPI description of what this role may reach
+curl "$HOST/shop/api/v1" -H "Authorization: Bearer $TOKEN" -H "Accept: application/openapi+json"
+
 # change or remove ONE document, by id
 curl -X PATCH  "$HOST/shop/api/v1/orders?id=eq.65f0c0ffee0000000000a001" -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" -d '{"status":"closed"}'
@@ -163,13 +175,31 @@ type are not served.
 
 ### Writes
 
-- `POST` takes one JSON object. The body may carry only the columns the role may set; a preset (`set:` in the file) is
-  filled by the engine and cannot be sent. The answer is `201`, with the stored document as a one-element list when the
-  request has `Prefer: return=representation` and the role may read it, and no body otherwise.
-- `PATCH` (and `PUT`, which is the same) and `DELETE` change or remove one document and take `id=eq.<id>` and no other
-  parameter. A document the role's filter does not reach is `404`, the same as one that does not exist. The answer is `200`
+- `POST` takes one JSON object, or an array of them (a bulk insert). The body may carry only the columns the role may
+  set; a preset (`set:` in the file) is filled by the engine and cannot be sent. The answer is `201`, with the stored
+  documents as a list when the request has `Prefer: return=representation` and the role may read them, and no body
+  otherwise. A bulk insert holds 1 to 1000 documents (`Empty bulk insert` and `Bulk insert exceeds maximum of 1000` are
+  `400`) and every document is checked before the first is stored, so one bad document stores none. The insert itself is not a transaction: an id taken by a racing write, or a driver failure, in the middle of the batch can leave the earlier documents stored. A repeated or
+  already-taken `id` is refused. With `return=representation` a bulk insert may hold at most `app.max-rows` documents.
+- `PATCH` (and `PUT`, which is the same) and `DELETE` with `id=eq.<id>` and no other parameter change or remove ONE
+  document. A document the role's filter does not reach is `404`, the same as one that does not exist. The answer is `200`
   with the document as a one-element list under `return=representation`, and `204` otherwise.
+- `PATCH` and `DELETE` with any other filter change or remove every document the role's own filter and the request's
+  filters both reach, as in the SQL dialects. With no filter the answer is `400` `At least one filter is required`;
+  `select`, `order`, `limit` and `offset` mean nothing to a write and are refused. A call reaches at most 1000 documents
+  (`app.max-rows` under `return=representation`); more is `400` and nothing changes. The role's `check` is judged on every
+  document before the first is written, so one failing document is `403 permission_check_failed` and none changes. No
+  match is not an error: `204`, or `200` with an empty list under `return=representation`.
 - A document that fails the role's `check` is `403 permission_check_failed` and nothing is written.
+- A standalone MongoDB has no multi-document transaction. A document changed by someone else while a filter write runs
+  stops it (`400`, try again), and the documents before it keep their change.
+
+### OpenAPI
+
+`GET /{projectId}/api/v1` with `Accept: application/openapi+json` answers an OpenAPI 3.0.3 document built from the same
+view of the permissions as the data. A collection the role can neither read nor write is absent; each path holds only the
+methods the role has; a schema names only the fields the role may see (the fields it may set, for a role that can insert
+but not read). Filter parameters, the bulk body and the row caps are described.
 
 ### Status codes
 
@@ -179,7 +209,7 @@ type are not served.
 | `403` `permission_denied` | the role can see the collection but holds no permission for this operation |
 | `403` `permission_check_failed` | the written document fails the role's `check` |
 | `404` `not_found` | no such collection or document, or the role has no permission on the collection at all (a hidden collection is indistinguishable from a missing one) |
-| `501` `surface_not_served` | the OpenAPI description (`GET /{projectId}/api/v1`) and `rpc` |
+| `501` `surface_not_served` | `rpc` |
 | `503` `permissions_unavailable` | the permission document cannot be enforced |
 
 ### How a rule becomes a filter

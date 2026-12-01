@@ -54,6 +54,12 @@ public final class CountingProvider implements QueryEngineProvider {
             }
 
             @Override
+            public Map<String, Object> openApi(UserContext caller) {
+                LAST_CALLER.set(caller);
+                return Map.of("openapi", "3.0.3", "paths", Map.of());
+            }
+
+            @Override
             public boolean healthy() {
                 return HEALTHY.get();
             }

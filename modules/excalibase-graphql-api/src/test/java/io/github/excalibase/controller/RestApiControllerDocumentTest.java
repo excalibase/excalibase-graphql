@@ -171,4 +171,27 @@ class RestApiControllerDocumentTest {
         assertThat(CountingProvider.LAST_REST.get().representation()).isTrue();
         verifyNoInteractions(schemaProvider, jdbc, transactions);
     }
+
+    @Test
+    void theOpenApiIsAnsweredByTheDocumentEngineAsTheCallerNeverFromSql() {
+        HttpResponse<Object> answer = controller.openapi(as(HttpRequest.GET("/p1/api/v1"), user()));
+
+        assertThat(answer.code()).isEqualTo(200);
+        assertThat(String.valueOf(answer.body())).contains("3.0.3");
+        assertThat(answer.getContentType().map(Object::toString)).contains("application/openapi+json");
+        assertThat(CountingProvider.LAST_CALLER.get().roles()).containsExactly("user");
+        assertThat(CountingProvider.LAST_CALLER.get().bypassesPermissions()).isFalse();
+        verifyNoInteractions(schemaProvider, jdbc, transactions);
+    }
+
+    @Test
+    void theOpenApiOfAnotherProjectIs404AndOfUnreadablePermissionsIs503() {
+        HttpResponse<Object> other = controller.openapi(as(HttpRequest.GET("/other/api/v1"), user()));
+        served = null;
+        HttpResponse<Object> unavailable = controller.openapi(as(HttpRequest.GET("/p1/api/v1"), user()));
+
+        assertThat(other.code()).isEqualTo(404);
+        assertThat(unavailable.code()).isEqualTo(503);
+        verifyNoInteractions(schemaProvider, jdbc, transactions);
+    }
 }

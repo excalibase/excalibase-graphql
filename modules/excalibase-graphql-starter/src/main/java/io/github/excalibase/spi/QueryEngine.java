@@ -31,6 +31,16 @@ public interface QueryEngine extends AutoCloseable {
         throw new SurfaceNotServedException("REST is not served for this database yet");
     }
 
+    /**
+     * The OpenAPI document one caller is served: only the collections it may reach, only the methods it holds and
+     * only the fields it may see.
+     *
+     * @throws SurfaceNotServedException the engine serves no REST
+     */
+    default Map<String, Object> openApi(UserContext caller) {
+        throw new SurfaceNotServedException("REST is not served for this database yet");
+    }
+
     @Override
     void close();
 }

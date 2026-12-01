@@ -10,6 +10,8 @@ import io.github.excalibase.permissions.SelectPermission;
 import io.github.excalibase.permissions.SessionVariable;
 import io.github.excalibase.permissions.TablePermissions;
 import io.github.excalibase.rls.UserContext;
+import io.github.excalibase.spi.DocumentRestRequest;
+import io.github.excalibase.spi.DocumentRestRequest.Method;
 import org.bson.Document;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.Test;
@@ -183,6 +185,20 @@ class MongoWritesTest {
 
         assertThat(runner.pipelines.getFirst().getFirst().toJson()).contains("open");
         assertThat(runner.deleteFilters.getFirst().toJson()).contains("open");
+    }
+
+    @Test
+    void aDeleteByFilterRemovesEachDocumentOnlyWhileItStillMatchesTheRequestFilter() {
+        FakeRunner runner = new FakeRunner();
+        runner.found = List.of(stored("u1", "open"));
+        runner.removed = Optional.of(stored("u1", "open"));
+        var request = new DocumentRestRequest(Method.DELETE,
+                ORDERS, Map.of(STATUS, List.of("eq.open")), null, false);
+
+        engine(runner, owner()).rest(request, user("u1"));
+
+        assertThat(runner.deleteFilters).singleElement().satisfies(filter -> assertThat(filter.toJson())
+                .contains("u1").contains(ID).contains(STATUS).contains("open"));
     }
 
     @Test
