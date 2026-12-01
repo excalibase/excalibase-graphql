@@ -132,7 +132,7 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
                 PermissionDocs.select(PermissionDocs.OWNED, "[\"id\",\"owner_id\",\"title\"]")));
     }
 
-    private static String record(MySQLContainer<?> database) {
+    private static String credentialRecord(MySQLContainer<?> database) {
         try {
             return MAPPER.writeValueAsString(Map.of("engine", "mysql", "tls", "required",
                     "host", database.getHost(), "port", String.valueOf(database.getFirstMappedPort()),
@@ -157,8 +157,8 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
     public Map<String, String> getProperties() {
         tenantA.start();
         tenantB.start();
-        CONTROL_PLANE.serveJson("/api/vault/secrets/projects/" + TENANT_A + "/credentials/excalibase_app", record(tenantA));
-        CONTROL_PLANE.serveJson("/api/vault/secrets/projects/" + TENANT_B + "/credentials/excalibase_app", record(tenantB));
+        CONTROL_PLANE.serveJson("/api/vault/secrets/projects/" + TENANT_A + "/credentials/excalibase_app", credentialRecord(tenantA));
+        CONTROL_PLANE.serveJson("/api/vault/secrets/projects/" + TENANT_B + "/credentials/excalibase_app", credentialRecord(tenantB));
         CONTROL_PLANE.start();
         String api = CONTROL_PLANE.url("/api");
         Map<String, String> properties = EngineProperties.isolated();
