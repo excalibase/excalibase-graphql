@@ -84,6 +84,8 @@ jobs:
     - name: Checker self-tests
       run: |
         python3 -m unittest discover -s scripts/presonar
+        scripts/presonar/test_sonar_local.sh
+        shellcheck scripts/sonar-local.sh scripts/presonar.sh scripts/presonar/*.sh
         BASE=origin/${{ github.base_ref }} scripts/presonar.sh --selftest
 
     - name: Check the changed lines

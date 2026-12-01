@@ -208,6 +208,37 @@ CI runs it as the `Sonar pre-check` job on pull requests. It is not a required c
 Known gaps: java:S1612 is only partly caught, java:S6126 only for plain literal concatenation, and java:S3776 can differ from
 Sonar by a point or two, so a clean run is a strong hint, not a guarantee. Fix anything else from the SonarCloud report.
 
+## Local SonarQube (same rules as SonarCloud)
+
+`scripts/presonar.sh` is the fast check. For the full picture, `scripts/sonar-local.sh` runs a local SonarQube Community
+Build (pinned by digest, bound to 127.0.0.1:19000, container `presonar-sonarqube`) loaded with our real SonarCloud
+"Sonar way comprehensive" profiles and a copy of the SonarCloud "Sonar way" gate.
+
+```
+scripts/sonar-local.sh start         # first start imports the profiles and the gate (a few minutes)
+scripts/sonar-local.sh scan          # analyse this branch, print the new issues and the gate
+scripts/sonar-local.sh stop          # stop it; the data stays
+scripts/sonar-local.sh gaps          # SonarCloud rules the Community build lacks
+```
+
+- **Kernel setting.** SonarQube needs `vm.max_map_count` of at least 262144. `sudo sysctl -w vm.max_map_count=262144`
+  lasts until reboot; the persistent form is a file `/etc/sysctl.d/99-sonarqube.conf` containing
+  `vm.max_map_count=262144`. Creating that file is the machine owner's call. The script stops with this message if the value is low.
+- **New code.** Community has no pull request or branch analysis, so the script analyses the merge base with `origin/main`
+  once (cached until main moves), analyses your checkout, and reports the issues your branch added, the way SonarCloud
+  tracks a PR against its target. Coverage and duplication are measured over the changed lines.
+- **Coverage.** The gate's coverage condition only counts when the analysis had a coverage report; otherwise it is shown as
+  skipped. The engine's coverage comes from the JaCoCo reports its tests write (the pom already names them), so run the tests first if you want that condition checked.
+- **Credentials.** A local admin password and token are created on first start in `~/.config/presonar` (mode 600) and are never printed.
+  Data lives in `~/.local/share/presonar-sonarqube`; set `PRESONAR_SONAR_DIR` to put it on a bigger disk (the image alone is 1 GB and the indexes grow). Credentials never appear on a command line.
+- **Linux only.** It needs docker, curl, jq and python3. Heavy machine? Run scans one at a time.
+- **Gaps.** The Community build lacks some SonarCloud rules, so a clean local scan is a strong hint, not a guarantee:
+  java: 595 of 671 rules exist locally; missing are the javasecurity (29), javabugs (9, which includes the S2259 null-pointer bug rule), javaarchitecture (8) and 30 plain rules. `scripts/sonar-local.sh gaps` lists them. TypeScript and JavaScript lose about 64 and 63 rules, mostly the tssecurity taint rules.
+
+Calibration against SonarCloud on past PRs: the local scan found 10 of 11 SonarCloud issues on two engine PRs (#259 at `5871354c`:
+S107, S1128, 2x S1192, S5838; #238 at `627dd76b`: S1612, S1488, S2924, 2x S5838; the miss is javabugs:S2259, a SonarCloud-only rule)
+and added two findings SonarCloud did not report on that push (S4144, and a second S1488 that SonarCloud reported in a later push of the same PR).
+
 ## Commit Guidelines
 
 ### Commit Message Format
