@@ -3,6 +3,7 @@ package io.github.excalibase.mongodb;
 import org.bson.Document;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -17,6 +18,9 @@ final class PipelineCompiler {
 
     private static final String LIMIT = "$limit";
     private static final String PROJECT = "$project";
+    private static final String MATCH = "$match";
+    private static final String SORT = "$sort";
+    private static final String POSITION = "_position";
 
     private PipelineCompiler() {}
 
@@ -33,7 +37,7 @@ final class PipelineCompiler {
         List<Document> stages = new ArrayList<>();
         stages.add(match(security));
         stages.add(match(query.filter()));
-        stages.add(new Document("$sort", sort(collection, query.order())));
+        stages.add(new Document(SORT, sort(collection, query.order())));
         if (offset > 0) {
             stages.add(new Document("$skip", (long) offset));
         }
@@ -47,7 +51,7 @@ final class PipelineCompiler {
         List<Document> stages = new ArrayList<>();
         stages.add(match(security));
         stages.add(match(filter));
-        stages.add(new Document("$sort", new Document(CollectionDef.MONGO_ID, 1)));
+        stages.add(new Document(SORT, new Document(CollectionDef.MONGO_ID, 1)));
         stages.add(new Document(LIMIT, (long) limit));
         stages.add(new Document(PROJECT, project(projection)));
         return stages;
@@ -57,14 +61,56 @@ final class PipelineCompiler {
         Object stored = ValueCodec.parseId(collection.idKind(), id);
         List<Document> stages = new ArrayList<>();
         stages.add(match(security));
-        stages.add(new Document("$match", new Document(CollectionDef.MONGO_ID, new Document("$eq", stored))));
+        stages.add(new Document(MATCH, new Document(CollectionDef.MONGO_ID, new Document("$eq", stored))));
         stages.add(new Document(LIMIT, 1L));
         stages.add(new Document(PROJECT, project(projection)));
         return stages;
     }
 
+    /** The documents with these ids, under the caller's row filter: the first stage, as in every other pipeline. */
+    static List<Document> byIds(Cond security, Collection<Object> ids, Projection projection) {
+        List<Document> stages = new ArrayList<>();
+        stages.add(match(security));
+        stages.add(new Document(MATCH, new Document(CollectionDef.MONGO_ID, new Document("$in", List.copyOf(ids)))));
+        stages.add(new Document(LIMIT, (long) ids.size()));
+        stages.add(new Document(PROJECT, project(projection)));
+        return stages;
+    }
+
+    /** The documents whose {@code field} holds one of these ids, in id order, at most {@code limit} of them. */
+    static List<Document> referencing(Cond security, String field, Collection<Object> ids, long limit, Projection projection) {
+        List<Document> stages = new ArrayList<>();
+        stages.add(match(security));
+        stages.add(new Document(MATCH, new Document(field,
+                new Document("$in", List.copyOf(ids)).append("$not", new Document("$type", "array")))));
+        stages.add(new Document(SORT, new Document(CollectionDef.MONGO_ID, 1)));
+        stages.add(new Document(LIMIT, limit));
+        stages.add(new Document(PROJECT, project(projection)));
+        return stages;
+    }
+
+    /**
+     * Like {@link #referencing}, but no parent keeps more than {@code perParent} documents: they are numbered inside each
+     * parent by id, so one parent with many documents cannot use up the rows of the others. Needs {@code $setWindowFields}.
+     */
+    static List<Document> referencingPerParent(Cond security, String field, Collection<Object> ids, int perParent, long limit,
+                                               Projection projection) {
+        List<Document> stages = new ArrayList<>();
+        stages.add(match(security));
+        stages.add(new Document(MATCH, new Document(field,
+                new Document("$in", List.copyOf(ids)).append("$not", new Document("$type", "array")))));
+        stages.add(new Document("$setWindowFields", new Document("partitionBy", "$" + field)
+                .append("sortBy", new Document(CollectionDef.MONGO_ID, 1))
+                .append("output", new Document(POSITION, new Document("$documentNumber", new Document())))));
+        stages.add(new Document(MATCH, new Document(POSITION, new Document("$lte", perParent))));
+        stages.add(new Document(SORT, new Document(CollectionDef.MONGO_ID, 1)));
+        stages.add(new Document(LIMIT, limit));
+        stages.add(new Document(PROJECT, project(projection)));
+        return stages;
+    }
+
     private static Document match(Cond cond) {
-        return new Document("$match", cond.doc());
+        return new Document(MATCH, cond.doc());
     }
 
     private static Document sort(CollectionDef collection, List<SortKey> order) {
@@ -86,6 +132,8 @@ final class PipelineCompiler {
                 project.put(field, 1);
             }
         }
+        projection.sliced().forEach((field, members) ->
+                project.put(field, new Document("$slice", List.of("$" + field, members))));
         for (String field : projection.nulled()) {
             project.put(field, new Document("$literal", null));
         }

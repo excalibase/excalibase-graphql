@@ -48,6 +48,45 @@ collections:
 
 The GraphQL field `id` is the document's `_id`. A stored value that is not the declared type is hidden, never guessed.
 
+## Relations
+
+> MongoDB favours embedding related data in one document, so prefer that. Declared relations are an opt-in
+> convenience for references you would otherwise fetch twice, like Mongoose `populate`. There are no foreign keys:
+> nothing checks that a referenced document still exists, and there are no cross-collection transactions.
+
+A field that holds another collection's `_id`, or an array of them, can be followed as a nested field. Relations are
+declared, never guessed from names such as `customerId`, the way SQL relations come from declared foreign keys:
+
+```yaml
+collections:
+  - name: orders
+    fields: {customerId: objectId, total: int}
+    relations:
+      customer: {to: users, field: customerId}                 # one document
+      tags: {to: tags, field: tagIds, array: true}             # array of ids, kept in order
+  - name: users
+    fields: {name: string}
+    relations:
+      orders: {to: orders, mappedBy: customerId}               # the other side: documents that point here
+```
+
+```graphql
+{ orders { total customer { name } tags { label } } }
+```
+
+```bash
+curl '.../orders?select=total,customer(name),tags(label)'
+```
+
+- A reference to a document that does not exist (or that the caller may not read) is `null`; a missing member of an array
+  or a list is left out. The target collection's row and column rules apply to every hop, exactly as if it were read at the
+  root. A relation is absent from the schema when its target is unreadable, or when the column that holds the ids is
+  hidden or masked for the caller.
+- One query per relation level, however many documents the level has: the ids of all parents go to the target in one
+  `$in`. A `mappedBy` list shows at most `maxRows` documents per parent, ordered by id, counted inside each parent (databases without window functions get one capped query per parent).
+- Relations may be followed `maxRelationDepth` times in one request (0 to 5, default 2; 0 turns them off); more is refused. A column list that leaves out an array of ids hides the relation it feeds. Arrays of ids
+  are read-only: they are not a declared field, so a write cannot set them.
+
 ## Permissions
 
 The same file as the SQL engines. A table is named `<database>.<collection>`, with the database set in
