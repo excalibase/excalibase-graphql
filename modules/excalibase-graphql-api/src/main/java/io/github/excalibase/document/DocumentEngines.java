@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentEngines.class);
+    private static final String REFUSED_LOG = "document_permissions_refused: {}";
 
     private record Built(long version, QueryEngine engine) {
     }
@@ -107,7 +108,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         try {
             engine = engineFor(projectId);
         } catch (IllegalStateException refused) {
-            log.error("document_permissions_refused: {}", refused.getMessage());
+            log.error(REFUSED_LOG, refused.getMessage());
             throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
         }
         return engine.execute(query, variables, new RequestCaller(principal, projectId));
@@ -148,7 +149,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         try {
             return engineFor(projectId).collections();
         } catch (IllegalStateException refused) {
-            log.error("document_permissions_refused: {}", refused.getMessage());
+            log.error(REFUSED_LOG, refused.getMessage());
             throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
         }
     }
@@ -166,7 +167,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         try {
             engine = engineFor(projectId);
         } catch (PermissionsUnavailableException | IllegalStateException refused) {
-            log.error("document_permissions_refused: {}", refused.getMessage());
+            log.error(REFUSED_LOG, refused.getMessage());
             return new DocumentRestResponse(503, PermissionErrors.restBody(PermissionsUnavailableException.CODE, "Permissions unavailable"));
         }
         return call.run(engine, new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId));
