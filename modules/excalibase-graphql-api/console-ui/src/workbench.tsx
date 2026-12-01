@@ -25,6 +25,7 @@ import {
 } from './lib/docmodel';
 import { classify, describe, restoreFailure, UNREACHABLE, type Outcome, type Warning } from './lib/outcome';
 import { patchYaml, treesEqual } from './lib/yamlPatch';
+import type { Edit } from './lib/tableAccess';
 import { saveAs } from './download';
 
 const CHANGE_LIST_TIMEOUT_MS = 5000;
@@ -100,6 +101,8 @@ export interface Workbench extends State {
   toggle: (table: string, role: string, operation: Operation, on: boolean) => boolean;
   /** Puts one row rule into the draft; false when the draft cannot take it now (it is being read, or a save is running). */
   setRule: (table: string, role: string, operation: Operation, part: RulePart, rule: Record<string, unknown>) => boolean;
+  /** Edits the draft's document in one step; the problem in words when the edit is refused or the draft cannot take it now, else null. */
+  applyEdit: (edit: (doc: PermissionsDoc) => Edit) => string | null;
   addRole: (name: string, known: string[]) => string | null;
   /** Takes the `jwt:` section out of the draft: the engine's own settings say how tokens are checked now. */
   removeJwt: () => void;
@@ -335,6 +338,22 @@ export function WorkbenchProvider({ onSignedOut, children }: { onSignedOut: () =
     [rewriteFrom],
   );
 
+  const applyEdit = useCallback(
+    (edit: (doc: PermissionsDoc) => Edit) => {
+      const { tree, treeFor, draft, busy } = latest.current;
+      if (!tree || treeFor !== draft || busy) {
+        return 'The draft is being read or saved just now. Try again in a moment.';
+      }
+      const made = edit(tree);
+      if (!made.ok) {
+        return made.problem;
+      }
+      rewriteFrom(made.doc);
+      return null;
+    },
+    [rewriteFrom],
+  );
+
   const addRole = useCallback(
     (name: string, known: string[]) => {
       if (!validRole(name)) {
@@ -541,6 +560,7 @@ export function WorkbenchProvider({ onSignedOut, children }: { onSignedOut: () =
     edit,
     toggle,
     setRule,
+    applyEdit,
     addRole,
     removeJwt,
     save,

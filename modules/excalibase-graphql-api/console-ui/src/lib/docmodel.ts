@@ -127,6 +127,19 @@ export function setOperation(doc: PermissionsDoc, table: string, role: string, o
   });
 }
 
+/** The role's rule on the table replaced as a whole by these operations; an empty set removes the role from the table. */
+export function setOperations(doc: PermissionsDoc, table: string, role: string, operations: Partial<Record<Operation, unknown>>): PermissionsDoc {
+  return withRule(doc, table, role, () => ({ table, role, ...structuredClone(operations) }));
+}
+
+/** The columns one operation of a role opens, set to `*` or a list. An operation the role lacks, or delete, is left as it is. */
+export function setColumns(doc: PermissionsDoc, table: string, role: string, operation: Operation, columns: '*' | string[]): PermissionsDoc {
+  return withRule(doc, table, role, (rule) => {
+    const held = rule[operation];
+    return held === undefined || operation === 'delete' ? rule : { ...rule, [operation]: { ...(held as object), columns: structuredClone(columns) } };
+  });
+}
+
 export type RulePart = 'filter' | 'check';
 
 /** The five places a row rule lives: the rows a role sees or touches (`filter`) and the rows it may write (`check`). */

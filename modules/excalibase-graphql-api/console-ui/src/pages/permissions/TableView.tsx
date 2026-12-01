@@ -1,0 +1,190 @@
+import { useState } from 'react';
+import type { SchemaTable } from '../../api';
+import { Empty, Loading } from '../../components/ui';
+import { OPERATIONS, ruleOf, tableKeysOf, type Operation, type PermissionsDoc } from '../../lib/docmodel';
+import { listRoles } from '../../lib/roles';
+import type { ColumnInfo } from '../../lib/ruleBuilder';
+import { applyTemplate, columnChoice, ownerColumnGuess, saysRows, setColumnChoice, TEMPLATES, type TemplateId } from '../../lib/tableAccess';
+import { navigate } from '../../router';
+import { keyOf, useSchema } from '../../schema';
+import { useWorkbench } from '../../workbench';
+import { columnsOf } from './RuleEditor';
+import { Picker } from './RulesView';
+
+const PAGE = 'permissions';
+const PREFIX = 'table';
+const VERB: Record<Operation, string> = { select: 'read', insert: 'add', update: 'change', delete: 'remove' };
+const TITLE: Record<Operation, string> = { select: 'Read', insert: 'Add', update: 'Change', delete: 'Remove' };
+const HAS_COLUMNS: Operation[] = ['select', 'insert', 'update'];
+
+/** The arg of a table route: `table/<table>/<role>`, each piece optional. */
+export function tableTargetOf(arg: string, defaults: { table: string; role: string }): { table: string; role: string } {
+  const [, table = '', role = ''] = arg.split('/');
+  return { table: table || defaults.table, role: role || defaults.role };
+}
+
+const shown = (key: string): string => (key.startsWith('public.') ? key.slice('public.'.length) : key);
+
+type Held = { filter?: unknown; check?: unknown; columns?: unknown } | undefined;
+
+function conditionOfOperation(operation: Operation, held: Held): unknown {
+  return operation === 'insert' ? held?.check : held?.filter;
+}
+
+function sentenceOf(role: string, operation: Operation, held: Held, columns: ColumnInfo[]): string {
+  if (held === undefined) {
+    return `${role} cannot ${VERB[operation]} rows`;
+  }
+  return `${role} can ${VERB[operation]} ${saysRows(conditionOfOperation(operation, held) ?? {}, columns)}`;
+}
+
+interface ActionProps {
+  operation: Operation;
+  role: string;
+  tableKey: string;
+  doc: PermissionsDoc;
+  columns: ColumnInfo[];
+  writable: boolean;
+  onProblem: (problem: string | null) => void;
+}
+
+function ActionCard({ operation, role, tableKey, doc, columns, writable, onProblem }: ActionProps) {
+  const workbench = useWorkbench();
+  const held = ruleOf(doc, tableKey, role)?.[operation] as Held;
+  const all = columns.map((column) => column.name);
+  const chosen = columnChoice(held, all);
+  const allChosen = chosen.length === all.length;
+
+  function toggle(name: string) {
+    const next = chosen.includes(name) ? chosen.filter((entry) => entry !== name) : [...chosen, name];
+    onProblem(workbench.applyEdit((current) => setColumnChoice(current, tableKey, role, operation, next, all)));
+  }
+
+  return (
+    <section className="card" aria-label={TITLE[operation]}>
+      <h2>{TITLE[operation]}</h2>
+      <p>{sentenceOf(role, operation, held, columns)}</p>
+      {held !== undefined && HAS_COLUMNS.includes(operation) ? (
+        <fieldset className="columns">
+          <legend className="hint">{`Columns: ${allChosen ? 'all' : chosen.join(', ')}`}</legend>
+          {all.map((name) => (
+            <label key={name} className="check">
+              <input type="checkbox" checked={chosen.includes(name)} disabled={!writable} onChange={() => toggle(name)} />
+              {name}
+            </label>
+          ))}
+        </fieldset>
+      ) : null}
+    </section>
+  );
+}
+
+interface TemplatesProps {
+  role: string;
+  tableKey: string;
+  columns: ColumnInfo[];
+  writable: boolean;
+  onProblem: (problem: string | null) => void;
+}
+
+function Templates({ role, tableKey, columns, writable, onProblem }: TemplatesProps) {
+  const workbench = useWorkbench();
+  const owners = columns.filter((column) => column.operators.includes('_eq'));
+  const [chosenOwner, setOwner] = useState<string | null>(null);
+  const owner = chosenOwner ?? ownerColumnGuess(columns);
+  const apply = (id: TemplateId) => onProblem(workbench.applyEdit((current) => applyTemplate(current, tableKey, role, id, owner)));
+  return (
+    <section className="card" aria-label="Templates">
+      <h2>Start from a template</h2>
+      <p className="muted">A template replaces what {role} can do with {shown(tableKey)}. Nothing goes live until you save.</p>
+      <Picker id="owner-column" label="Owner column" value={owner} onChange={setOwner}>
+        <option value="">Choose a column</option>
+        {owners.map((column) => (
+          <option key={column.name} value={column.name}>
+            {column.name}
+          </option>
+        ))}
+      </Picker>
+      <ul className="templates">
+        {TEMPLATES.map((template) => (
+          <li key={template.id}>
+            <strong>{template.title}</strong>
+            <span className="muted">{template.description}</span>
+            <button type="button" className="btn" disabled={!writable} onClick={() => apply(template.id)}>
+              {`Use ${template.title}`}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** One table, one role: what each action allows in plain words, the columns it opens, and five ready-made starting points. */
+export function TableView({ arg }: { arg: string }) {
+  const workbench = useWorkbench();
+  const schema = useSchema();
+  const doc = workbench.tree;
+  if (!doc || (schema.status === 'loading' && (schema.data?.tables ?? []).length === 0)) {
+    return <Loading label="Reading the permissions" />;
+  }
+  return <TableBody arg={arg} doc={doc} tables={schema.data?.tables ?? []} />;
+}
+
+function TableBody({ arg, doc, tables }: { arg: string; doc: PermissionsDoc; tables: SchemaTable[] }) {
+  const workbench = useWorkbench();
+  const [problem, setProblem] = useState<string | null>(null);
+  const keys = tableKeysOf(tables, doc);
+  const roles = listRoles(doc, workbench.addedRoles);
+  // Fixed when the screen opens, so the table and role stay put when an edit empties what they were picked from.
+  const [defaults] = useState(() => ({
+    table: keys.find((key) => roles.some((role) => ruleOf(doc, key, role) !== null)) ?? keys[0] ?? '',
+    role: roles[0] ?? 'user',
+  }));
+  const target = tableTargetOf(arg, defaults);
+  const table = tables.find((entry) => keyOf(entry) === target.table);
+  const listed = roles.includes(target.role) ? roles : [...roles, target.role];
+  const go = (next: Partial<typeof target>) => navigate(PAGE, `${PREFIX}/${next.table ?? target.table}/${next.role ?? target.role}`);
+  if (!table) {
+    return (
+      <Empty title="That table is not here">
+        <p>The engine found no table to set permissions on.</p>
+      </Empty>
+    );
+  }
+  const columns = columnsOf(table);
+  const writable = workbench.meta?.writable === true;
+  return (
+    <section aria-label="Table access" className="content">
+      <div>
+        <h1>{`Who can do what with ${shown(target.table)}`}</h1>
+        <p className="muted">Row rules and columns only. Everything here is a change to the draft until you save and apply it.</p>
+      </div>
+      <div className="row">
+        <Picker id="table-pick" label="Table" value={target.table} onChange={(value) => go({ table: value })}>
+          {keys.map((key) => (
+            <option key={key} value={key}>
+              {shown(key)}
+            </option>
+          ))}
+        </Picker>
+        <Picker id="role-pick" label="Role" value={target.role} onChange={(value) => go({ role: value })}>
+          {listed.map((role) => (
+            <option key={role} value={role}>
+              {role}
+            </option>
+          ))}
+        </Picker>
+      </div>
+      {problem ? (
+        <div role="alert" className="notice bad">
+          <p>{problem}</p>
+        </div>
+      ) : null}
+      <Templates role={target.role} tableKey={target.table} columns={columns} writable={writable} onProblem={setProblem} />
+      {OPERATIONS.map((operation) => (
+        <ActionCard key={operation} operation={operation} role={target.role} tableKey={target.table} doc={doc} columns={columns} writable={writable} onProblem={setProblem} />
+      ))}
+    </section>
+  );
+}

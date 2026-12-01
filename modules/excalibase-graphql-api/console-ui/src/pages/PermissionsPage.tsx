@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Confirmations } from '../components/Confirm';
 import { OutcomeView } from '../components/Outcome';
 import { ErrorState, Loading, PageHeader } from '../components/ui';
@@ -7,12 +8,16 @@ import { useDocument } from '../workbench';
 import { AccessGrid } from './permissions/AccessGrid';
 import { HistoryView } from './permissions/HistoryView';
 import { RulesView } from './permissions/RulesView';
+import { TableView } from './permissions/TableView';
 import { YamlView } from './permissions/YamlView';
 
-type View = 'access' | 'rules' | 'yaml' | 'history';
+type View = 'tables' | 'access' | 'rules' | 'yaml' | 'history';
 const TABS: Array<{ view: View; arg: string; label: string }> = [
-  { view: 'access', arg: '', label: 'Access' },
+  { view: 'tables', arg: '', label: 'Tables' },
+  { view: 'access', arg: 'access', label: 'Access' },
   { view: 'rules', arg: 'rules', label: 'Row rules' },
+];
+const ADVANCED_TABS: Array<{ view: View; arg: string; label: string }> = [
   { view: 'yaml', arg: 'yaml', label: 'YAML' },
   { view: 'history', arg: 'history', label: 'History' },
 ];
@@ -21,7 +26,10 @@ function viewOf(arg: string): View {
   if (arg === 'rules' || arg.startsWith('rules/')) {
     return 'rules';
   }
-  return arg === 'yaml' || arg === 'history' ? arg : 'access';
+  if (arg === 'yaml' || arg === 'history') {
+    return arg;
+  }
+  return arg === '' || arg === 'table' || arg.startsWith('table/') ? 'tables' : 'access';
 }
 
 function unsavedText(count: number | null): string {
@@ -34,10 +42,12 @@ function unsavedText(count: number | null): string {
 export function PermissionsPage({ arg }: { arg: string }) {
   const workbench = useDocument();
   const view = viewOf(arg);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const advanced = advancedOpen || view === 'yaml' || view === 'history';
   const roles = listRoles(workbench.tree, workbench.addedRoles);
   const role = arg.startsWith('@') ? arg.slice(1) : (roles[0] ?? 'user');
   const writable = workbench.meta?.writable === true;
-  const title = view === 'access' ? role : (TABS.find((tab) => tab.view === view)?.label ?? '');
+  const title = view === 'access' ? role : ([...TABS, ...ADVANCED_TABS].find((tab) => tab.view === view)?.label ?? '');
 
   if (workbench.phase === 'loading') {
     return (
@@ -78,11 +88,14 @@ export function PermissionsPage({ arg }: { arg: string }) {
       </PageHeader>
       <div className="content">
         <nav aria-label="Permissions views" className="tabs">
-          {TABS.map((tab) => (
-            <a key={tab.view} className="tab" href={hrefOf('permissions', tab.arg)} aria-current={tab.view === view ? 'page' : undefined}>
+          {[...TABS, ...(advanced ? ADVANCED_TABS : [])].map((tab) => (
+            <a key={tab.view} className="tab" href={hrefOf('permissions', tab.arg === 'access' ? `@${role}` : tab.arg)} aria-current={tab.view === view ? 'page' : undefined}>
               {tab.label}
             </a>
           ))}
+          <button type="button" className="tab" aria-expanded={advanced} disabled={view === 'yaml' || view === 'history'} onClick={() => setAdvancedOpen(!advancedOpen)}>
+            Advanced
+          </button>
         </nav>
         <div className="actions">
           <button type="button" className="btn" onClick={workbench.exportDocument}>
@@ -98,6 +111,7 @@ export function PermissionsPage({ arg }: { arg: string }) {
           </span>
         </div>
         <OutcomeView outcome={workbench.outcome} theirs={workbench.theirs} handlers={{ onTakeTheirs: () => void workbench.takeTheirs(), onOverwrite: workbench.overwrite }} />
+        {view === 'tables' ? <TableView arg={arg} /> : null}
         {view === 'access' ? <AccessGrid key={role} role={role} /> : null}
         {view === 'rules' ? <RulesView arg={arg} /> : null}
         {view === 'yaml' ? <YamlView /> : null}
