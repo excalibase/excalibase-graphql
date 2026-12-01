@@ -178,7 +178,7 @@ class RestApiControllerDocumentTest {
 
         assertThat(answer.code()).isEqualTo(200);
         assertThat(String.valueOf(answer.body())).contains("3.0.3");
-        assertThat(answer.getContentType().orElseThrow().toString()).isEqualTo("application/openapi+json");
+        assertThat(answer.getContentType().map(Object::toString)).contains("application/openapi+json");
         assertThat(CountingProvider.LAST_CALLER.get().roles()).containsExactly("user");
         assertThat(CountingProvider.LAST_CALLER.get().bypassesPermissions()).isFalse();
         verifyNoInteractions(schemaProvider, jdbc, transactions);
