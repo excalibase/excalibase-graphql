@@ -20,6 +20,7 @@ class AuthSubFlagStartupTest {
                 "spring.datasource.username", "fake", "spring.datasource.password", "fake",
                 "app.project-id", "demo", "app.nats.enabled", FALSE,
                 "micronaut.server.port", "-1", "endpoints.all.port", "-1",
+                "app.security.auth.hmac-secret", "an-hmac-secret-of-at-least-32-bytes!!",
                 "excalibase.console.enabled", console, "console.auth-page.enabled", authPage));
     }
 
