@@ -29,13 +29,14 @@ const ANY = '*';
 
 const everyRow = { filter: {}, columns: ANY };
 
-const ownWrites = (own: Record<string, unknown>): Partial<Record<Operation, unknown>> => ({
-  insert: { check: own, columns: ANY },
-  update: { filter: own, check: own, columns: ANY },
-  delete: { filter: own },
+// Each use gets its own copy: one object in two places is written to YAML as an anchor and an alias, which the engine refuses.
+const ownWrites = (own: () => Record<string, unknown>): Partial<Record<Operation, unknown>> => ({
+  insert: { check: own(), columns: ANY },
+  update: { filter: own(), check: own(), columns: ANY },
+  delete: { filter: own() },
 });
 
-function operationsFor(id: TemplateId, own: Record<string, unknown>): Partial<Record<Operation, unknown>> {
+function operationsFor(id: TemplateId, own: () => Record<string, unknown>): Partial<Record<Operation, unknown>> {
   switch (id) {
     case 'everyone-reads':
       return { select: everyRow };
@@ -44,7 +45,7 @@ function operationsFor(id: TemplateId, own: Record<string, unknown>): Partial<Re
     case 'no-access':
       return {};
     case 'own-rows':
-      return { select: { filter: own, columns: ANY }, ...ownWrites(own) };
+      return { select: { filter: own(), columns: ANY }, ...ownWrites(own) };
     default:
       return { select: everyRow, ...ownWrites(own) };
   }
@@ -59,8 +60,8 @@ export function applyTemplate(doc: PermissionsDoc, table: string, role: string, 
   if (template.needsOwner && ownerColumn === '') {
     return { ok: false, problem: NEEDS_OWNER };
   }
-  const own = { [ownerColumn]: { _eq: USER_VARIABLE } };
-  const problem = template.needsOwner ? writableProblem(doc, own) : null;
+  const own = () => ({ [ownerColumn]: { _eq: USER_VARIABLE } });
+  const problem = template.needsOwner ? writableProblem(doc, own()) : null;
   return problem === null ? { ok: true, doc: setOperations(doc, table, role, operationsFor(id, own)) } : { ok: false, problem };
 }
 

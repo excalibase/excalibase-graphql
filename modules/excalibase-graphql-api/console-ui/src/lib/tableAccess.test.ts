@@ -1,3 +1,4 @@
+import { stringify } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { ruleOf, type PermissionsDoc } from './docmodel';
 import { USER_VARIABLE, type ColumnInfo } from './ruleBuilder';
@@ -62,6 +63,12 @@ describe('the five templates', () => {
   it('refuses an own-rows template without an owner column, and never writes a half rule', () => {
     const result = applyTemplate(EMPTY, TABLE, 'user', 'own-rows', '');
     expect(result).toEqual({ ok: false, problem: 'Pick the column that holds the owner of each row.' });
+  });
+
+  it.each(['own-rows', 'read-all-change-own'] as const)('%s shares no object between actions, so a YAML text has no anchors or aliases', (id) => {
+    const result = applyTemplate(EMPTY, TABLE, 'user', id, 'customer_id');
+    const text = stringify(result.ok ? result.doc : {}, { version: '1.1', lineWidth: 0 });
+    expect(text).not.toMatch(/[&*]a\d/);
   });
 
   it('does not change the document it was given', () => {
