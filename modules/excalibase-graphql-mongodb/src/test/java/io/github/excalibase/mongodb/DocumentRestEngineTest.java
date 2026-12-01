@@ -18,6 +18,7 @@ import org.bson.types.ObjectId;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -370,7 +371,6 @@ class DocumentRestEngineTest extends AbstractEngineTest {
     void aCreateBodyThatIsNotOneDocumentIsRefused() {
         QueryEngine engine = engine();
 
-        assertRefused(call(engine, user("u7"), Method.POST, "", List.of(Map.of(TOTAL, 1), Map.of(TOTAL, 2)), true), 400, BAD_REQUEST);
         assertRefused(call(engine, user("u7"), Method.POST, "", null, true), 400, BAD_REQUEST);
         assertRefused(call(engine, user("u7"), Method.POST, "", "text", true), 400, BAD_REQUEST);
         assertRefused(call(engine, user("u7"), Method.POST, "", Map.of(TOTAL, "five"), true), 400, BAD_REQUEST);
@@ -403,14 +403,18 @@ class DocumentRestEngineTest extends AbstractEngineTest {
     }
 
     @Test
-    void anUpdateOrDeleteNamesOneDocumentByIdAndNothingElse() {
+    void anUpdateOrDeleteWithNoFilterIsRefusedAsInTheSqlDialects() {
         QueryEngine engine = engine();
 
-        for (String query : List.of("", "status=eq.open", ID_EQ + ID_1 + "&status=eq.open", "id=gt." + ID_1, "id=in.(" + ID_1 + ")",
-                ID_EQ + ID_1 + "&" + ID_EQ + ID_2)) {
-            assertRefused(call(engine, user("u1"), Method.PATCH, query, Map.of(TOTAL, 1), true), 400, BAD_REQUEST);
-            assertRefused(call(engine, user("u1"), Method.DELETE, query, null, true), 400, BAD_REQUEST);
+        for (String query : List.of("", "limit=1", "order=total.asc", "select=id")) {
+            var changed = call(engine, user("u1"), Method.PATCH, query, Map.of(TOTAL, 1), true);
+            var removed = call(engine, user("u1"), Method.DELETE, query, null, true);
+            assertRefused(changed, 400, BAD_REQUEST);
+            assertRefused(removed, 400, BAD_REQUEST);
+            assertThat(changed.body().toString()).contains("At least one filter is required");
         }
+        assertRefused(call(engine, service(), Method.DELETE, "", null, false), 400, BAD_REQUEST);
+        assertRefused(call(engine, user("u1"), Method.PATCH, ID_EQ + ID_1 + "&" + ID_EQ + ID_2, Map.of(TOTAL, 1), true), 400, BAD_REQUEST);
         assertThat(count()).isEqualTo(5);
     }
 
@@ -465,5 +469,299 @@ class DocumentRestEngineTest extends AbstractEngineTest {
         QueryEngine engine = engine();
 
         assertRefused(get(engine, reader(), "total=gt.10&total=gt.20"), 400, BAD_REQUEST);
+    }
+
+    private static List<Map<String, Object>> rowsOf(int count) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            rows.add(Map.of(STATUS, "bulk", TOTAL, i));
+        }
+        return rows;
+    }
+
+    private void seedMany(int count) {
+        List<Document> documents = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            documents.add(new Document(OWNER, "u1").append(STATUS, "open").append(TOTAL, i));
+        }
+        bulkEngine = engineWith(documents, Map.of("permissions", WriteDocuments.document(
+                table(database(), USER, new SelectPermission(ownedByCaller(), ColumnSet.of(List.of(ID, OWNER, STATUS, TOTAL)), null, false),
+                        insert(BoolExp.TRUE, ColumnSet.of(List.of(STATUS, TOTAL)), Map.of(OWNER, new SessionVariable(WriteDocuments.USER_ID_VARIABLE))),
+                        update(ownedByCaller(), BoolExp.TRUE, ColumnSet.of(List.of(STATUS, TOTAL)), Map.of()),
+                        new DeletePermission(ownedByCaller())))));
+    }
+
+    private QueryEngine bulkEngine;
+
+    @Test
+    void anArrayBodyInsertsEveryDocumentUnderTheRolePresets() {
+        QueryEngine engine = engine();
+
+        var created = call(engine, user("u7"), Method.POST, "", rowsOf(3), true);
+
+        assertThat(created.status()).isEqualTo(201);
+        assertThat(list201(created)).hasSize(3).allSatisfy(row -> assertThat(row).containsEntry(OWNER, "u7"));
+        assertThat(list201(created)).extracting(row -> row.get(TOTAL)).containsExactlyInAnyOrder(0, 1, 2);
+        assertThat(count()).isEqualTo(8);
+    }
+
+    @Test
+    void aBulkCreateWithoutRepresentationAnswers201WithNoBody() {
+        QueryEngine engine = engine();
+
+        var created = call(engine, user("u7"), Method.POST, "", rowsOf(2), false);
+
+        assertThat(created.status()).isEqualTo(201);
+        assertThat(created.body()).isNull();
+        assertThat(count()).isEqualTo(7);
+    }
+
+    @Test
+    void oneBadDocumentInABulkCreateStoresNoneOfThem() {
+        QueryEngine engine = engine();
+        List<Map<String, Object>> rows = new ArrayList<>(rowsOf(2));
+        rows.add(Map.of(TOTAL, 1, OWNER, "someone-else"));
+
+        assertRefused(call(engine, user("u7"), Method.POST, "", rows, true), 400, BAD_REQUEST);
+        assertRefused(call(engine, user("u7"), Method.POST, "", List.of(Map.of(TOTAL, 1), Map.of(TOTAL, "five")), true), 400, BAD_REQUEST);
+        assertThat(count()).isEqualTo(5);
+    }
+
+    @Test
+    void aBulkBodyThatIsEmptyOrHoldsNonObjectsIsRefused() {
+        QueryEngine engine = engine();
+
+        var empty = call(engine, user("u7"), Method.POST, "", List.of(), true);
+        assertRefused(empty, 400, BAD_REQUEST);
+        assertThat(empty.body().toString()).contains("Empty bulk insert");
+        assertRefused(call(engine, user("u7"), Method.POST, "", List.of(Map.of(TOTAL, 1), "text"), true), 400, BAD_REQUEST);
+        assertRefused(call(engine, user("u7"), Method.POST, "", Arrays.asList(Map.of(TOTAL, 1), null), true), 400, BAD_REQUEST);
+        assertThat(count()).isEqualTo(5);
+    }
+
+    @Test
+    void aBulkCreateOverTheRowCapIsRefusedAndStoresNothing() {
+        QueryEngine engine = engine();
+
+        var over = call(engine, service(), Method.POST, "", rowsOf(1001), false);
+
+        assertRefused(over, 400, BAD_REQUEST);
+        assertThat(over.body().toString()).contains("Bulk insert exceeds maximum of 1000");
+        assertThat(count()).isEqualTo(5);
+        assertThat(call(engine, service(), Method.POST, "", rowsOf(1000), false).status()).isEqualTo(201);
+        assertThat(count()).isEqualTo(1005);
+    }
+
+    @Test
+    void aBulkCreateThatWouldReturnMoreRowsThanAReadMayIsRefusedBeforeItWrites() {
+        QueryEngine engine = engine();
+
+        var over = call(engine, user("u7"), Method.POST, "", rowsOf(31), true);
+
+        assertRefused(over, 400, BAD_REQUEST);
+        assertThat(over.body().toString()).contains("30");
+        assertThat(count()).isEqualTo(5);
+        assertThat(call(engine, user("u7"), Method.POST, "", rowsOf(30), true).status()).isEqualTo(201);
+        assertThat(call(engine, user("u7"), Method.POST, "", rowsOf(31), false).status()).isEqualTo(201);
+    }
+
+    @Test
+    void aBulkCreateIsRefusedToARoleWithoutTheGrantAndHonoursInsertOnlyRoles() {
+        QueryEngine engine = engine();
+
+        assertRefused(call(engine, reader(), Method.POST, "", rowsOf(2), true), 403, DENIED);
+        assertRefused(call(engine, WriteDocuments.caller("anon", null), Method.POST, "", rowsOf(2), true), 404, NOT_FOUND);
+        var dropped = call(engine, WriteDocuments.caller(DROPBOX, "d1"), Method.POST, "", rowsOf(2), true);
+        assertThat(dropped.status()).isEqualTo(201);
+        assertThat(dropped.body()).isNull();
+        assertThat(count()).isEqualTo(7);
+    }
+
+    @Test
+    void aBulkCreateWithRepeatedOrTakenIdsStoresNothing() {
+        QueryEngine engine = engine();
+        String fresh = "65f0c0ffee0000000000b001";
+
+        assertRefused(call(engine, service(), Method.POST, "", List.of(Map.of(ID, fresh), Map.of(ID, fresh)), false), 400, BAD_REQUEST);
+        assertRefused(call(engine, service(), Method.POST, "", List.of(Map.of(ID, fresh), Map.of(ID, ID_1)), false), 400, BAD_REQUEST);
+        assertThat(count()).isEqualTo(5);
+        assertThat(call(engine, service(), Method.POST, "", List.of(Map.of(ID, fresh), Map.of(TOTAL, 1)), false).status()).isEqualTo(201);
+        assertThat(count()).isEqualTo(7);
+    }
+
+    @Test
+    void aPatchByFilterChangesOnlyTheCallersOwnMatchingDocuments() {
+        QueryEngine engine = engine();
+
+        var changed = call(engine, user("u1"), Method.PATCH, "total=gte.0&order=", Map.of(STATUS, CLOSED), true);
+        assertRefused(changed, 400, BAD_REQUEST);
+
+        changed = call(engine, user("u1"), Method.PATCH, "total=gte.0", Map.of(STATUS, CLOSED), true);
+
+        assertThat(changed.status()).isEqualTo(200);
+        assertThat(list201(changed)).extracting(row -> row.get(ID)).containsExactlyInAnyOrder(ID_1, ID_2);
+        assertThat(stored(ID_1).getString(STATUS)).isEqualTo(CLOSED);
+        assertThat(stored(ID_2).getString(STATUS)).isEqualTo(CLOSED);
+        assertThat(stored(ID_3).getString(STATUS)).isEqualTo("open");
+        assertThat(stored(ID_4).getString(STATUS)).isEqualTo("$where");
+    }
+
+    @Test
+    void aPatchByFilterNeverReachesPastTheRowFilterOrFilterOnAHiddenField() {
+        QueryEngine engine = engine();
+
+        var theirs = call(engine, user("u1"), Method.PATCH, "owner=eq.u2", Map.of(STATUS, CLOSED), true);
+
+        assertThat(theirs.status()).isEqualTo(200);
+        assertThat(list201(theirs)).isEmpty();
+        assertThat(stored(ID_3).getString(STATUS)).isEqualTo("open");
+        var hidden = call(engine, user("u1"), Method.PATCH, HIDDEN_FILTER, Map.of(STATUS, CLOSED), true);
+        assertRefused(hidden, 400, BAD_REQUEST);
+        assertThat(hidden.body().toString()).contains(UNKNOWN_COLUMN).doesNotContain("s1");
+        assertRefused(call(engine, user("u1"), Method.PATCH, "or=(total.eq.1)", Map.of(STATUS, CLOSED), true), 400, BAD_REQUEST);
+    }
+
+    @Test
+    void aPatchByFilterWhoseResultFailsTheCheckForAnyDocumentChangesNone() {
+        QueryEngine engine = engine();
+
+        var response = call(engine, user("u1"), Method.PATCH, "total=gte.0", Map.of(STATUS, SHIPPED), true);
+
+        assertRefused(response, 403, "permission_check_failed");
+        assertThat(stored(ID_1).getString(STATUS)).isEqualTo("open");
+        assertThat(stored(ID_2).getString(STATUS)).isEqualTo(CLOSED);
+    }
+
+    @Test
+    void aPatchByFilterNeedsFieldsTheRoleMaySetAndTheGrant() {
+        QueryEngine engine = engine();
+
+        assertRefused(call(engine, user("u1"), Method.PATCH, "total=gte.0", Map.of(OWNER, "u2"), true), 400, BAD_REQUEST);
+        assertRefused(call(engine, user("u1"), Method.PATCH, "total=gte.0", Map.of(), true), 400, BAD_REQUEST);
+        assertRefused(call(engine, reader(), Method.PATCH, "total=gte.0", Map.of(TOTAL, 1), true), 403, DENIED);
+        assertRefused(call(engine, reader(), Method.DELETE, "total=gte.0", null, true), 403, DENIED);
+        assertThat(stored(ID_1).getString(OWNER)).isEqualTo("u1");
+    }
+
+    @Test
+    void aPatchByFilterWithoutRepresentationAnswers204AndNoMatchIsNotA404() {
+        QueryEngine engine = engine();
+
+        assertThat(call(engine, user("u1"), Method.PATCH, "total=gte.0", Map.of(TOTAL, 7), false).status()).isEqualTo(204);
+        assertThat(stored(ID_1).getInteger(TOTAL)).isEqualTo(7);
+        assertThat(call(engine, user("u1"), Method.PATCH, "total=gt.1000", Map.of(TOTAL, 7), false).status()).isEqualTo(204);
+    }
+
+    @Test
+    void aDeleteByFilterRemovesOnlyTheCallersOwnMatchingDocuments() {
+        QueryEngine engine = engine();
+
+        var removed = call(engine, user("u1"), Method.DELETE, "status=eq.open", null, true);
+
+        assertThat(removed.status()).isEqualTo(200);
+        assertThat(list201(removed)).extracting(row -> row.get(ID)).containsExactly(ID_1);
+        assertThat(stored(ID_1)).isNull();
+        assertThat(stored(ID_2)).isNotNull();
+        assertThat(call(engine, user("u1"), Method.DELETE, "owner=eq.u2", null, true).body()).isEqualTo(List.of());
+        assertThat(stored(ID_3)).isNotNull();
+        assertThat(call(engine, user("u1"), Method.DELETE, "total=gte.0", null, false).status()).isEqualTo(204);
+        assertThat(stored(ID_2)).isNull();
+        assertThat(count()).isEqualTo(3);
+    }
+
+    @Test
+    void aWriteByFilterThatReachesMoreThanTheCapChangesNothing() {
+        seedMany(1001);
+
+        var patched = call(bulkEngine, user("u1"), Method.PATCH, "total=gte.0", Map.of(STATUS, CLOSED), false);
+        var deleted = call(bulkEngine, user("u1"), Method.DELETE, "total=gte.0", null, false);
+
+        assertRefused(patched, 400, BAD_REQUEST);
+        assertThat(patched.body().toString()).contains("1000");
+        assertRefused(deleted, 400, BAD_REQUEST);
+        assertThat(count()).isEqualTo(1001);
+        assertThat(call(bulkEngine, user("u1"), Method.DELETE, "total=lt.1000", null, false).status()).isEqualTo(204);
+        assertThat(count()).isEqualTo(1);
+    }
+
+    @Test
+    void aWriteByFilterThatWouldReturnMoreRowsThanAReadMayIsRefusedBeforeItWrites() {
+        seedMany(40);
+
+        var patched = call(bulkEngine, user("u1"), Method.PATCH, "total=gte.0", Map.of(STATUS, CLOSED), true);
+        var deleted = call(bulkEngine, user("u1"), Method.DELETE, "total=gte.0", null, true);
+
+        assertRefused(patched, 400, BAD_REQUEST);
+        assertRefused(deleted, 400, BAD_REQUEST);
+        assertThat(count()).isEqualTo(40);
+        assertThat(call(bulkEngine, user("u1"), Method.PATCH, "total=gte.0", Map.of(STATUS, CLOSED), false).status()).isEqualTo(204);
+        assertThat(call(bulkEngine, user("u1"), Method.DELETE, "total=lt.30", null, true).status()).isEqualTo(200);
+        assertThat(count()).isEqualTo(10);
+    }
+
+    // OpenAPI
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> map(Object value) {
+        return (Map<String, Object>) value;
+    }
+
+    private Map<String, Object> paths(QueryEngine engine, UserContext who) {
+        return map(engine.openApi(who).get("paths"));
+    }
+
+    private static Map<String, Object> properties(Map<String, Object> spec, String schema) {
+        return map(map(map(map(spec.get("components")).get("schemas")).get(schema)).get("properties"));
+    }
+
+    @Test
+    void theOpenApiDescribesTheCollectionWithItsFieldsAndOnlyTheMethodsTheRoleHolds() {
+        QueryEngine engine = engine();
+
+        Map<String, Object> spec = engine.openApi(user("u1"));
+
+        assertThat(spec).containsEntry("openapi", "3.0.3");
+        assertThat(map(spec.get("paths"))).containsOnlyKeys("/orders");
+        assertThat(map(map(spec.get("paths")).get("/orders"))).containsOnlyKeys("get", "post", "patch", "delete");
+        assertThat(properties(spec, "Orders")).containsOnlyKeys(ID, OWNER, STATUS, TOTAL);
+        assertThat(map(properties(spec, "Orders").get(TOTAL))).containsEntry("type", "integer");
+        assertThat(map(properties(spec, "Orders").get(OWNER))).containsEntry("type", "string");
+    }
+
+    @Test
+    void theOpenApiOfAReaderHasGetOnlyAndOfAnInsertOnlyRoleHasPostOnlyTypedByWhatItMaySet() {
+        QueryEngine engine = engine();
+
+        Map<String, Object> reading = engine.openApi(reader());
+        Map<String, Object> dropping = engine.openApi(WriteDocuments.caller(DROPBOX, "d1"));
+
+        assertThat(map(map(reading.get("paths")).get("/orders"))).containsOnlyKeys("get");
+        assertThat(properties(reading, "Orders")).containsKeys("paid", "placedAt");
+        assertThat(map(map(dropping.get("paths")).get("/orders"))).containsOnlyKeys("post");
+        assertThat(properties(dropping, "Orders")).containsOnlyKeys(STATUS, TOTAL);
+    }
+
+    @Test
+    void theOpenApiDoesNotLeakACollectionOrAFieldTheCallerCannotReach() {
+        QueryEngine engine = engine();
+
+        assertThat(paths(engine, WriteDocuments.caller("anon", null))).isEmpty();
+        assertThat(paths(engine, WriteDocuments.caller("stranger", "u1"))).isEmpty();
+        String spec = String.valueOf(engine.openApi(user("u1")));
+        assertThat(spec).doesNotContain(SECRET).doesNotContain("placedAt");
+        assertThat(String.valueOf(engine.openApi(WriteDocuments.caller("anon", null)))).doesNotContain("Orders").doesNotContain(ORDERS);
+        assertThat(properties(engine.openApi(service()), "Orders")).containsKeys(SECRET, "paid", "placedAt");
+    }
+
+    @Test
+    void theOpenApiDocumentsFiltersBulkBodiesAndTheRowCap() {
+        QueryEngine engine = engine();
+
+        Map<String, Object> item = map(map(engine.openApi(user("u1")).get("paths")).get("/orders"));
+        String text = String.valueOf(item);
+
+        assertThat(text).contains("maxItems=1000").contains("At least one filter is required").contains("status").contains("total");
+        assertThat(String.valueOf(map(item.get("patch")).get("parameters"))).contains("name=total");
+        assertThat(String.valueOf(map(item.get("get")).get("parameters"))).contains("name=limit");
     }
 }

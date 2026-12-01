@@ -4,6 +4,8 @@ import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.security.PermissionErrors;
 import io.github.excalibase.spi.DocumentRestRequest;
 import io.github.excalibase.spi.DocumentRestResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -18,6 +20,9 @@ import java.util.Optional;
  */
 final class MongoRest {
 
+    private static final Logger log = LoggerFactory.getLogger(MongoRest.class);
+    /** Documents one bulk insert, or one change or removal by filter, may carry or reach; the SQL REST surfaces cap bulk the same. */
+    static final int MAX_BULK_ROWS = 1000;
     private static final String BAD_REQUEST = "bad_request";
     private static final String NOT_FOUND = "not_found";
     private static final String DENIED = "permission_denied";
@@ -34,6 +39,22 @@ final class MongoRest {
     private final RestFilters filters;
     private final MaskViews views;
     private final Executor executor;
+    private final BulkWrites bulk;
+    private final int maxRows;
+
+    /** Writes many documents at once, as the caller, under the same grants and checks as a write of one. */
+    interface BulkWrites {
+        /** @return the ids stored, in the order sent */
+        List<String> insertMany(CollectionDef def, UserContext caller, List<Map<String, Object>> inputs);
+
+        /** @return the ids changed */
+        List<String> updateWhere(CollectionDef def, MaskView view, UserContext caller, Map<String, Object> where,
+                                 Map<String, Object> input, int cap);
+
+        /** @return the documents removed, as the caller's select permission shows them */
+        List<Map<String, Object>> deleteWhere(CollectionDef def, MaskView view, UserContext caller, Map<String, Object> where,
+                                              int cap);
+    }
 
     /** Runs one GraphQL request as the caller: the engine itself. */
     @FunctionalInterface
@@ -47,11 +68,14 @@ final class MongoRest {
         MaskView of(UserContext caller);
     }
 
-    MongoRest(Catalog catalog, MongoCapabilities capabilities, MaskViews views, Executor executor) {
+    MongoRest(Catalog catalog, MongoCapabilities capabilities, MaskViews views, Executor executor, BulkWrites bulk,
+              int maxRows) {
         this.catalog = catalog;
         this.filters = new RestFilters(capabilities);
         this.views = views;
         this.executor = executor;
+        this.bulk = bulk;
+        this.maxRows = maxRows;
     }
 
     DocumentRestResponse handle(DocumentRestRequest request, UserContext caller) {
@@ -69,8 +93,13 @@ final class MongoRest {
                 case PATCH -> access.update().isPresent() ? change(def, view, request, caller, true) : denied();
                 case DELETE -> access.delete().isPresent() ? change(def, view, request, caller, false) : denied();
             };
+        } catch (PermissionCheckException e) {
+            return failure(403, PermissionCheckException.CODE, e.getMessage());
         } catch (RequestException e) {
             return failure(400, BAD_REQUEST, e.getMessage());
+        } catch (RuntimeException e) {
+            log.error("MongoDB REST request failed", e);
+            return failure(500, INTERNAL, INTERNAL_MESSAGE);
         }
     }
 
@@ -89,6 +118,9 @@ final class MongoRest {
     }
 
     private DocumentRestResponse create(CollectionDef def, MaskView view, DocumentRestRequest request, UserContext caller) {
+        if (request.body() instanceof List<?> documents) {
+            return createMany(def, view, request, caller, documents);
+        }
         Map<String, Object> input = document(request.body());
         WriteGrant grant = view.access(def).insert().orElseThrow();
         settable(input, grant);
@@ -102,9 +134,74 @@ final class MongoRest {
         return answer(result, field, CREATED, request.representation() && readable, CREATED);
     }
 
+    private DocumentRestResponse createMany(CollectionDef def, MaskView view, DocumentRestRequest request, UserContext caller,
+                                            List<?> documents) {
+        if (documents.isEmpty()) {
+            throw new RequestException("Empty bulk insert");
+        }
+        if (documents.size() > MAX_BULK_ROWS) {
+            throw new RequestException("Bulk insert exceeds maximum of " + MAX_BULK_ROWS);
+        }
+        WriteGrant grant = view.access(def).insert().orElseThrow();
+        List<Map<String, Object>> inputs = new ArrayList<>();
+        for (Object entry : documents) {
+            if (!(entry instanceof Map<?, ?>)) {
+                throw new RequestException("Body must be a JSON object or an array of objects");
+            }
+            Map<String, Object> input = document(entry);
+            settable(input, grant);
+            inputs.add(input);
+        }
+        boolean represent = request.representation() && view.access(def).read();
+        refuseTooManyToReturn(represent, inputs.size());
+        List<String> ids = bulk.insertMany(def, caller, inputs);
+        return represent ? stored(def, view, ids, caller, CREATED) : new DocumentRestResponse(CREATED, null);
+    }
+
+    /** A written set is returned like a read, so it may not be larger than a read may be. */
+    private void refuseTooManyToReturn(boolean represent, int rows) {
+        if (represent && rows > maxRows) {
+            throw new RequestException("return=representation returns at most " + maxRows
+                    + " documents: send fewer or leave the preference out");
+        }
+    }
+
+    /** The documents with these ids as the caller's select permission shows them. */
+    private DocumentRestResponse stored(CollectionDef def, MaskView view, List<String> ids, UserContext caller, int status) {
+        if (ids.isEmpty()) {
+            return new DocumentRestResponse(status, List.of());
+        }
+        String type = GraphqlSchemas.typeName(def);
+        String query = "query($where: " + type + "Where, $limit: Int) { " + def.name() + "(where: $where, limit: $limit) { "
+                + selection(def, view) + " } }";
+        Map<String, Object> variables = Map.of("where", Map.of(ID, Map.of("in", ids)), "limit", ids.size());
+        return answer(executor.run(query, variables, caller), def.name(), status, true, status);
+    }
+
+    private DocumentRestResponse changeWhere(CollectionDef def, MaskView view, DocumentRestRequest request, UserContext caller,
+                                             boolean update) {
+        Map<String, Object> where = filters.writeFilter(def, view, request.params());
+        boolean represent = request.representation();
+        int cap = represent ? Math.min(MAX_BULK_ROWS, maxRows) : MAX_BULK_ROWS;
+        if (update) {
+            Map<String, Object> input = document(request.body());
+            settable(input, view.access(def).update().orElseThrow());
+            if (input.isEmpty()) {
+                throw new RequestException("Send the fields to change as a JSON object");
+            }
+            List<String> ids = bulk.updateWhere(def, view, caller, where, input, cap);
+            return represent ? stored(def, view, ids, caller, 200) : new DocumentRestResponse(204, null);
+        }
+        List<Map<String, Object>> removed = bulk.deleteWhere(def, view, caller, where, cap);
+        return represent ? new DocumentRestResponse(200, removed) : new DocumentRestResponse(204, null);
+    }
+
     private DocumentRestResponse change(CollectionDef def, MaskView view, DocumentRestRequest request, UserContext caller,
                                         boolean update) {
-        String id = filters.idOnly(request.params());
+        if (!filters.isIdOnly(request.params())) {
+            return changeWhere(def, view, request, caller, update);
+        }
+        String id = filters.idOf(request.params());
         Map<String, Object> variables = new LinkedHashMap<>();
         variables.put(ID, id);
         String type = GraphqlSchemas.typeName(def);

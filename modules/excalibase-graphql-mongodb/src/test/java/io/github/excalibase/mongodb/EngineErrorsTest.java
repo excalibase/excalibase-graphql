@@ -29,6 +29,9 @@ class EngineErrorsTest {
             @Override public void insertOne(String collection, Document document) {
                 // reads only
             }
+            @Override public void insertMany(String collection, List<Document> documents) {
+                // reads only
+            }
             @Override public long updateOne(String collection, Document filter, Document set) {
                 return 0;
             }
@@ -48,6 +51,9 @@ class EngineErrorsTest {
                 throw new MongoException("connect to 10.1.2.3:27017 as admin failed");
             }
             @Override public void insertOne(String collection, Document document) {
+                // reads only
+            }
+            @Override public void insertMany(String collection, List<Document> documents) {
                 // reads only
             }
             @Override public long updateOne(String collection, Document filter, Document set) {

@@ -15,6 +15,9 @@ final class PipelineCompiler {
     /** Skipping still reads every skipped document, so a deep offset is a cost the caller does not get to set. */
     static final int MAX_OFFSET = 100_000;
 
+    private static final String LIMIT = "$limit";
+    private static final String PROJECT = "$project";
+
     private PipelineCompiler() {}
 
     static List<Document> list(CollectionDef collection, Cond security, ListQuery query, Projection projection,
@@ -34,8 +37,19 @@ final class PipelineCompiler {
         if (offset > 0) {
             stages.add(new Document("$skip", (long) offset));
         }
-        stages.add(new Document("$limit", (long) limit));
-        stages.add(new Document("$project", project(projection)));
+        stages.add(new Document(LIMIT, (long) limit));
+        stages.add(new Document(PROJECT, project(projection)));
+        return stages;
+    }
+
+    /** The documents a filter write would reach, the caller's own filter first; one more than {@code limit} shows overflow. */
+    static List<Document> matching(Cond security, Cond filter, Projection projection, int limit) {
+        List<Document> stages = new ArrayList<>();
+        stages.add(match(security));
+        stages.add(match(filter));
+        stages.add(new Document("$sort", new Document(CollectionDef.MONGO_ID, 1)));
+        stages.add(new Document(LIMIT, (long) limit));
+        stages.add(new Document(PROJECT, project(projection)));
         return stages;
     }
 
@@ -44,8 +58,8 @@ final class PipelineCompiler {
         List<Document> stages = new ArrayList<>();
         stages.add(match(security));
         stages.add(new Document("$match", new Document(CollectionDef.MONGO_ID, new Document("$eq", stored))));
-        stages.add(new Document("$limit", 1L));
-        stages.add(new Document("$project", project(projection)));
+        stages.add(new Document(LIMIT, 1L));
+        stages.add(new Document(PROJECT, project(projection)));
         return stages;
     }
 

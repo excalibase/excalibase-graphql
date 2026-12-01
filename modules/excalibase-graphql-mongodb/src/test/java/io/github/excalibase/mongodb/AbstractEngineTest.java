@@ -68,7 +68,7 @@ abstract class AbstractEngineTest {
         return engineWith(orders(), rules);
     }
 
-    private QueryEngine engineWith(List<Document> documents, Map<String, Object> rules) {
+    QueryEngine engineWith(List<Document> documents, Map<String, Object> rules) {
         backend().seed(database(), "orders", documents);
         Map<String, Object> settings = new HashMap<>();
         settings.put("uri", backend().uri());

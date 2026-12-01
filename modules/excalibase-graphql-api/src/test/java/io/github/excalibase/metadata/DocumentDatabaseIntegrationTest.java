@@ -213,11 +213,11 @@ class DocumentDatabaseIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    void theRestDescriptionIsRefusedAsNotServedYetAndReturnsNoDocuments() {
+    void theRestDescriptionIsServedAndHoldsNoDocuments() {
         HttpAnswer answer = http.get("/" + PROJECT + "/api/v1", "Authorization", "Bearer " + token("carol", "reader"),
                 "Accept", "application/openapi+json");
 
-        assertThat(answer.status()).isEqualTo(501);
-        assertThat(answer.body()).contains("surface_not_served").doesNotContain("alice");
+        assertThat(answer.status()).isEqualTo(200);
+        assertThat(answer.body()).contains("\"openapi\"").doesNotContain("surface_not_served").doesNotContain("alice");
     }
 }

@@ -23,9 +23,12 @@ import java.util.Map;
 
 import static io.github.excalibase.support.Expect.jsonPath;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.anEmptyMap;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 
 /**
  * REST on a standalone engine started with {@code APP_DATABASE_TYPE=mongodb}: the same permission file decides what each
@@ -238,13 +241,55 @@ class DocumentRestIntegrationTest extends EngineIntegrationTest {
         get(dave, "").expect(jsonPath("$", hasSize(0)));
     }
 
-    @Test
-    void theOpenApiDescriptionIsStillNotServedForDocuments() {
-        HttpAnswer answer = http.get("/" + PROJECT + "/api/v1", AUTHORIZATION, BEARER + token(CAROL, READER),
-                "Accept", "application/openapi+json");
+    private HttpAnswer openApi(String token) {
+        return http.get("/" + PROJECT + "/api/v1", AUTHORIZATION, BEARER + token, "Accept", "application/openapi+json");
+    }
 
-        assertThat(answer.status()).isEqualTo(501);
-        assertThat(answer.body()).contains("surface_not_served").doesNotContain(ALICE);
+    @Test
+    void theOpenApiDescribesOnlyWhatTheCallerMayReach() {
+        HttpAnswer reader = openApi(token(CAROL, READER));
+        HttpAnswer user = openApi(token(ALICE, "user"));
+        HttpAnswer stranger = openApi(token(ALICE, "stranger"));
+
+        assertThat(reader.status()).isEqualTo(200);
+        reader.expect(jsonPath("$.paths['/orders'].get", notNullValue()))
+                .expect(jsonPath("$.paths['/orders'].post", nullValue()))
+                .expect(jsonPath("$.components.schemas.Orders.properties.paid", notNullValue()));
+        assertThat(reader.body()).doesNotContain(SECRET);
+        user.expect(jsonPath("$.paths['/orders'].patch", notNullValue()))
+                .expect(jsonPath("$.paths['/orders'].delete", notNullValue()))
+                .expect(jsonPath("$.components.schemas.Orders.properties.paid", nullValue()));
+        assertThat(user.body()).doesNotContain(SECRET).doesNotContain("paid");
+        assertThat(stranger.status()).isEqualTo(200);
+        stranger.expect(jsonPath("$.paths", anEmptyMap()));
+        assertThat(stranger.body()).doesNotContain("orders");
+    }
+
+    @Test
+    void bulkAndFilterWritesOverRestFollowThePermissionsAndTheCaps() {
+        String erin = token("erin", "user");
+        String[] withRepresentation = headers(erin, PREFER, "return=representation");
+        List<Map<String, Object>> three = List.of(Map.of(TOTAL, 1), Map.of(TOTAL, 2), Map.of(TOTAL, 3));
+
+        HttpAnswer created = http.postJson(PATH, three, withRepresentation);
+        assertThat(created.status()).isEqualTo(201);
+        created.expect(jsonPath("$", hasSize(3))).expect(jsonPath("$[*].owner", containsInAnyOrder("erin", "erin", "erin")));
+        assertThat(http.postJson(PATH, List.of(Map.of(TOTAL, 1), Map.of(OWNER, ALICE)), headers(erin)).status()).isEqualTo(400);
+        assertThat(http.postJson(PATH, List.of(), headers(erin)).status()).isEqualTo(400);
+        assertThat(http.postJson(PATH, three, headers(token(CAROL, READER))).status()).isEqualTo(403);
+
+        assertThat(http.patchJson(PATH, Map.of(TOTAL, 7), headers(erin)).status()).isEqualTo(400);
+        assertThat(http.delete(PATH, headers(erin)).status()).isEqualTo(400);
+        HttpAnswer patched = http.patchJson(PATH + "?total=gte.2", Map.of(TOTAL, 7), withRepresentation);
+        assertThat(patched.status()).isEqualTo(200);
+        patched.expect(jsonPath("$", hasSize(2))).expect(jsonPath("$[*].total", containsInAnyOrder(7, 7)));
+        assertThat(http.patchJson(PATH + "?total=gte.0", Map.of(TOTAL, 5000), headers(erin)).status()).isEqualTo(403);
+        HttpAnswer removed = http.delete(PATH + "?total=gte.7", withRepresentation);
+        assertThat(removed.status()).isEqualTo(200);
+        removed.expect(jsonPath("$", hasSize(2)));
+        assertThat(http.delete(PATH + "?total=gte.0", headers(erin)).status()).isEqualTo(204);
+        get(erin, "").expect(jsonPath("$", hasSize(0)));
+        get(token(ALICE, "user"), "").expect(jsonPath("$", hasSize(2)));
     }
 
     @Test

@@ -116,6 +116,21 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
      */
     @Override
     public DocumentRestResponse handle(String project, DocumentRestRequest request, Principal principal) {
+        return answer(project, principal, (engine, caller) -> engine.rest(request, caller));
+    }
+
+    /** The OpenAPI document of what {@code principal} may reach, from the same engine and the same caller as REST. */
+    @Override
+    public DocumentRestResponse openApi(String project, Principal principal) {
+        return answer(project, principal, (engine, caller) -> new DocumentRestResponse(200, engine.openApi(caller)));
+    }
+
+    @FunctionalInterface
+    private interface RestCall {
+        DocumentRestResponse run(QueryEngine engine, RequestCaller caller);
+    }
+
+    private DocumentRestResponse answer(String project, Principal principal, RestCall call) {
         if (!projectId.equals(project)) {
             return new DocumentRestResponse(404, PermissionErrors.restBody("project_not_found", "Project not found"));
         }
@@ -126,7 +141,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
             log.error("document_permissions_refused: {}", refused.getMessage());
             return new DocumentRestResponse(503, PermissionErrors.restBody(PermissionsUnavailableException.CODE, "Permissions unavailable"));
         }
-        return engine.rest(request, new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId));
+        return call.run(engine, new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId));
     }
 
     /** Whether the database answers now; false when no engine could be built yet (permissions not loaded, a refused rule). */

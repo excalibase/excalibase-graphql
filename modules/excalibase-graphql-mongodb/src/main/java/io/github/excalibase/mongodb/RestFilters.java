@@ -36,6 +36,29 @@ final class RestFilters {
     }
 
     ListArguments list(CollectionDef def, MaskView view, Map<String, List<String>> params) {
+        return new ListArguments(filtersOf(def, view, params), order(def, view, single(params, ORDER)),
+                paging(LIMIT, single(params, LIMIT)), paging(OFFSET, single(params, OFFSET)),
+                select(def, view, single(params, SELECT)));
+    }
+
+    /**
+     * The filters of an update or delete: at least one, and nothing else. Paging and selection mean nothing to a
+     * write, so they are refused rather than ignored.
+     */
+    Map<String, Object> writeFilter(CollectionDef def, MaskView view, Map<String, List<String>> params) {
+        Map<String, Object> where = filtersOf(def, view, params);
+        if (where.isEmpty()) {
+            throw new RequestException("At least one filter is required");
+        }
+        for (String name : PAGING) {
+            if (params.containsKey(name)) {
+                throw new RequestException("\"" + name + "\" does not apply to a change or a removal: send filters only");
+            }
+        }
+        return where;
+    }
+
+    private Map<String, Object> filtersOf(CollectionDef def, MaskView view, Map<String, List<String>> params) {
         Map<String, Object> where = new LinkedHashMap<>();
         for (Map.Entry<String, List<String>> param : params.entrySet()) {
             if (PAGING.contains(param.getKey())) {
@@ -46,17 +69,18 @@ final class RestFilters {
             }
             filter(def, view, param.getKey(), param.getValue(), where);
         }
-        return new ListArguments(where, order(def, view, single(params, ORDER)), paging(LIMIT, single(params, LIMIT)),
-                paging(OFFSET, single(params, OFFSET)), select(def, view, single(params, SELECT)));
+        return where;
     }
 
-    /** The one id of an update or delete: {@code id=eq.<id>} and no other parameter. */
-    String idOnly(Map<String, List<String>> params) {
+    /** The id of a call that {@link #isIdOnly names one document}. */
+    String idOf(Map<String, List<String>> params) {
+        return params.get(CollectionDef.ID_FIELD).getFirst().substring("eq.".length());
+    }
+
+    /** Whether the call names one document by {@code id=eq.<id>} and nothing else: it keeps the not-found answer. */
+    boolean isIdOnly(Map<String, List<String>> params) {
         List<String> ids = params.get(CollectionDef.ID_FIELD);
-        if (params.size() != 1 || ids == null || ids.size() != 1 || !ids.getFirst().startsWith("eq.")) {
-            throw new RequestException("A document is changed or removed by its id alone: send id=eq.<id> and no other parameter");
-        }
-        return ids.getFirst().substring("eq.".length());
+        return params.size() == 1 && ids != null && ids.size() == 1 && ids.getFirst().startsWith("eq.");
     }
 
     private void filter(CollectionDef def, MaskView view, String column, List<String> values, Map<String, Object> where) {
