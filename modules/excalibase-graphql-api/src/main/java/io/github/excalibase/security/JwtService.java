@@ -16,6 +16,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.LongSupplier;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -38,7 +39,7 @@ public class JwtService {
     /** A failed fetch, and a token naming a key we do not hold, wait this long before reaching the auth service again. */
     private static final Duration JWKS_MIN_RETRY = Duration.ofSeconds(10);
     /** Held keys are trusted this long without a successful fetch; past it every token is refused (EXC-17). */
-    private static final Duration KEYS_MAX_STALE = Duration.ofMinutes(5);
+    static final Duration KEYS_MAX_STALE = Duration.ofMinutes(5);
 
     // JWKS mode
     private final String jwksUrl;
@@ -92,12 +93,17 @@ public class JwtService {
      * this gap, which is why the production TTL (30 s) already exceeds the default gap (10 s).
      */
     public JwtService(String jwksUrl, Duration ttl, Duration minRetry) {
+        this(jwksUrl, ttl, minRetry, System::currentTimeMillis);
+    }
+
+    /** As above, with the clock the key cache reads, so a test can age the keys past {@link #KEYS_MAX_STALE}. */
+    JwtService(String jwksUrl, Duration ttl, Duration minRetry, LongSupplier millisClock) {
         this.jwksUrl = jwksUrl;
         this.hmacSecret = null;
 
         try {
             this.keys = new JwksKeys(() -> JwksKeys.fetchEcKeys(jwksUrl), ttl, minRetry,
-                    System::currentTimeMillis, JwksKeys.fetchEcKeys(jwksUrl), KEYS_MAX_STALE);
+                    millisClock, JwksKeys.fetchEcKeys(jwksUrl), KEYS_MAX_STALE);
             log.info("jwt_keys_loaded jwks_url={}", jwksUrl);
         } catch (Exception e) {
             throw new IllegalStateException("Cannot start with jwt-enabled=true — failed to load JWKS from: " + jwksUrl, e);

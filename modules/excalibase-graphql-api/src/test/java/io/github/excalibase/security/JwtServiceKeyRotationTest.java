@@ -146,4 +146,22 @@ class JwtServiceKeyRotationTest {
         assertThatThrownBy(() -> service.verify(signedByAStrangerUnderAPublishedKid)).isInstanceOf(JwtVerificationException.class);
         assertThatThrownBy(() -> service.verify(signedByAStrangerUnderAGhostKid)).isInstanceOf(JwtVerificationException.class);
     }
+
+    /** Pinned through the service itself: keys the engine cannot refresh for the bound are refused, every token. */
+    @Test
+    void everyTokenIsRefusedOnceTheKeysPassTheBoundWithAuthUnreachable() throws Exception {
+        long[] now = {0};
+        String url = "http://127.0.0.1:" + jwksServer.getAddress().getPort() + "/.well-known/jwks.json";
+        JwtService service = new JwtService(url, JWKS_TTL, Duration.ofMillis(200), () -> now[0]).requireAudience(false, null);
+        String fromOldKey = token(oldKey);
+        assertThat(service.verify(fromOldKey).userId()).isEqualTo(USER_ID);
+        jwksServer.stop(0);
+
+        now[0] = JwtService.KEYS_MAX_STALE.toMillis() - 1_000;
+        assertThat(service.verify(fromOldKey).userId()).as("inside the bound the held keys verify").isEqualTo(USER_ID);
+
+        now[0] = JwtService.KEYS_MAX_STALE.toMillis() + 1;
+        ThrowingCallable verifyOldKey = () -> service.verify(fromOldKey);
+        assertThatThrownBy(verifyOldKey).isInstanceOf(JwtVerificationException.class);
+    }
 }
