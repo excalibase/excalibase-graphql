@@ -65,7 +65,7 @@ class GraphqlControllerDocumentTest {
             }
             @Override public void evict(String projectId) { /* nothing is cached */ }
         };
-        engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30, PROJECT, permissions);
+        engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30, PROJECT, permissions, "");
         GraphQLObservabilityInstrumentation observability = mock(GraphQLObservabilityInstrumentation.class);
         when(observability.observe(any(), any(), any())).thenAnswer(call -> ((Supplier<?>) call.getArgument(2)).get());
         controller = new GraphqlController(schemaManager, executor, observability, null,

@@ -34,8 +34,24 @@ final class GraphqlSchemas {
     static final String QUERY = "Query";
     static final String MUTATION = "Mutation";
     static final String SORT_DIRECTION = "SortDirection";
-    private static final Set<String> RESERVED = Set.of(QUERY, SORT_DIRECTION, "String", "Int", "Float", "Boolean", "ID",
+    static final String SUBSCRIPTION = "Subscription";
+    static final String CHANGES_SUFFIX = "Changes";
+    private static final String CHANGE_EVENT_TYPE = "ChangeEvent";
+    private static final Set<String> RESERVED = Set.of(QUERY, SORT_DIRECTION, SUBSCRIPTION, CHANGE_EVENT_TYPE, "String", "Int", "Float", "Boolean", "ID",
             "Long", MUTATION, "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter");
+
+    /** What a {@code <collection>Changes} subscription delivers over the websocket, the shape the SQL engines serve. */
+    private static final GraphQLObjectType CHANGE_EVENT = GraphQLObjectType.newObject().name(CHANGE_EVENT_TYPE)
+            .field(GraphQLFieldDefinition.newFieldDefinition().name("operation").type(Scalars.GraphQLString))
+            .field(GraphQLFieldDefinition.newFieldDefinition().name("table").type(Scalars.GraphQLString))
+            .field(GraphQLFieldDefinition.newFieldDefinition().name("data").type(ExtendedScalars.Json))
+            .field(GraphQLFieldDefinition.newFieldDefinition().name("timestamp").type(Scalars.GraphQLString))
+            .build();
+
+    /** The schema shows subscriptions for introspection and codegen; they are served over the websocket only. */
+    private static final DataFetcher<Object> WEBSOCKET_ONLY = env -> {
+        throw new RequestException("Subscriptions are served over the websocket (/{projectId}/graphql, graphql-transport-ws)");
+    };
 
     /** The engine fills a relation under the key the request asked it as, so two aliases of one relation keep their own fields. */
     private static final DataFetcher<Object> BY_RESULT_KEY = env -> ((Map<?, ?>) env.getSource()).get(env.getField().getResultKey());
@@ -99,6 +115,7 @@ final class GraphqlSchemas {
         GraphQLCodeRegistry.Builder registry = GraphQLCodeRegistry.newCodeRegistry();
         GraphQLObjectType.Builder query = GraphQLObjectType.newObject().name(QUERY);
         GraphQLObjectType.Builder mutation = GraphQLObjectType.newObject().name(MUTATION);
+        GraphQLObjectType.Builder subscription = GraphQLObjectType.newObject().name(SUBSCRIPTION);
         SharedTypes shared = new SharedTypes(new EnumMap<>(FieldKind.class),
                 GraphQLEnumType.newEnum().name(SORT_DIRECTION).value("ASC").value("DESC").build());
         boolean anyQuery = false;
@@ -109,6 +126,7 @@ final class GraphqlSchemas {
             GraphQLObjectType object = access.read() ? objectType(def, view, registry) : null;
             if (access.read()) {
                 addReads(def, view, object, shared, query, registry, fetchers);
+                addChanges(def, subscription, registry);
                 anyQuery = true;
             }
             anyMutation |= addWrites(def, view, object, mutation, registry, fetchers);
@@ -122,6 +140,9 @@ final class GraphqlSchemas {
         GraphQLSchema.Builder schema = GraphQLSchema.newSchema().query(query.build());
         if (anyMutation) {
             schema.mutation(mutation.build());
+        }
+        if (anyQuery) {
+            schema.subscription(subscription.build());
         }
         return schema.codeRegistry(registry.build()).build();
     }
@@ -140,6 +161,12 @@ final class GraphqlSchemas {
                 .argument(GraphQLArgument.newArgument().name("id").type(GraphQLNonNull.nonNull(Scalars.GraphQLID))));
         registry.dataFetcher(FieldCoordinates.coordinates(QUERY, def.name()), fetchers.list());
         registry.dataFetcher(FieldCoordinates.coordinates(QUERY, byIdField(def)), fetchers.byId());
+    }
+
+    private static void addChanges(CollectionDef def, GraphQLObjectType.Builder subscription, GraphQLCodeRegistry.Builder registry) {
+        String field = def.name() + CHANGES_SUFFIX;
+        subscription.field(GraphQLFieldDefinition.newFieldDefinition().name(field).type(CHANGE_EVENT));
+        registry.dataFetcher(FieldCoordinates.coordinates(SUBSCRIPTION, field), WEBSOCKET_ONLY);
     }
 
     /**

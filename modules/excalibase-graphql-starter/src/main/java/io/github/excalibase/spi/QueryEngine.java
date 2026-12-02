@@ -1,10 +1,12 @@
 package io.github.excalibase.spi;
 
+import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.schema.SurfaceNotServedException;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Answers a GraphQL request for a database the core does not speak SQL to. The engine owns its whole
@@ -45,6 +47,16 @@ public interface QueryEngine extends AutoCloseable {
     /** The collections this engine serves, with their declared fields: what the console lists. An engine with none says so. */
     default List<DocumentCollection> collections() {
         return List.of();
+    }
+
+    /**
+     * What {@code caller} may receive of the changes to one collection: each image judged by the rule a read applies,
+     * with the fields a read shows. Empty when the caller may not read the collection, or there is no such collection.
+     *
+     * @throws SurfaceNotServedException the engine serves no realtime
+     */
+    default Optional<ChangeFilter> changes(String collection, UserContext caller) {
+        throw new SurfaceNotServedException("Realtime is not served for this database yet");
     }
 
     @Override

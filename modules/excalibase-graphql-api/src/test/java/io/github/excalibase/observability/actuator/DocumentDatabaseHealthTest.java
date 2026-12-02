@@ -28,7 +28,7 @@ class DocumentDatabaseHealthTest {
             @Override public void evict(String projectId) { /* nothing is cached */ }
         };
         try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                "p1", permissions)) {
+                "p1", permissions, "")) {
             DatabaseHealth health = new DatabaseHealth(mock(DataSource.class), true, engines);
             CountingProvider.HEALTHY.set(true);
             assertThat(health.status()).isEqualTo(HealthStatus.UP);

@@ -13,6 +13,7 @@ import graphql.execution.instrumentation.ChainedInstrumentation;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
+import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.spi.DocumentCollection;
@@ -114,6 +115,19 @@ final class MongoQueryEngine implements QueryEngine {
     @Override
     public Map<String, Object> openApi(UserContext caller) {
         return openApi.describe(MaskView.of(catalog, columns, rows, writes, caller));
+    }
+
+    @Override
+    public Optional<ChangeFilter> changes(String collection, UserContext caller) {
+        Optional<CollectionDef> def = catalog.collection(collection);
+        if (def.isEmpty()) {
+            return Optional.empty();
+        }
+        MaskView view = MaskView.of(catalog, columns, rows, writes, caller);
+        if (!view.access(def.get()).read()) {
+            return Optional.empty();
+        }
+        return Optional.of(new DocumentChangeFilter(def.get(), caller, rows, view.selectable(def.get()), view.nulled(def.get())));
     }
 
     @Override
