@@ -13,7 +13,6 @@ import graphql.execution.instrumentation.ChainedInstrumentation;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
-import io.github.excalibase.permissions.ComparisonOperator;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.spi.DocumentCollection;
@@ -117,35 +116,9 @@ final class MongoQueryEngine implements QueryEngine {
         return openApi.describe(MaskView.of(catalog, columns, rows, writes, caller));
     }
 
-    private static final Map<Op, ComparisonOperator> RULE_OPERATORS = Map.of(
-            Op.EQ, ComparisonOperator.EQ, Op.NEQ, ComparisonOperator.NEQ, Op.GT, ComparisonOperator.GT,
-            Op.GTE, ComparisonOperator.GTE, Op.LT, ComparisonOperator.LT, Op.LTE, ComparisonOperator.LTE,
-            Op.IN, ComparisonOperator.IN, Op.NOT_IN, ComparisonOperator.NIN, Op.IS_NULL, ComparisonOperator.IS_NULL);
-
     @Override
     public List<DocumentCollection> collections() {
-        return catalog.all().stream().map(MongoQueryEngine::describe).toList();
-    }
-
-    private static DocumentCollection describe(CollectionDef def) {
-        List<DocumentCollection.Field> fields = new ArrayList<>();
-        fields.add(field(CollectionDef.ID_FIELD, def.idKind(), true));
-        def.fields().forEach((name, kind) -> fields.add(field(name, kind, false)));
-        return new DocumentCollection(def.name(), fields);
-    }
-
-    private static DocumentCollection.Field field(String name, FieldKind kind, boolean key) {
-        List<String> operators = MongoCapabilities.STANDARD.operators(kind).stream().sorted()
-                .map(operator -> RULE_OPERATORS.get(operator).jsonName()).toList();
-        return new DocumentCollection.Field(name, kind.consoleType(), key, operators, ruleInput(kind));
-    }
-
-    private static String ruleInput(FieldKind kind) {
-        return switch (kind) {
-            case INT, LONG, DOUBLE -> "number";
-            case BOOLEAN -> "boolean";
-            case STRING, OBJECT_ID, DATETIME -> "text";
-        };
+        return CollectionDescriptions.of(catalog);
     }
 
     @Override

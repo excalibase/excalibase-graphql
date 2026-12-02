@@ -20,7 +20,7 @@ final class DocumentSchemaView {
 
     static Map<String, Object> of(String database, List<DocumentCollection> collections) {
         Map<String, Object> view = new LinkedHashMap<>();
-        view.put(DATABASE_KEY, "document");
+        view.put(DATABASE_KEY, DOCUMENT_KEY);
         view.put("tables", collections.stream().sorted(Comparator.comparing(DocumentCollection::name))
                 .map(collection -> table(database, collection)).toList());
         view.put("functions", List.of());

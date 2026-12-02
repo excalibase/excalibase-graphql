@@ -13,6 +13,7 @@ import io.github.excalibase.permissions.SelectPermission;
 import io.github.excalibase.permissions.TablePermissions;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.UnknownProjectException;
+import io.github.excalibase.spi.DocumentCollection;
 import io.github.excalibase.spi.DocumentRestRequest;
 import io.github.excalibase.spi.DocumentRestResponse;
 import org.junit.jupiter.api.BeforeAll;
@@ -160,6 +161,17 @@ class DocumentEnginesTest {
 
         engines.close();
         assertThat(CountingProvider.OPEN.get() - openBefore).as("shutdown closes the last").isZero();
+    }
+
+    @Test
+    void theConsoleIsToldTheCollectionsOfTheProjectItServesAndNoOthers() {
+        AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
+        try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
+                PROJECT, serving(held))) {
+            assertThat(engines.database()).isEqualTo("app");
+            assertThat(engines.collections(PROJECT)).extracting(DocumentCollection::name).containsExactly("orders");
+            assertThatThrownBy(() -> engines.collections("other")).isInstanceOf(UnknownProjectException.class);
+        }
     }
 
     private static DocumentRestRequest listOrders() {
