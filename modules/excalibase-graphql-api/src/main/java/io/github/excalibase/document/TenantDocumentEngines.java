@@ -166,14 +166,12 @@ public final class TenantDocumentEngines implements AutoCloseable {
                 return held;
             }
             Entry made = new Entry(projectId, database, document.version(), build(projectId, database, document));
-            if (!stillCurrent(projectId, database, made)) {
-                return null;
-            }
+            // Published before the check: a release either finds it in current or lands first and fails the check.
             Entry replaced = current.put(projectId, made);
             if (replaced != null) {
                 retire(replaced);
             }
-            return made;
+            return stillCurrent(projectId, database, made) ? made : null;
         } finally {
             lock.unlock();
         }
@@ -185,12 +183,17 @@ public final class TenantDocumentEngines implements AutoCloseable {
                 return true;
             }
         } catch (RuntimeException gone) {
-            made.close();
+            discard(projectId, made);
             throw gone;
         }
-        made.close();
+        discard(projectId, made);
         log.info("tenant_document_engine_discarded tenant={}: the record changed while it was built", projectId);
         return false;
+    }
+
+    private void discard(String projectId, Entry made) {
+        current.remove(projectId, made);
+        made.close();
     }
 
     private QueryEngine build(String projectId, TenantDatabase database, PermissionSet document) {

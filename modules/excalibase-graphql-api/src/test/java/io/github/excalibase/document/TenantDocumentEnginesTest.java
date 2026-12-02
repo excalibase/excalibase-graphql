@@ -264,6 +264,33 @@ class TenantDocumentEnginesTest {
     }
 
     @Test
+    void aSuspensionWhileTheBuiltEngineIsPublished_closesIt() {
+        TenantDatabase record = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(record).thenAnswer(invocation -> {
+            releases.accept(new DocumentRelease(PROJECT_A, record.document(), true));
+            return record;
+        });
+
+        QueryEngine served = engines.engineFor(PROJECT_A);
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> verify(served).close());
+    }
+
+    @Test
+    void aProjectGoneWhileBuilding_neverLeavesTheClosedEngineToBeServed() {
+        TenantDatabase record = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(record)
+                .thenThrow(new UnknownProjectException(PROJECT_A)).thenReturn(record);
+        assertThatThrownBy(() -> engines.engineFor(PROJECT_A)).isInstanceOf(UnknownProjectException.class);
+        QueryEngine discarded = built.getFirst().engine();
+
+        QueryEngine served = engines.engineFor(PROJECT_A);
+
+        verify(discarded).close();
+        assertThat(served).isNotSameAs(discarded);
+    }
+
+    @Test
     void concurrentFirstRequests_buildOneEnginePerProject() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(8);
         CountDownLatch start = new CountDownLatch(1);
