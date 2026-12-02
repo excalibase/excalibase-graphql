@@ -265,10 +265,10 @@ class TenantDocumentEnginesTest {
 
     @Test
     void aSuspensionWhileTheBuiltEngineIsPublished_closesIt() {
-        TenantDatabase record = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
-        when(databases.getDatabase(null, PROJECT_A)).thenReturn(record).thenAnswer(invocation -> {
-            releases.accept(new DocumentRelease(PROJECT_A, record.document(), true));
-            return record;
+        TenantDatabase vaultRecord = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(vaultRecord).thenAnswer(invocation -> {
+            releases.accept(new DocumentRelease(PROJECT_A, vaultRecord.document(), true));
+            return vaultRecord;
         });
 
         QueryEngine served = engines.engineFor(PROJECT_A);
@@ -278,9 +278,9 @@ class TenantDocumentEnginesTest {
 
     @Test
     void aProjectGoneWhileBuilding_neverLeavesTheClosedEngineToBeServed() {
-        TenantDatabase record = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
-        when(databases.getDatabase(null, PROJECT_A)).thenReturn(record)
-                .thenThrow(new UnknownProjectException(PROJECT_A)).thenReturn(record);
+        TenantDatabase vaultRecord = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(vaultRecord)
+                .thenThrow(new UnknownProjectException(PROJECT_A)).thenReturn(vaultRecord);
         assertThatThrownBy(() -> engines.engineFor(PROJECT_A)).isInstanceOf(UnknownProjectException.class);
         QueryEngine discarded = built.getFirst().engine();
 
