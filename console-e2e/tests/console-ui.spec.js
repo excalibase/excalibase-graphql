@@ -129,6 +129,27 @@ test("a table's screen: one template gives anon own rows only, and the engine se
   expect(rule.delete.filter).toEqual({ owner_id: { _eq: "X-Excalibase-User-Id" } });
 });
 
+test("a table's screen shows a role with all: true as full access and keeps it when the page saves another role", async ({ page, request }) => {
+  await putDocument(request, "todos:\n  admin:\n    all: true\n");
+  await signIn(page, "#/permissions/table%2Fpublic.todos%2Fadmin");
+  await expect(page.getByRole("heading", { name: "Who can do what with todos" })).toBeVisible();
+  for (const region of ["Read", "Add", "Change", "Remove"]) {
+    await expect(page.getByRole("region", { name: region })).toContainText("admin can");
+    await expect(page.getByRole("region", { name: region })).not.toContainText("cannot");
+  }
+  await expect(page.getByText("all, including columns added later").first()).toBeVisible();
+
+  await page.evaluate(() => { window.location.hash = "#/permissions/table%2Fpublic.todos%2Fanon"; });
+  await page.getByRole("button", { name: "Use Own rows only" }).click();
+  await saveButton(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save and apply" }).click();
+  await expect(page.getByText(/Saved\. The engine now uses version/)).toBeVisible();
+
+  const { todos } = await served(request);
+  expect(todos.admin).toEqual({ all: true });
+  expect(todos.anon.select.where).toEqual({ owner_id: { _eq: "$user" } });
+});
+
 test("a role's grid: click a cell, count the change, confirm the wider access, and the engine serves it", async ({ page, request }) => {
   await putDocument(request, COMMENTED);
   await signIn(page, "#/permissions/%40anon");
