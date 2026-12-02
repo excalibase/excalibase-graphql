@@ -171,7 +171,7 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
             return;
         }
 
-        String resource = (schema == null ? "public" : schema) + "." + collection;
+        String resource = resource(schema, collection);
 
         Map<String, Disposable> sessionSubs = sessionSubscriptions.get(session.getId());
         if (sessionSubs == null) {
@@ -203,6 +203,14 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
             disposable.dispose();
         }
         log.debug("Realtime subscribe: session={} id={} key={}", session.getId(), id, resource);
+    }
+
+    /** A document database has no default schema: a bare collection is the served database's own. */
+    private String resource(String schema, String collection) {
+        if (schema != null) {
+            return schema + "." + collection;
+        }
+        return accessPlans != null && accessPlans.documentMode() ? collection : "public." + collection;
     }
 
     private boolean unauthenticated(WsSession session, String id) {
@@ -244,12 +252,18 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
                                      RealtimeGate.Delivery delivery, String tenantId, String resource) {
         try {
             SessionOutbox outbox = runtime.outbox(session);
-            return runtime.counted(session, subscriptionService.subscribe(tenantId, resource)
+            // a document collection is published under database.collection, whatever form the client named it in
+            String sinkKey = documentSink(delivery) ? delivery.access().table() : resource;
+            return runtime.counted(session, subscriptionService.subscribe(tenantId, sinkKey)
                     .subscribe(event -> outbox.submit(() -> dispatchEvent(session, id, filter, delivery, event))));
         } catch (RuntimeException failure) {
             runtime.cancelReservation(session);
             throw failure;
         }
+    }
+
+    private boolean documentSink(RealtimeGate.Delivery delivery) {
+        return accessPlans != null && accessPlans.documentMode() && delivery.access() != null;
     }
 
     private void handleComplete(WsSession session, Map<String, Object> msg) {

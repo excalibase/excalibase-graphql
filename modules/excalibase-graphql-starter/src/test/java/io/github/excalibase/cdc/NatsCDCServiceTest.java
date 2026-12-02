@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -335,9 +337,7 @@ class NatsCDCServiceTest {
 
         invokeHandleMessage(msg);
 
-        verify(subscriptionService).publish(
-                (String) org.mockito.ArgumentMatchers.isNull(),
-                org.mockito.ArgumentMatchers.eq(event));
+        verify(subscriptionService).publish((String) isNull(), eq(event));
     }
 
     private Message mockMessageWithSubject(CDCEvent event, String subject) throws Exception {
