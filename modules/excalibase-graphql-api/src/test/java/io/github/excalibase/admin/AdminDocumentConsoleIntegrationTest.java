@@ -57,6 +57,11 @@ class AdminDocumentConsoleIntegrationTest extends EngineIntegrationTest {
                 select:
                   filter: {}
                   columns: ["id", "owner", "total"]
+              - table: consoledb.orders
+                role: alice
+                select:
+                  filter: {"owner": {"_eq": "alice"}}
+                  columns: ["id", "owner", "total"]
             """;
 
     private static String uri() {
@@ -132,8 +137,15 @@ class AdminDocumentConsoleIntegrationTest extends EngineIntegrationTest {
 
         assertThat(service.body()).contains("alice", "s1", "bob");
         assertThat(reader.body()).contains("alice").doesNotContain("errors");
-        assertThat(admin.graphql(DATA + "/graphql", "{ orders { secret } }", HEADER, SECRET, VIEW_AS, READER).body())
-                .doesNotContain("s1");
+        HttpAnswer hidden = admin.graphql(DATA + "/graphql", "{ orders { secret } }", HEADER, SECRET, VIEW_AS, READER);
+        assertThat(hidden.body()).contains("errors").doesNotContain("s1");
+    }
+
+    @Test
+    void aRolesRowRuleLimitsTheRowsTheDataBrowserShows() {
+        HttpAnswer answer = admin.graphql(DATA + "/graphql", "{ orders { owner } }", HEADER, SECRET, VIEW_AS, "alice");
+
+        assertThat(answer.body()).contains("alice").doesNotContain("bob").doesNotContain("errors");
     }
 
     @Test

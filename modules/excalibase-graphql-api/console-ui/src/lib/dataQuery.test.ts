@@ -105,8 +105,8 @@ describe('a collection of a document database', () => {
     kind: 'table',
     document: true,
     columns: [
-      { name: 'id', type: 'objectid', primaryKey: true },
-      { name: 'total', type: 'int4', primaryKey: false },
+      { name: 'id', type: 'objectid', primaryKey: true, ruleOperators: ['_eq', '_neq', '_is_null'] },
+      { name: 'total', type: 'int4', primaryKey: false, ruleOperators: ['_eq', '_gt', '_lte'] },
     ],
   };
 
@@ -126,7 +126,8 @@ describe('a collection of a document database', () => {
   });
 
   it('offers only the comparisons the document engine has', () => {
-    expect(operatorsFor(ORDERS_COLLECTION)).toEqual(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'isNull']);
+    expect(operatorsFor(ORDERS_COLLECTION, 'id')).toEqual(['eq', 'neq', 'isNull']);
+    expect(operatorsFor(ORDERS_COLLECTION, 'total')).toEqual(['eq', 'gt', 'lte']);
     expect(operatorsFor(ORDERS)).toContain('contains');
   });
 });

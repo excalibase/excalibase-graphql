@@ -25,7 +25,16 @@ const BOOLEAN_TYPES = new Set(['bool', 'boolean']);
 /** The comparisons a document database's `where` takes; it has no pattern or not-null ones. */
 const DOCUMENT_OPERATORS: readonly Operator[] = ['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'isNull'];
 
-export const operatorsFor = (table: Pick<SchemaTable, 'document'>): readonly Operator[] => (table.document ? DOCUMENT_OPERATORS : OPERATORS);
+const RULE_OPERATOR_FILTERS: Record<string, Operator> = { _eq: 'eq', _neq: 'neq', _gt: 'gt', _gte: 'gte', _lt: 'lt', _lte: 'lte', _is_null: 'isNull' };
+
+/** A collection's field takes only the comparisons the engine declared for its type; other tables take the full list. */
+export const operatorsFor = (table: Pick<SchemaTable, 'document' | 'columns'>, column?: string): readonly Operator[] => {
+  if (!table.document) {
+    return OPERATORS;
+  }
+  const declared = table.columns.find((entry) => entry.name === column)?.ruleOperators;
+  return declared === undefined ? DOCUMENT_OPERATORS : DOCUMENT_OPERATORS.filter((op) => declared.some((rule) => RULE_OPERATOR_FILTERS[rule] === op));
+};
 
 const NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
 
@@ -46,8 +55,9 @@ const lowerCamel = (name: string): string => {
 /** The root field of a table: the schema in lower camel case, then the table in Pascal case. */
 export const fieldName = (table: Pick<SchemaTable, 'schema' | 'name' | 'document'>): string =>
   table.document ? identifier(table.name) : lowerCamel(identifier(table.schema)) + capitalize(identifier(table.name));
+const pascalFirst = (name: string): string => name.charAt(0).toUpperCase() + name.slice(1);
 const typeName = (table: Pick<SchemaTable, 'schema' | 'name' | 'document'>): string =>
-  table.document ? identifier(table.name).charAt(0).toUpperCase() + identifier(table.name).slice(1) : capitalize(identifier(table.schema)) + capitalize(identifier(table.name));
+  table.document ? pascalFirst(identifier(table.name)) : capitalize(identifier(table.schema)) + capitalize(identifier(table.name));
 
 export function literal(type: string, text: string): Literal {
   const kind = type.toLowerCase();

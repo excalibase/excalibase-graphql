@@ -140,8 +140,7 @@ public class AdminController {
         }
         GraphqlSchemaManager.EngineState state = schemas.getEngineState();
         if (state == null) {
-            return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.<String, Object>of(KEY_ERROR, "schema_unavailable"));
+            return schemaUnavailable();
         }
         SchemaInfo reflected = state.compiler().schemaInfo();
         return HttpResponse.ok(schemaView(reflected, validation.reserved(), ruleDialect(state)));
@@ -149,12 +148,19 @@ public class AdminController {
 
     /** A document database's collections, shaped as tables so the console lists, browses and edits them the same way. */
     private HttpResponse<Map<String, Object>> documentSchema() {
+        if (documents == null) {
+            return schemaUnavailable();
+        }
         try {
             return HttpResponse.ok(DocumentSchemaView.of(documents.database(), documents.collections(validation.projectId())));
         } catch (PermissionsUnavailableException | UnknownProjectException _) {
-            return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.<String, Object>of(KEY_ERROR, "schema_unavailable"));
+            return schemaUnavailable();
         }
+    }
+
+    private static HttpResponse<Map<String, Object>> schemaUnavailable() {
+        return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(Map.<String, Object>of(KEY_ERROR, "schema_unavailable"));
     }
 
     /** The dialect rules compile for, or null when this database cannot enforce them: the console then offers no rule builder. */
