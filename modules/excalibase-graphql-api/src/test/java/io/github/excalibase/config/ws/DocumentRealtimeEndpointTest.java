@@ -51,8 +51,13 @@ class DocumentRealtimeEndpointTest {
     @BeforeEach
     void serve() throws Exception {
         Path collections = Files.createTempFile("collections", ".yaml");
-        Files.writeString(collections, "collections:\n  - name: orderItems\n    fields:\n      owner: string\n"
-                + "      secret: string\n");
+        Files.writeString(collections, """
+                collections:
+                  - name: orderItems
+                    fields:
+                      owner: string
+                      secret: string
+                """);
         var own = new BoolExp.ColumnCompare("owner", ComparisonOperator.EQ, new Literal("alice"));
         var select = new SelectPermission(own, ColumnSet.of(List.of("id", "owner")), null, false);
         PermissionSet document = new PermissionSet(PROJECT, 3, List.of(new TablePermissions("app.orderItems", "user",
