@@ -58,7 +58,7 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
     private final String projectId;
     private final String database;
     private final AtomicReference<Built> current = new AtomicReference<>();
-    private final Duration grace;
+    private volatile Duration grace = RETIRE_GRACE;
     private final Set<QueryEngine> retiring = ConcurrentHashMap.newKeySet();
     private final ScheduledExecutorService closer = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "document-engine-closer");
@@ -75,12 +75,6 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
                            @Value("${app.max-rows:30}") int maxRows,
                            @Value("${app.project-id:}") String projectId,
                            @Nullable PermissionProvider permissions) {
-        this(databaseType, uri, database, collectionsFile, maxTimeMs, maxRows, projectId, permissions, RETIRE_GRACE);
-    }
-
-    /** @param grace how long a replaced engine keeps serving the requests already running on it */
-    DocumentEngines(String databaseType, String uri, String database, String collectionsFile, long maxTimeMs,
-                    int maxRows, String projectId, PermissionProvider permissions, Duration grace) {
         if (permissions == null || !permissions.configured()) {
             throw new IllegalStateException("A " + databaseType + " database is served only under a permission document: "
                     + "set app.security.jwt-enabled and a metadata source (METADATA_SOURCE), there is no open mode");
@@ -99,6 +93,10 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
         settings.put("maxTimeMs", maxTimeMs);
         settings.put("maxRows", (long) maxRows);
         this.connection = Map.copyOf(settings);
+    }
+
+    /** How long a replaced engine keeps serving the requests already running on it; a test shortens it. */
+    void retireAfter(Duration grace) {
         this.grace = grace;
     }
 

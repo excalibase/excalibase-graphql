@@ -150,7 +150,8 @@ class DocumentEnginesTest {
         int openBefore = CountingProvider.OPEN.get();
         int builtBefore = CountingProvider.BUILT.get();
         DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held), Duration.ofMillis(300));
+                PROJECT, serving(held));
+        engines.retireAfter(Duration.ofMillis(300));
 
         engines.execute(PROJECT, QUERY, Map.of(), user());
         engines.execute(PROJECT, QUERY, Map.of(), user());
@@ -173,7 +174,8 @@ class DocumentEnginesTest {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         int openBefore = CountingProvider.OPEN.get();
         DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held), Duration.ofHours(1));
+                PROJECT, serving(held));
+        engines.retireAfter(Duration.ofHours(1));
         engines.execute(PROJECT, QUERY, Map.of(), user());
         held.set(document(2, BoolExp.TRUE));
         engines.execute(PROJECT, QUERY, Map.of(), user());

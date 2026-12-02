@@ -91,7 +91,9 @@ class RestApiControllerRoutingTest {
 
     @Test
     void aSqlProject_takesTheSqlPath_andNeverReachesTheGateway() {
-        assertThatThrownBy(() -> list(get(SQL_PROJECT, SQL_PROJECT))).hasMessageContaining("the SQL path was taken");
+        MutableHttpRequest<Object> request = get(SQL_PROJECT, SQL_PROJECT);
+
+        assertThatThrownBy(() -> list(request)).hasMessageContaining("the SQL path was taken");
 
         verify(documents, never()).handle(anyString(), any(), any());
     }
@@ -100,11 +102,15 @@ class RestApiControllerRoutingTest {
     void everyVerbOfASqlProject_staysOnSql() {
         Map<String, Object> body = Map.of("total", 1);
 
-        assertThatThrownBy(() -> controller.create(ORDERS, body, null, null, null, get(SQL_PROJECT, SQL_PROJECT)))
+        MutableHttpRequest<Object> create = get(SQL_PROJECT, SQL_PROJECT);
+        MutableHttpRequest<Object> update = get(SQL_PROJECT, SQL_PROJECT);
+        MutableHttpRequest<Object> delete = get(SQL_PROJECT, SQL_PROJECT);
+
+        assertThatThrownBy(() -> controller.create(ORDERS, body, null, null, null, create))
                 .hasMessageContaining("the SQL path was taken");
-        assertThatThrownBy(() -> controller.update(ORDERS, body, null, null, get(SQL_PROJECT, SQL_PROJECT)))
+        assertThatThrownBy(() -> controller.update(ORDERS, body, null, null, update))
                 .hasMessageContaining("the SQL path was taken");
-        assertThatThrownBy(() -> controller.delete(ORDERS, null, null, get(SQL_PROJECT, SQL_PROJECT)))
+        assertThatThrownBy(() -> controller.delete(ORDERS, null, null, delete))
                 .hasMessageContaining("the SQL path was taken");
         verify(documents, never()).handle(anyString(), any(), any());
     }

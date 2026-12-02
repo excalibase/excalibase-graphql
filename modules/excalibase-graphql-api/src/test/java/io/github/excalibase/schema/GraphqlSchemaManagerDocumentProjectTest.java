@@ -74,8 +74,9 @@ class GraphqlSchemaManagerDocumentProjectTest {
     @Test
     void realtimeOnADocumentProject_isRefused_namingTheProjectsEngineNotTheConfiguredOne() {
         GraphqlSchemaManager manager = managerOverDocumentProject();
+        Principal service = service();
 
-        assertThatThrownBy(() -> manager.realtime(null, PROJECT, service(), "orders"))
+        assertThatThrownBy(() -> manager.realtime(null, PROJECT, service, "orders"))
                 .isInstanceOf(SurfaceNotServedException.class)
                 .hasMessage("Realtime is not served for documentdb databases yet");
     }
@@ -83,8 +84,9 @@ class GraphqlSchemaManagerDocumentProjectTest {
     @Test
     void realtimeOnASqlProject_isNotRefusedAsADocumentOne() {
         GraphqlSchemaManager manager = managerOverDocumentProject();
+        Principal service = service();
 
-        assertThatThrownBy(() -> manager.realtime(null, SQL_PROJECT, service(), "orders"))
+        assertThatThrownBy(() -> manager.realtime(null, SQL_PROJECT, service, "orders"))
                 .isNotInstanceOf(SurfaceNotServedException.class);
     }
 
@@ -95,7 +97,9 @@ class GraphqlSchemaManagerDocumentProjectTest {
         DocumentValidation.Draft draft = new DocumentValidation.Draft(null, List.of());
         MutablePropagatedContext request = MutablePropagatedContext.of(PropagatedContext.empty());
 
-        assertThatThrownBy(() -> manager.planForDraft(service(), draft, request))
+        Principal service = service();
+
+        assertThatThrownBy(() -> manager.planForDraft(service, draft, request))
                 .isInstanceOf(SurfaceNotServedException.class).hasMessage("Testing a draft is not served for documentdb databases yet");
     }
 
@@ -103,10 +107,11 @@ class GraphqlSchemaManagerDocumentProjectTest {
     void theSqlSurfacesOfADocumentProject_functionsIncluded_areRefusedNamingItsEngine() {
         GraphqlSchemaManager manager = managerOverDocumentProject();
         TenantContext.setTenantId(PROJECT);
+        Principal service = service();
 
-        assertThatThrownBy(() -> manager.resolveFunctions(service()))
+        assertThatThrownBy(() -> manager.resolveFunctions(service))
                 .isInstanceOf(SurfaceNotServedException.class).hasMessage("This surface is not served for documentdb databases yet");
-        assertThatThrownBy(() -> manager.resolveSchemaInfo(service()))
+        assertThatThrownBy(() -> manager.resolveSchemaInfo(service))
                 .isInstanceOf(SurfaceNotServedException.class).hasMessage("This surface is not served for documentdb databases yet");
     }
 

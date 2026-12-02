@@ -99,7 +99,7 @@ public class TenantDocumentGateway implements DocumentGateway, AutoCloseable {
     public boolean serves(String project) {
         try {
             return databaseOf(project).isDocument();
-        } catch (RuntimeException unresolved) {
+        } catch (RuntimeException _) {
             return true;
         }
     }

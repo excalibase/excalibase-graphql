@@ -151,17 +151,17 @@ public class JwtAuthFilter implements Ordered {
                 // A SQL request with no plan would run with no guard at all; refused, never served unfiltered.
                 throw new PermissionsUnavailableException("No access plan for a SQL project");
             }
-        } catch (PermissionsUnavailableException e) {
+        } catch (PermissionsUnavailableException _) {
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Permissions unavailable",
                     PermissionsUnavailableException.CODE);
-        } catch (UnknownProjectException e) {
+        } catch (UnknownProjectException _) {
             return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
         } catch (ProjectPausedException _) {
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
         } catch (SurfaceNotServedException _) {
             return FilterErrors.write(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database",
                     SurfaceNotServedException.CODE);
-        } catch (VaultCredentialException | SchemaUnavailableException e) {
+        } catch (VaultCredentialException | SchemaUnavailableException _) {
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
                     "project_unavailable");
         }

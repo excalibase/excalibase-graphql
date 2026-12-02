@@ -52,6 +52,7 @@ class TenantDocumentGatewayTest {
     private static final String PROJECT_B = "proj_b";
     private static final String SQL_PROJECT = "proj_sql";
     private static final String HOST_B = "b-gateway.ns-b.svc";
+    private static final String QUERY = "{ orders { id } }";
     private static final DocumentRestRequest LIST = new DocumentRestRequest(DocumentRestRequest.Method.GET, "orders",
             Map.of(), null, false);
 
@@ -110,7 +111,7 @@ class TenantDocumentGatewayTest {
 
     @Test
     void eachProject_isAnsweredByItsOwnEngine_withItsOwnIdAsTheCaller() {
-        Map<String, Object> fromA = gateway.execute(PROJECT_A, "{ orders { id } }", Map.of(), user());
+        Map<String, Object> fromA = gateway.execute(PROJECT_A, QUERY, Map.of(), user());
         DocumentRestResponse fromB = gateway.handle(PROJECT_B, LIST, user());
 
         assertThat(fromA).isEqualTo(Map.of("data", Map.of("from", "from-a")));
@@ -126,7 +127,8 @@ class TenantDocumentGatewayTest {
         DocumentRestResponse answer = gateway.handle(crafted, LIST, user());
 
         assertThat(answer.status()).isEqualTo(404);
-        assertThatThrownBy(() -> gateway.execute(crafted, "{ orders { id } }", Map.of(), user()))
+        Principal user = user();
+        assertThatThrownBy(() -> gateway.execute(crafted, QUERY, Map.of(), user))
                 .isInstanceOf(UnknownProjectException.class);
         assertThat(builtFrom).isEmpty();
     }
@@ -189,7 +191,8 @@ class TenantDocumentGatewayTest {
             assertThat(answer.status()).isEqualTo(503);
             assertThat(String.valueOf(answer.body())).contains("project_unavailable").doesNotContain(HOST_B)
                     .doesNotContain("engine_").doesNotContain(PROJECT_B).doesNotContain("10260");
-            assertThatThrownBy(() -> failing.execute(PROJECT_A, "{ orders { id } }", Map.of(), user()))
+            Principal user = user();
+            assertThatThrownBy(() -> failing.execute(PROJECT_A, QUERY, Map.of(), user))
                     .isInstanceOf(TenantDatabaseUnreachableException.class).hasMessageNotContaining(HOST_B);
         }
     }
@@ -211,8 +214,10 @@ class TenantDocumentGatewayTest {
 
     @Test
     void aDocumentDatabaseTypeBesideTheProvisioningUrl_refusesToStart_soTheTwoGatewaysNeverMeet() {
+        TenantDocumentEngines.Limits limits = new TenantDocumentEngines.Limits(5_000, 30);
+        SSLContext trust = mock(SSLContext.class);
         assertThatThrownBy(() -> new TenantDocumentGateway(databases, permissions, (type, settings) -> engineA,
-                pem -> mock(SSLContext.class), new TenantDocumentEngines.Limits(5_000, 30), "MongoDB"))
+                pem -> trust, limits, "MongoDB"))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("per-project");
     }
 }
