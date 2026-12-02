@@ -79,10 +79,10 @@ class DynamicRoutingDataSourceTest {
     @DisplayName("a document project's request on the SQL pool is refused with a typed 501, not routed to a null pool")
     void documentProject_isRefusedOnTheSqlRoute() {
         DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
-        VaultCredentials record = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+        VaultCredentials credentials = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
                 "CA", "[{\"name\":\"orders\"}]");
         when(manager.getDataSource(null, DOC_PROJECT)).thenCallRealMethod();
-        when(manager.getDatabase(null, DOC_PROJECT)).thenReturn(TenantDatabase.ofDocument(DOC_PROJECT, record));
+        when(manager.getDatabase(null, DOC_PROJECT)).thenReturn(TenantDatabase.ofDocument(DOC_PROJECT, credentials));
         DynamicRoutingDataSource routing = new DynamicRoutingDataSource(manager, null);
 
         TenantContext.setTenantId(DOC_PROJECT);

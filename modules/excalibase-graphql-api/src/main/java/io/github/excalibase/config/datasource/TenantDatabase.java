@@ -16,8 +16,8 @@ public record TenantDatabase(DataSource pool, DatabaseEngine engine, String proj
     this(pool, engine, null, null);
   }
 
-  public static TenantDatabase ofDocument(String projectId, VaultCredentials record) {
-    return new TenantDatabase(null, record.engine(), projectId, record);
+  public static TenantDatabase ofDocument(String projectId, VaultCredentials credentials) {
+    return new TenantDatabase(null, credentials.engine(), projectId, credentials);
   }
 
   public boolean isDocument() {

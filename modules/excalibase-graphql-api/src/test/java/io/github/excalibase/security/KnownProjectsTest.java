@@ -76,9 +76,9 @@ class KnownProjectsTest {
     @DisplayName("a document project is known: it has a record and no SQL pool, and is not refused as missing")
     void multiTenant_documentProject_isKnown() {
         DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
-        VaultCredentials record = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+        VaultCredentials credentials = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
                 "CA", "[{\"name\":\"orders\"}]");
-        when(manager.getDatabase(null, DOC_PROJECT)).thenReturn(TenantDatabase.ofDocument(DOC_PROJECT, record));
+        when(manager.getDatabase(null, DOC_PROJECT)).thenReturn(TenantDatabase.ofDocument(DOC_PROJECT, credentials));
         when(manager.getDataSource(null, DOC_PROJECT)).thenThrow(new SurfaceNotServedException("no SQL"));
         KnownProjects projects = KnownProjects.tenants(manager, unknownCache());
 

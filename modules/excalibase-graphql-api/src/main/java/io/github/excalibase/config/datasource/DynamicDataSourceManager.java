@@ -72,7 +72,7 @@ public class DynamicDataSourceManager {
    * A document project's record left the cache: whatever was built from exactly this record must close, at once when
    * {@code now} (a suspension), else after its grace period. A suspension is told twice, so listeners are idempotent.
    */
-  public record DocumentRelease(String projectId, VaultCredentials record, boolean now) {}
+  public record DocumentRelease(String projectId, VaultCredentials credentials, boolean now) {}
 
   /** What the vault last said about a project, and when: the record its pool was built from. */
   private record Checked(VaultCredentials credentials, Instant at, long generation) {}
@@ -264,7 +264,8 @@ public class DynamicDataSourceManager {
           creds.host(), creds.database());
       return TenantDatabase.ofDocument(projectId, creds);
     }
-    log.info("created_datasource tenant={} engine={} url={}", projectId, creds.engine().type(), creds.jdbcUrl());
+    log.atInfo().setMessage("created_datasource tenant={} engine={} url={}").addArgument(projectId)
+        .addArgument(creds.engine().type()).addArgument(creds::jdbcUrl).log();
     return new TenantDatabase(openPool(projectId, creds), creds.engine());
   }
 

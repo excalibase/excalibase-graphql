@@ -175,8 +175,8 @@ class DocumentTenantManagerTest {
     return told;
   }
 
-  private static DynamicDataSourceManager.DocumentRelease released(VaultCredentials record, boolean now) {
-    return new DynamicDataSourceManager.DocumentRelease(DOC_PROJECT, record, now);
+  private static DynamicDataSourceManager.DocumentRelease released(VaultCredentials credentials, boolean now) {
+    return new DynamicDataSourceManager.DocumentRelease(DOC_PROJECT, credentials, now);
   }
 
   @Test

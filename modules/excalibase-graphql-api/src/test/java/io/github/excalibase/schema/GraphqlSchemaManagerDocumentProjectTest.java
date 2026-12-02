@@ -20,9 +20,9 @@ class GraphqlSchemaManagerDocumentProjectTest {
 
     private static GraphqlSchemaManager managerOverDocumentProject() {
         DynamicDataSourceManager pools = mock(DynamicDataSourceManager.class);
-        VaultCredentials record = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+        VaultCredentials credentials = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
                 "CA", "[{\"name\":\"orders\"}]");
-        when(pools.getDatabase(ORG, PROJECT)).thenReturn(TenantDatabase.ofDocument(PROJECT, record));
+        when(pools.getDatabase(ORG, PROJECT)).thenReturn(TenantDatabase.ofDocument(PROJECT, credentials));
         return new GraphqlSchemaManager(null, 30, "postgres", GraphqlSchemaManager.DEFAULT_MAX_QUERY_DEPTH, 30, "",
                 null, pools, null, false);
     }

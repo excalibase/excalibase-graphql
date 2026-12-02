@@ -162,16 +162,16 @@ public class VaultCredentialService {
     if (serverCa == null || serverCa.isBlank()) {
       throw refused(engine, "carry its CA");
     }
-    VaultCredentials record = new VaultCredentials(
+    VaultCredentials credentials = new VaultCredentials(
         json.get("host").asText(), json.get("port").asText(), json.get("database").asText(),
         json.get("username").asText(), json.get("password").asText(), null, engine, serverCa,
         collectionsOf(json.get("collections")));
     try {
-      record.validateEndpoint();
+      credentials.validateEndpoint();
     } catch (IllegalArgumentException e) {
       throw new VaultCredentialException(e.getMessage(), e);
     }
-    return record;
+    return credentials;
   }
 
   private static VaultCredentialException refused(DatabaseEngine engine, String requirement) {
