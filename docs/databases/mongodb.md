@@ -297,6 +297,7 @@ engine login, the CA and the collections), a DocumentDB project is still served 
 - `engine` is `mongodb` or `documentdb`. A build without the document plugin refuses the project.
 - `tls: required` and a CA in `sslrootcert` are always required: the server is checked against that CA alone, and its
   certificate must name `host`, whatever `app.tenant-db.sslmode` says.
+- `host` must be a DNS name (the gateway's service name), never an IP address in any form: such a record is refused.
 - `collections` is required and non-empty, in the shape of the collections file (as a list, or as text holding one).
 - Host and database are checked as for SQL records. A record that carries `permissions`, `policies`, `columnPolicies`,
   `openCollections` or `uri` is refused: rules come only from the project's permission document.
