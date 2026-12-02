@@ -19,6 +19,7 @@ import io.github.excalibase.document.DocumentEngines;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.GraphqlSchemaManager;
+import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.security.JwtAuthFilter;
 import io.github.excalibase.security.JwtClaims;
 import io.github.excalibase.security.PermissionCheckFailedException;
@@ -194,6 +195,10 @@ public class GraphqlController {
         if (e instanceof PermissionsUnavailableException) {
             return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
                     PermissionErrors.graphqlError(PermissionsUnavailableException.CODE, "Permissions unavailable"))));
+        }
+        if (e instanceof SurfaceNotServedException) {
+            return Reply.status(HttpStatus.NOT_IMPLEMENTED).body(Map.of(ERRORS_KEY, List.of(
+                    PermissionErrors.graphqlError(SurfaceNotServedException.CODE, "Not served for this project's database"))));
         }
         if (e instanceof QueryRejectedException) {
             log.info("GraphQL request refused: {}", e.getMessage());

@@ -93,7 +93,7 @@ class StalledTenantDatabaseIntegrationTest {
   void mysqlFailsFastThenReconnects() throws Exception {
     try (StallingProxy proxy = new StallingProxy(mysql.getHost(), mysql.getFirstMappedPort())) {
       VaultCredentials record = new VaultCredentials("localhost", String.valueOf(proxy.port()), "app",
-          ROLE, PASSWORD, null, DatabaseEngine.MYSQL, pki.caCertificate);
+          ROLE, PASSWORD, null, DatabaseEngine.MYSQL, pki.caCertificate, null);
       assertFailsFastThenReconnects(proxy, record);
     }
   }

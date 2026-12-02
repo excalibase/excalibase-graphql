@@ -69,7 +69,7 @@ public interface KnownProjects {
                     throw new ProjectLookupThrottledException();
                 }
                 try {
-                    dataSourceManager.getDataSource(null, projectId);
+                    dataSourceManager.getDatabase(null, projectId);
                 } catch (UnknownProjectException e) {
                     unknown.recordMissing(projectId);
                     throw e;

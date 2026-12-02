@@ -1,5 +1,9 @@
 package io.github.excalibase.config.datasource;
 
+import io.github.excalibase.schema.SurfaceNotServedException;
+import io.github.excalibase.service.DatabaseEngine;
+import io.github.excalibase.service.VaultCredentials;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
@@ -13,6 +17,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class DynamicRoutingDataSourceTest {
+
+    private static final String DOC_PROJECT = "proj-doc";
 
     @AfterEach
     void clear() {
@@ -67,5 +73,20 @@ class DynamicRoutingDataSourceTest {
         assertThatThrownBy(routing::getConnection).isInstanceOf(SQLException.class)
                 .hasMessageContaining("No default datasource configured");
         assertThatThrownBy(() -> routing.getConnection("user", "pw")).isInstanceOf(SQLException.class);
+    }
+
+    @Test
+    @DisplayName("a document project's request on the SQL pool is refused with a typed 501, not routed to a null pool")
+    void documentProject_isRefusedOnTheSqlRoute() {
+        DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
+        VaultCredentials credentials = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+                "CA", "[{\"name\":\"orders\"}]");
+        when(manager.getDataSource(null, DOC_PROJECT)).thenCallRealMethod();
+        when(manager.getDatabase(null, DOC_PROJECT)).thenReturn(TenantDatabase.ofDocument(DOC_PROJECT, credentials));
+        DynamicRoutingDataSource routing = new DynamicRoutingDataSource(manager, null);
+
+        TenantContext.setTenantId(DOC_PROJECT);
+
+        assertThatThrownBy(routing::getConnection).isInstanceOf(SurfaceNotServedException.class);
     }
 }

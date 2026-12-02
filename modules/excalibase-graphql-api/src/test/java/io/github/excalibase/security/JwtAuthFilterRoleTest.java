@@ -12,6 +12,7 @@ import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.StubbedSchemaManager;
+import io.github.excalibase.schema.SurfaceNotServedException;
 import io.micronaut.core.propagation.MutablePropagatedContext;
 import io.micronaut.core.propagation.PropagatedContext;
 import io.micronaut.http.HttpRequest;
@@ -122,6 +123,18 @@ class JwtAuthFilterRoleTest {
 
         assertThat(outcome.status()).isEqualTo(503);
         assertThat(outcome.body()).contains("project_unavailable");
+        assertThat(outcome.rlsRegistered).isFalse();
+    }
+
+    @Test
+    void documentProjectOnASqlSurface_isRefusedWith501NamingNoHost() throws Exception {
+        AccessPlans documentProject = mock(AccessPlans.class);
+        when(documentProject.planFor(any(), any())).thenThrow(new SurfaceNotServedException("gw.internal:10260"));
+
+        Outcome outcome = run(request(token(Map.of("role", "user")), null), documentProject);
+
+        assertThat(outcome.status()).isEqualTo(501);
+        assertThat(outcome.body()).contains(SurfaceNotServedException.CODE).doesNotContain("gw.internal");
         assertThat(outcome.rlsRegistered).isFalse();
     }
 

@@ -6,6 +6,7 @@ import io.github.excalibase.access.RequestGuard;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.schema.SchemaUnavailableException;
+import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.service.VaultCredentialException;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Nullable;
@@ -141,6 +142,9 @@ public class JwtAuthFilter implements Ordered {
                 return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
             } catch (ProjectPausedException _) {
                 return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
+            } catch (SurfaceNotServedException _) {
+                return FilterErrors.write(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database",
+                        SurfaceNotServedException.CODE);
             } catch (VaultCredentialException | SchemaUnavailableException e) {
                 return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
                         "project_unavailable");

@@ -4,7 +4,9 @@ package io.github.excalibase.service;
 public enum DatabaseEngine {
   POSTGRES("postgres", "jdbc:postgresql://"),
   MYSQL("mysql", "jdbc:mysql://"),
-  SQLITE("sqlite", "jdbc:sqlite:");
+  SQLITE("sqlite", "jdbc:sqlite:"),
+  MONGODB("mongodb", null),
+  DOCUMENTDB("documentdb", null);
 
   private final String type;
   private final String jdbcPrefix;
@@ -25,6 +27,21 @@ public enum DatabaseEngine {
       return MYSQL;
     }
     return url != null && url.startsWith(SQLITE.jdbcPrefix) ? SQLITE : POSTGRES;
+  }
+
+  /** A document database: reached through a query-engine plugin, with no JDBC url and no pool. */
+  public boolean isDocument() {
+    return jdbcPrefix == null;
+  }
+
+  /** The document engine a vault record's {@code engine} names, or null when it names none. */
+  public static DatabaseEngine documentOf(String type) {
+    for (DatabaseEngine engine : values()) {
+      if (engine.isDocument() && engine.type.equals(type)) {
+        return engine;
+      }
+    }
+    return null;
   }
 
   String jdbcPrefix() {

@@ -1,6 +1,8 @@
 package io.github.excalibase.security;
 
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
+import io.github.excalibase.config.datasource.TenantDatabase;
+import io.github.excalibase.service.DatabaseEngine;
 import io.github.excalibase.service.VaultCredentialException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -34,14 +36,14 @@ class UnknownProjectCacheTest {
     @Test
     @DisplayName("a repeated unknown project costs one vault call within the TTL")
     void repeatedUnknownProject_oneVaultCall() {
-        when(manager.getDataSource(null, "proj-gone")).thenThrow(new UnknownProjectException("proj-gone"));
+        when(manager.getDatabase(null, "proj-gone")).thenThrow(new UnknownProjectException("proj-gone"));
         KnownProjects projects = KnownProjects.tenants(manager, cache(100));
 
         for (int i = 0; i < 5; i++) {
             assertThatThrownBy(() -> projects.require("proj-gone")).isInstanceOf(UnknownProjectException.class);
         }
 
-        verify(manager, times(1)).getDataSource(null, "proj-gone");
+        verify(manager, times(1)).getDatabase(null, "proj-gone");
     }
 
     @Test
@@ -61,8 +63,8 @@ class UnknownProjectCacheTest {
     @Test
     @DisplayName("a project created after a 404 becomes reachable once the TTL has passed")
     void projectCreatedAfterA404_reachableAfterTtl() {
-        DataSource created = mock(DataSource.class);
-        when(manager.getDataSource(null, "proj-new"))
+        TenantDatabase created = new TenantDatabase(mock(DataSource.class), DatabaseEngine.POSTGRES);
+        when(manager.getDatabase(null, "proj-new"))
                 .thenThrow(new UnknownProjectException("proj-new"))
                 .thenReturn(created);
         KnownProjects projects = KnownProjects.tenants(manager, cache(100));
@@ -73,15 +75,15 @@ class UnknownProjectCacheTest {
         now[0] += 2;
         assertThatCode(() -> projects.require("proj-new")).doesNotThrowAnyException();
 
-        verify(manager, times(2)).getDataSource(null, "proj-new");
+        verify(manager, times(2)).getDatabase(null, "proj-new");
     }
 
     @Test
     @DisplayName("a vault error is not cached: the next request asks the vault again")
     void vaultError_isNotCached() {
-        when(manager.getDataSource(null, "proj-a"))
+        when(manager.getDatabase(null, "proj-a"))
                 .thenThrow(new VaultCredentialException("vault unreachable"))
-                .thenReturn(mock(DataSource.class));
+                .thenReturn(new TenantDatabase(mock(DataSource.class), DatabaseEngine.POSTGRES));
         UnknownProjectCache cache = cache(100);
         KnownProjects projects = KnownProjects.tenants(manager, cache);
 
@@ -89,7 +91,7 @@ class UnknownProjectCacheTest {
         assertThat(cache.size()).isZero();
         assertThatCode(() -> projects.require("proj-a")).doesNotThrowAnyException();
 
-        verify(manager, times(2)).getDataSource(null, "proj-a");
+        verify(manager, times(2)).getDatabase(null, "proj-a");
     }
 
     @Test

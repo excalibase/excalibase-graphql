@@ -4,7 +4,6 @@ import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.pool.HikariPool;
 import io.github.excalibase.cache.TTLCache;
 import io.github.excalibase.schema.TenantEngineNotServedException;
-import io.github.excalibase.spi.SqlEngineFactory;
 import io.github.excalibase.service.VaultCredentialService;
 import io.github.excalibase.service.VaultCredentials;
 import org.slf4j.Logger;
@@ -21,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -64,8 +64,15 @@ public class DynamicDataSourceManager {
   private final Map<String, Checked> checks = new ConcurrentHashMap<>();
   private final Map<String, ReentrantLock> checkLocks = new ConcurrentHashMap<>();
   private final AtomicReference<Consumer<String>> unavailableListener = new AtomicReference<>(projectId -> { });
+  private final List<Consumer<DocumentRelease>> documentListeners = new CopyOnWriteArrayList<>();
   // Raised by a NATS reconnect: every check made before it is due again, whatever its age.
   private final AtomicLong recheckGeneration = new AtomicLong();
+
+  /**
+   * A document project's record left the cache: whatever was built from exactly this record must close, at once when
+   * {@code now} (a suspension), else after its grace period. A suspension is told twice, so listeners are idempotent.
+   */
+  public record DocumentRelease(String projectId, VaultCredentials credentials, boolean now) {}
 
   /** What the vault last said about a project, and when: the record its pool was built from. */
   private record Checked(VaultCredentials credentials, Instant at, long generation) {}
@@ -91,7 +98,7 @@ public class DynamicDataSourceManager {
   DynamicDataSourceManager(VaultCredentialService vaultService,
                            Function<VaultCredentials, DataSource> dataSourceFactory,
                            Duration poolAge, Duration retireGrace) {
-    this(vaultService, dataSourceFactory, poolAge, retireGrace, SqlEngineFactory::requireServed);
+    this(vaultService, dataSourceFactory, poolAge, retireGrace, TenantEngineCheck.installed());
   }
 
   /** {@code engineCheck} throws {@link IllegalArgumentException} for an engine type this build does not serve. */
@@ -117,8 +124,25 @@ public class DynamicDataSourceManager {
 
   /** A pool that left the cache stops being handed out; it is closed after the grace period, not under a running query. */
   private void retire(TenantDatabase database) {
-    if (database.dataSource() instanceof HikariDataSource hikari && retiring.add(hikari)) {
+    tellReleased(database, false);
+    if (database.pool() instanceof HikariDataSource hikari && retiring.add(hikari)) {
       retirer.schedule(() -> close(hikari, "closed_expired_datasource"), retireGrace.toMillis(), TimeUnit.MILLISECONDS);
+    }
+  }
+
+  private void tellReleased(TenantDatabase database, boolean now) {
+    if (database.isDocument()) {
+      DocumentRelease release = new DocumentRelease(database.projectId(), database.document(), now);
+      documentListeners.forEach(listener -> tell(listener, release));
+    }
+  }
+
+  /** One failing listener must not keep the others, or the eviction that called it, from running. */
+  private static void tell(Consumer<DocumentRelease> listener, DocumentRelease release) {
+    try {
+      listener.accept(release);
+    } catch (RuntimeException e) {
+      log.warn("document_release_listener_failed tenant={}: {}", release.projectId(), e.getMessage());
     }
   }
 
@@ -154,8 +178,7 @@ public class DynamicDataSourceManager {
       return cache.computeIfAbsent(projectId, key -> {
         VaultCredentials creds = vaultService.fetchCredentials(orgSlug, projectId);
         requireServed(projectId, creds);
-        log.info("created_datasource tenant={} engine={} url={}", projectId, creds.engine().type(), creds.jdbcUrl());
-        TenantDatabase opened = new TenantDatabase(openPool(projectId, creds), creds.engine());
+        TenantDatabase opened = open(projectId, creds);
         checks.put(projectId, new Checked(creds, clock.instant(), recheckGeneration.get()));
         return opened;
       });
@@ -171,6 +194,11 @@ public class DynamicDataSourceManager {
    */
   public void onProjectUnavailable(Consumer<String> listener) {
     unavailableListener.set(listener);
+  }
+
+  /** Called whenever a document project's record leaves the cache, for any reason; any number of listeners. */
+  public void onDocumentReleased(Consumer<DocumentRelease> listener) {
+    documentListeners.add(listener);
   }
 
   int checkLockCount() {
@@ -229,6 +257,18 @@ public class DynamicDataSourceManager {
     throw failure;
   }
 
+  /** A SQL project gets a pool; a document project only its record, its engine is built from it elsewhere. */
+  private TenantDatabase open(String projectId, VaultCredentials creds) {
+    if (creds.engine().isDocument()) {
+      log.info("cached_document_record tenant={} engine={} host={} database={}", projectId, creds.engine().type(),
+          creds.host(), creds.database());
+      return TenantDatabase.ofDocument(projectId, creds);
+    }
+    log.atInfo().setMessage("created_datasource tenant={} engine={} url={}").addArgument(projectId)
+        .addArgument(creds.engine().type()).addArgument(creds::jdbcUrl).log();
+    return new TenantDatabase(openPool(projectId, creds), creds.engine());
+  }
+
   /** A pool is opened with its first connection, so a database that is not there fails here, in words naming no host. */
   private DataSource openPool(String projectId, VaultCredentials creds) {
     try {
@@ -270,7 +310,11 @@ public class DynamicDataSourceManager {
     checks.remove(cacheKey);
     checkLocks.remove(cacheKey);
     TenantDatabase removed = cache.remove(cacheKey);
-    if (removed != null && removed.dataSource() instanceof HikariDataSource hikari) {
+    if (removed == null) {
+      return;
+    }
+    tellReleased(removed, true);
+    if (removed.pool() instanceof HikariDataSource hikari) {
       retirer.execute(() -> close(hikari, "evicted_datasource"));
     }
   }

@@ -1,5 +1,9 @@
 package io.github.excalibase.security;
 
+import io.github.excalibase.config.datasource.TenantDatabase;
+import io.github.excalibase.schema.SurfaceNotServedException;
+import io.github.excalibase.service.DatabaseEngine;
+import io.github.excalibase.service.VaultCredentials;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -11,6 +15,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class KnownProjectsTest {
+
+    private static final String DOC_PROJECT = "proj-doc";
 
     private static final String NO_TENANTS = "";
 
@@ -58,19 +64,32 @@ class KnownProjectsTest {
     @DisplayName("multi-tenant mode knows a project when its database resolves, with or without an org")
     void multiTenant_resolvesThroughTheTenantDatabase() {
         DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
-        when(manager.getDataSource(null, "proj-gone")).thenThrow(new UnknownProjectException("proj-gone"));
+        when(manager.getDatabase(null, "proj-gone")).thenThrow(new UnknownProjectException("proj-gone"));
         KnownProjects projects = KnownProjects.forDeployment("", "http://provisioning/api", manager, unknownCache());
 
         assertThatCode(() -> projects.require("proj-a")).doesNotThrowAnyException();
-        verify(manager).getDataSource(null, "proj-a");
+        verify(manager).getDatabase(null, "proj-a");
         assertThatThrownBy(() -> projects.require("proj-gone")).isInstanceOf(UnknownProjectException.class);
+    }
+
+    @Test
+    @DisplayName("a document project is known: it has a record and no SQL pool, and is not refused as missing")
+    void multiTenant_documentProject_isKnown() {
+        DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
+        VaultCredentials credentials = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+                "CA", "[{\"name\":\"orders\"}]");
+        when(manager.getDatabase(null, DOC_PROJECT)).thenReturn(TenantDatabase.ofDocument(DOC_PROJECT, credentials));
+        when(manager.getDataSource(null, DOC_PROJECT)).thenThrow(new SurfaceNotServedException("no SQL"));
+        KnownProjects projects = KnownProjects.tenants(manager, unknownCache());
+
+        assertThatCode(() -> projects.require(DOC_PROJECT)).doesNotThrowAnyException();
     }
 
     @Test
     @DisplayName("a project without a database is refused and not remembered as missing: a database can be added later")
     void multiTenant_projectWithoutDatabase_isNotCachedAsUnknown() {
         DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
-        when(manager.getDataSource(null, "proj-apps")).thenThrow(new ProjectWithoutDatabaseException("proj-apps"));
+        when(manager.getDatabase(null, "proj-apps")).thenThrow(new ProjectWithoutDatabaseException("proj-apps"));
         UnknownProjectCache unknown = unknownCache();
         KnownProjects projects = KnownProjects.tenants(manager, unknown);
 

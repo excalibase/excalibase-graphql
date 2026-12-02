@@ -92,7 +92,7 @@ class VaultCredentialsTest {
   @DisplayName("toString never prints the MySQL server CA")
   void toString_redactsServerCa() {
     var creds = new VaultCredentials("host", "3306", "db", "user", "secret123", null, DatabaseEngine.MYSQL,
-        "CA-PEM");
+        "CA-PEM", null);
 
     String str = creds.toString();
 

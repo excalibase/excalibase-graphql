@@ -12,10 +12,13 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class VaultCredentialServiceTest {
+
+  private static final String DOC_APP = "doc-app";
 
   private static HttpServer mockVault;
   private static int port;
@@ -72,9 +75,48 @@ class VaultCredentialServiceTest {
     serveRecord("mysql-plain", """
         {"engine":"mysql","host":"h","port":"3306","database":"app","username":"excalibase_app","password":"p"}
         """);
-    serveRecord("mongo-app", """
-        {"engine":"mongodb","host":"h","port":"27017","database":"app","username":"u","password":"p"}
+    serveRecord("redis-app", """
+        {"engine":"redis","host":"h","port":"6379","database":"app","username":"u","password":"p"}
         """);
+    serveRecord(DOC_APP, """
+        {"engine":"documentdb","tls":"required","host":"doc-app-gateway.ns.svc.cluster.local","port":"10260",
+         "database":"app","username":"engine","password":"secret123","sslrootcert":"CA-PEM",
+         "collections":[{"name":"orders","fields":{"owner":"string"}}]}
+        """);
+    serveRecord("doc-text-collections", """
+        {"engine":"mongodb","tls":"required","sslrootcert":"CA","host":"h","port":"27017","database":"app",
+         "username":"u","password":"p","collections":"[{\\"name\\":\\"orders\\",\\"fields\\":{\\"owner\\":\\"string\\"}}]"}
+        """);
+    serveRecord("doc-no-collections", """
+        {"engine":"documentdb","tls":"required","host":"h","port":"10260","database":"app",
+         "username":"u","password":"p","sslrootcert":"CA-PEM"}
+        """);
+    serveRecord("doc-empty-collections", """
+        {"engine":"documentdb","tls":"required","host":"h","port":"10260","database":"app","username":"u","password":"p",
+         "sslrootcert":"CA-PEM","collections":[]}
+        """);
+    serveRecord("doc-bad-collections", """
+        {"engine":"documentdb","tls":"required","host":"h","port":"10260","database":"app","username":"u","password":"p",
+         "sslrootcert":"CA-PEM","collections":{"name":"orders"}}
+        """);
+    String valid = "\"username\":\"u\",\"password\":\"p\",\"collections\":[{\"name\":\"orders\"}]";
+    serveRecord("doc-no-ca", "{\"engine\":\"documentdb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"10260\","
+        + "\"database\":\"app\"," + valid + "}");
+    serveRecord("doc-empty-ca", "{\"engine\":\"documentdb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"10260\","
+        + "\"database\":\"app\",\"sslrootcert\":\"\"," + valid + "}");
+    serveRecord("doc-blank-ca", "{\"engine\":\"documentdb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"10260\","
+        + "\"database\":\"app\",\"sslrootcert\":\" \\n \"," + valid + "}");
+    serveRecord("doc-plain", "{\"engine\":\"mongodb\",\"host\":\"h\",\"port\":\"27017\",\"database\":\"app\","
+        + "\"sslrootcert\":\"CA\"," + valid + "}");
+    serveRecord("doc-bad-host", "{\"engine\":\"mongodb\",\"tls\":\"required\",\"host\":\"h/evil?x=1\",\"port\":\"27017\","
+        + "\"database\":\"app\",\"sslrootcert\":\"CA\"," + valid + "}");
+    for (String key : new String[] {"permissions", "policies", "columnPolicies", "openCollections", "uri"}) {
+      serveRecord("doc-with-" + key.toLowerCase(Locale.ROOT), "{\"engine\":\"documentdb\",\"tls\":\"required\","
+          + "\"host\":\"h\",\"port\":\"10260\",\"database\":\"app\",\"sslrootcert\":\"CA\",\"" + key
+          + "\":\"*\"," + valid + "}");
+    }
+    serveRecord("doc-bad-db", "{\"engine\":\"mongodb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"27017\","
+        + "\"database\":\"a$b\",\"sslrootcert\":\"CA\"," + valid + "}");
 
     // A paused project: provisioning answers 423.
     mockVault.createContext("/api/vault/secrets/projects/napping/credentials/excalibase_app", exchange -> {
@@ -195,11 +237,93 @@ class VaultCredentialServiceTest {
   }
 
   @Test
+  @DisplayName("a DocumentDB record carries its gateway address, login, CA and declared collections")
+  void fetchCredentials_documentRecord_isParsed() {
+    VaultCredentials creds = service.fetchCredentials("duc-corp", DOC_APP);
+
+    assertEquals(DatabaseEngine.DOCUMENTDB, creds.engine());
+    assertEquals("doc-app-gateway.ns.svc.cluster.local", creds.host());
+    assertEquals("10260", creds.port());
+    assertEquals("CA-PEM", creds.serverCa());
+    assertTrue(creds.collections().contains("\"orders\""), creds.collections());
+  }
+
+  @Test
+  @DisplayName("collections given as JSON text are read like a list")
+  void fetchCredentials_documentRecord_collectionsAsText() {
+    VaultCredentials creds = service.fetchCredentials("duc-corp", "doc-text-collections");
+
+    assertEquals(DatabaseEngine.MONGODB, creds.engine());
+    assertTrue(creds.collections().contains("\"orders\""), creds.collections());
+  }
+
+  @Test
+  @DisplayName("a document record without collections is refused: they are declared, never sampled")
+  void fetchCredentials_documentRecordWithoutCollections_isRefused() {
+    VaultCredentialException refused = assertThrows(VaultCredentialException.class,
+        () -> service.fetchCredentials("duc-corp", "doc-no-collections"));
+    assertTrue(refused.getMessage().contains("collections"), refused.getMessage());
+  }
+
+  @Test
+  @DisplayName("an empty or malformed collections value is refused")
+  void fetchCredentials_documentRecordWithBadCollections_isRefused() {
+    assertThrows(VaultCredentialException.class, () -> service.fetchCredentials("duc-corp", "doc-empty-collections"));
+    assertThrows(VaultCredentialException.class, () -> service.fetchCredentials("duc-corp", "doc-bad-collections"));
+  }
+
+  @Test
+  @DisplayName("a document record must require tls, carry a CA and an address and database the URI cannot be bent by")
+  void fetchCredentials_documentRecord_tlsCaAndEndpointAreRequired() {
+    for (String project : new String[] {"doc-no-ca", "doc-plain", "doc-bad-host", "doc-bad-db"}) {
+      assertThrows(VaultCredentialException.class, () -> service.fetchCredentials("duc-corp", project), project);
+    }
+  }
+
+  @Test
+  @DisplayName("a document record whose CA is empty or only whitespace is refused as carrying no CA")
+  void fetchCredentials_documentRecordWithBlankCa_isRefused() {
+    for (String project : new String[] {"doc-empty-ca", "doc-blank-ca"}) {
+      VaultCredentialException refused = assertThrows(VaultCredentialException.class,
+          () -> service.fetchCredentials("duc-corp", project), project);
+      assertTrue(refused.getMessage().contains("carry its CA"), refused.getMessage());
+    }
+  }
+
+  @Test
+  @DisplayName("a document record carrying rules or a URI of its own is refused: rules come only from the project's permissions")
+  void fetchCredentials_documentRecordWithForeignSettings_isRefused() {
+    for (String key : new String[] {"permissions", "policies", "columnpolicies", "opencollections", "uri"}) {
+      String project = "doc-with-" + key;
+      VaultCredentialException refused = assertThrows(VaultCredentialException.class,
+          () -> service.fetchCredentials("duc-corp", project), project);
+      assertFalse(refused.getMessage().contains("*"), refused.getMessage());
+    }
+  }
+
+  @Test
+  @DisplayName("a document record never carries credentials in its description")
+  void documentRecord_toStringHidesSecrets() {
+    String text = service.fetchCredentials("duc-corp", DOC_APP).toString();
+
+    assertFalse(text.contains("secret123"), text);
+    assertFalse(text.contains("CA-PEM"), text);
+  }
+
+  @Test
+  @DisplayName("a document record is never read as a SQL record: it has no JDBC URL")
+  void fetchCredentials_documentRecord_hasNoJdbcUrl() {
+    VaultCredentials creds = service.fetchCredentials("duc-corp", DOC_APP);
+
+    assertThrows(IllegalArgumentException.class, creds::jdbcUrl);
+  }
+
+  @Test
   @DisplayName("an engine the engine cannot serve is refused, never served as Postgres")
   void fetchCredentials_unknownEngine_isRefused() {
     VaultCredentialException refused = assertThrows(VaultCredentialException.class,
-        () -> service.fetchCredentials("duc-corp", "mongo-app"));
-    assertTrue(refused.getMessage().contains("mongodb"), refused.getMessage());
+        () -> service.fetchCredentials("duc-corp", "redis-app"));
+    assertTrue(refused.getMessage().contains("redis"), refused.getMessage());
   }
 
   @Test

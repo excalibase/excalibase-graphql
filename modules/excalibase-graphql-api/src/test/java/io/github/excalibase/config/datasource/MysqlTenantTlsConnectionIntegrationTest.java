@@ -73,7 +73,7 @@ class MysqlTenantTlsConnectionIntegrationTest {
 
   private static VaultCredentials vaultRecord(String host, String serverCa) {
     return new VaultCredentials(host, String.valueOf(mysql.getFirstMappedPort()), "app", ROLE, PASSWORD,
-        null, DatabaseEngine.MYSQL, serverCa);
+        null, DatabaseEngine.MYSQL, serverCa, null);
   }
 
   @Test
