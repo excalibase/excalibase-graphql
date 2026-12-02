@@ -468,7 +468,7 @@ Authorization: Bearer eyJhbGciOiJFUzI1NiJ9...
 Content-Type: application/json
 ```
 
-A permission filter refers to the caller with the `X-Excalibase-User-Id` session variable, which is filled from the token's `userId` claim, or `sub` when it has none:
+A permission filter refers to the caller with the `X-Excalibase-User-Id` session variable, which is filled from the token's `sub` (or the claim path the project's JWT settings name), never from a custom claim:
 
 ```yaml
 tables:

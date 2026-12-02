@@ -89,8 +89,8 @@ The expression grammar is the one in [Boolean expressions](permissions.md#4-bool
 
 ## `$user`
 
-`$user` is the authenticated user's id: the token's `userId` claim (`sub` unless the token
-settings name another path). It is the only variable. No other claim, header or custom value can be
+`$user` is the authenticated user's id: the token's `sub` (or the claim path the project's token
+settings name). It is the only variable. No other claim, header or custom value can be
 reached from this file; a rule that needs one (for example a second-factor level) uses the list
 format. A value starting with `$` other than `$user`, and any `X-Excalibase-*` name, is an error.
 A text value that must start with `$` or `_` is not expressible here.
