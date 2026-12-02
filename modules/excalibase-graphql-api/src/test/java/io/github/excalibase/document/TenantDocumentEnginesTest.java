@@ -128,6 +128,17 @@ class TenantDocumentEnginesTest {
     }
 
     @Test
+    void servingOneProject_neverDisturbsAnothersEngine() {
+        QueryEngine engineA = engines.engineFor(PROJECT_A);
+        engines.engineFor(PROJECT_B);
+        engines.engineFor(PROJECT_B);
+
+        assertThat(engines.engineFor(PROJECT_A)).as("A keeps its own engine whatever B does").isSameAs(engineA);
+        assertThat(built).as("one build per project").hasSize(2);
+        verify(engineA, never()).close();
+    }
+
+    @Test
     void theSettings_areAnAllowlist_withNoUriAndNoHandWrittenRules() {
         Map<String, Object> settings = builtFor(engines.engineFor(PROJECT_A)).settings();
 

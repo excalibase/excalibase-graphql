@@ -26,11 +26,21 @@ public final class StubControlPlane implements AutoCloseable {
     }
 
     public StubControlPlane serveJson(String path, Supplier<String> body) {
+        return serve(path, () -> new Answer(200, body.get()));
+    }
+
+    /** One answer of the stub: a status and a JSON body. */
+    public record Answer(int status, String body) {
+    }
+
+    /** Answers {@code path} with whatever {@code answer} says now, so a test can move a project's standing. */
+    public StubControlPlane serve(String path, Supplier<Answer> answer) {
         server.createContext(path, exchange -> {
             lastAuthorization = exchange.getRequestHeaders().getFirst("Authorization");
-            byte[] bytes = body.get().getBytes(StandardCharsets.UTF_8);
+            Answer now = answer.get();
+            byte[] bytes = now.body().getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, bytes.length);
+            exchange.sendResponseHeaders(now.status(), bytes.length);
             exchange.getResponseBody().write(bytes);
             exchange.close();
         });
