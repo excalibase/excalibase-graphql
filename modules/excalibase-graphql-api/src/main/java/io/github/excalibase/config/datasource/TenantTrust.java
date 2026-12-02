@@ -33,7 +33,8 @@ public final class TenantTrust {
       authorities.load(null, null);
       int index = 0;
       for (X509Certificate authority : TenantTlsFiles.parseCertificates(caPem, FIELD)) {
-        authorities.setCertificateEntry("ca-" + index++, authority);
+        authorities.setCertificateEntry("ca-" + index, authority);
+        index++;
       }
       TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
       trust.init(authorities);

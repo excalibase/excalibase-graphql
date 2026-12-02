@@ -234,6 +234,22 @@ class TenantDocumentEnginesTest {
     }
 
     @Test
+    void anotherProjectsSuspension_neverClosesAProjectsRetiringEngine() {
+        engines.close();
+        engines = engines(LONG_GRACE);
+        QueryEngine retiring = engines.engineFor(PROJECT_A);
+        VaultCredentials oldRecord = databases.getDatabase(null, PROJECT_A).document();
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(database(PROJECT_A, HOST_A, COLLECTIONS_A, "rotated"));
+        engines.engineFor(PROJECT_A);
+
+        releases.accept(new DocumentRelease(PROJECT_B, oldRecord, true));
+        verify(retiring, never()).close();
+        releases.accept(new DocumentRelease(PROJECT_A, oldRecord, true));
+
+        verify(retiring).close();
+    }
+
+    @Test
     void aRecordReplacedWhileBuilding_discardsTheBuiltEngine() {
         TenantDatabase before = database(PROJECT_A, HOST_A, COLLECTIONS_A, "before");
         TenantDatabase after = database(PROJECT_A, HOST_A, COLLECTIONS_A, "after");

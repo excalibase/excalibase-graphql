@@ -32,8 +32,9 @@ final class MongoConnection {
     private static final String URI = "uri";
     private static final String HOST = "host";
     private static final String SSL_CONTEXT = "sslContext";
+    private static final String AUTH_SOURCE = "authSource";
     private static final Pattern HOST_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,253}$");
-    private static final List<String> NAMED = List.of(HOST, "port", "username", "password", "authSource",
+    private static final List<String> NAMED = List.of(HOST, "port", "username", "password", AUTH_SOURCE,
             "authMechanism", "directConnection", "maxPoolSize");
 
     private MongoConnection() {
@@ -97,7 +98,7 @@ final class MongoConnection {
     private static MongoCredential credential(Map<String, Object> settings) {
         String username = text(settings, "username");
         char[] password = text(settings, "password").toCharArray();
-        Object source = settings.get("authSource") != null ? settings.get("authSource") : settings.get("database");
+        Object source = settings.get(AUTH_SOURCE) != null ? settings.get(AUTH_SOURCE) : settings.get("database");
         if (source == null || source.toString().isBlank()) {
             throw new IllegalStateException("Setting \"authSource\" or \"database\" is required");
         }
