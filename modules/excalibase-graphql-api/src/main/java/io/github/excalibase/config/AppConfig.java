@@ -170,8 +170,8 @@ public class AppConfig {
     }
 
     /** Kept for callers with no engine settings of their own. */
-    JwtService jwtService(SecurityProperties security, int ttlMinutes, @Nullable PermissionProvider permissionSource) {
-        return jwtService(security, ttlMinutes, permissionSource, EngineAuth.NONE);
+    JwtService jwtService(SecurityProperties security, int jwksTtlSeconds, @Nullable PermissionProvider permissionSource) {
+        return jwtService(security, jwksTtlSeconds, permissionSource, EngineAuth.NONE);
     }
 
     /**
@@ -182,7 +182,7 @@ public class AppConfig {
      */
     @Context
     @Requires(property = "app.security.jwt-enabled", pattern = JwtEnabledSetting.ON_PATTERN)
-    JwtService jwtService(SecurityProperties security, @Value("${app.cache.schema-ttl-minutes:30}") int ttlMinutes,
+    JwtService jwtService(SecurityProperties security, @Value("${app.security.auth.jwks-ttl-seconds:30}") int jwksTtlSeconds,
                           @Nullable PermissionProvider permissionSource, EngineAuth engineAuth) {
         MetadataSource metadata = permissionSource instanceof MetadataSource source ? source : null;
         SecurityProperties.Auth auth = security.auth();
@@ -197,7 +197,7 @@ public class AppConfig {
         if (!hasJwks && !hasHmac) {
             return documentService(metadata);
         }
-        return legacyService(security, ttlMinutes, metadata, hasJwks);
+        return legacyService(security, Duration.ofSeconds(jwksTtlSeconds), metadata, hasJwks);
     }
 
     private static JwtService engineService(EngineAuth engineAuth, boolean legacyAlsoSet) {
@@ -216,12 +216,12 @@ public class AppConfig {
         return JwtService.documentOnly().documentVerifier(() -> metadata.tokenVerifier().orElse(null));
     }
 
-    private static JwtService legacyService(SecurityProperties security, int ttlMinutes,
+    private static JwtService legacyService(SecurityProperties security, Duration jwksTtl,
                                             @Nullable MetadataSource metadata, boolean hasJwks) {
         SecurityProperties.Auth auth = security.auth();
         requireAudienceWhenMultiTenant(security.multiTenant() == null ? null : security.multiTenant().provisioningUrl(),
                 auth.requireAudOrDefault());
-        JwtService service = hasJwks ? new JwtService(auth.jwksUrl(), ttlMinutes) : new JwtService(auth.hmacSecret());
+        JwtService service = hasJwks ? new JwtService(auth.jwksUrl(), jwksTtl) : new JwtService(auth.hmacSecret());
         service.expectedIssuer(auth.issuer()).requireAudience(auth.requireAudOrDefault(), auth.audPrefix());
         if (metadata != null) {
             service.documentVerifier(() -> metadata.tokenVerifier().orElse(null));

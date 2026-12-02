@@ -128,7 +128,7 @@ Bare metal has no cloud load balancer, so external traffic needs:
 | `app.security.auth.publicKey` | Inline EC public key PEM (Mode 1a — local dev) | `""` |
 | `app.security.auth.publicKeyFile` | Path to PEM file (Mode 1b — K8s Secret volume mount) | `""` |
 | `app.security.auth.jwksUrl` | JWKS endpoint URL of excalibase-auth (ES256) (Mode 2/3) | `""` |
-| `app.security.auth.jwksTtlMinutes` | JWKS key cache TTL in minutes | `60` |
+| `app.security.auth.jwksTtlSeconds` | How long a signing key the auth service stopped publishing is still trusted, in seconds | `30` |
 | `app.security.multiTenant.provisioningUrl` | Provisioning API URL for per-tenant DB credentials (Mode 3 only) | `""` |
 | `app.security.multiTenant.provisioningPat` | PAT for provisioning API (use `multiTenant.existingSecret` in production) | `""` |
 | `app.security.multiTenant.existingSecret` | Name of existing Secret containing the provisioning PAT | `""` |

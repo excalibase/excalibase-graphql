@@ -74,11 +74,27 @@ public class JwtService {
 
     /** JWKS mode — fetches EC public keys from the given URL, caches with TTL. */
     public JwtService(String jwksUrl, int ttlMinutes) {
+        this(jwksUrl, Duration.ofMinutes(ttlMinutes));
+    }
+
+    /**
+     * JWKS mode with a TTL in any unit. The TTL is how long a retired signing key can still be trusted after the
+     * auth service stops publishing it (EXC-17), so it is seconds, not the schema cache's 30 minutes.
+     */
+    public JwtService(String jwksUrl, Duration ttl) {
+        this(jwksUrl, ttl, JWKS_MIN_RETRY);
+    }
+
+    /**
+     * As above, with the gap between two fetches. A retired key is trusted for at most the larger of the TTL and
+     * this gap, which is why the production TTL (30 s) already exceeds the default gap (10 s).
+     */
+    public JwtService(String jwksUrl, Duration ttl, Duration minRetry) {
         this.jwksUrl = jwksUrl;
         this.hmacSecret = null;
 
         try {
-            this.keys = new JwksKeys(() -> JwksKeys.fetchEcKeys(jwksUrl), Duration.ofMinutes(ttlMinutes), JWKS_MIN_RETRY,
+            this.keys = new JwksKeys(() -> JwksKeys.fetchEcKeys(jwksUrl), ttl, minRetry,
                     System::currentTimeMillis, JwksKeys.fetchEcKeys(jwksUrl));
             log.info("jwt_keys_loaded jwks_url={}", jwksUrl);
         } catch (Exception e) {
