@@ -43,6 +43,7 @@ import java.util.Optional;
 @Produces(MediaType.APPLICATION_JSON)
 public class AdminController {
 
+    private static final String KEY_ERROR = "error";
     private static final String KEY_SCHEMA = "schema";
     /** The key of a link's table, and the kind of one that is not a view. */
     private static final String KEY_TABLE = "table";
@@ -69,7 +70,7 @@ public class AdminController {
     public HttpResponse<Map<String, Object>> metadata() {
         Optional<Map<String, Object>> document = metadata.document();
         if (document.isEmpty()) {
-            return HttpResponse.notFound(Map.<String, Object>of("error", "no_metadata_source"));
+            return HttpResponse.notFound(Map.<String, Object>of(KEY_ERROR, "no_metadata_source"));
         }
         return HttpResponse.ok(withProject(document.get(), validation.projectId()));
     }
@@ -140,7 +141,7 @@ public class AdminController {
         GraphqlSchemaManager.EngineState state = schemas.getEngineState();
         if (state == null) {
             return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.<String, Object>of("error", "schema_unavailable"));
+                    .body(Map.<String, Object>of(KEY_ERROR, "schema_unavailable"));
         }
         SchemaInfo reflected = state.compiler().schemaInfo();
         return HttpResponse.ok(schemaView(reflected, validation.reserved(), ruleDialect(state)));
@@ -152,7 +153,7 @@ public class AdminController {
             return HttpResponse.ok(DocumentSchemaView.of(documents.database(), documents.collections(validation.projectId())));
         } catch (PermissionsUnavailableException | UnknownProjectException _) {
             return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.<String, Object>of("error", "schema_unavailable"));
+                    .body(Map.<String, Object>of(KEY_ERROR, "schema_unavailable"));
         }
     }
 
