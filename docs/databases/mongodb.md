@@ -266,6 +266,15 @@ A request without the session variable a filter needs is refused, and returns no
 - One project per engine. A MongoDB or DocumentDB engine refuses to start in multi-tenant mode (a provisioning URL), and
   answers `404 project_not_found` for any project but `APP_PROJECT_ID`. Per-project document databases are in progress:
   see [Multi-tenant vault record](#multi-tenant-vault-record).
+- A role sees only the collections it may read or insert into. A collection it holds no permission on is absent from its
+  schema and from introspection, and asking for it answers an unknown-field error. A column a role may not read is removed
+  from that role's schema and from its `where`, `orderBy` and types. A role with no collection at all sees one placeholder
+  field, `_noReadableCollections`.
+- Realtime and `graphql-ws` subscriptions answer `surface_not_served`.
+- `/health` pings MongoDB: a wrong or unreachable URI reports the engine down. The start logs a warning instead of
+  refusing, so an engine can start before its database does.
+- The native-image build has not been tried with the MongoDB driver; use the JVM image.
+- Reloading the permission document replaces the engine; a request in flight at that moment can fail once.
 
 ## Multi-tenant vault record
 
@@ -285,12 +294,3 @@ not serve its data yet. Until it does, a document project is known (no `404`) an
 - `collections` is required and non-empty, in the shape of the collections file (as a list, or as text holding one).
 - Host and database are checked as for SQL records. A record that carries `permissions`, `policies`, `columnPolicies`,
   `openCollections` or `uri` is refused: rules come only from the project's permission document.
-- A role sees only the collections it may read or insert into. A collection it holds no permission on is absent from its
-  schema and from introspection, and asking for it answers an unknown-field error. A column a role may not read is removed
-  from that role's schema and from its `where`, `orderBy` and types. A role with no collection at all sees one placeholder
-  field, `_noReadableCollections`.
-- Realtime and `graphql-ws` subscriptions answer `surface_not_served`.
-- `/health` pings MongoDB: a wrong or unreachable URI reports the engine down. The start logs a warning instead of
-  refusing, so an engine can start before its database does.
-- The native-image build has not been tried with the MongoDB driver; use the JVM image.
-- Reloading the permission document replaces the engine; a request in flight at that moment can fail once.

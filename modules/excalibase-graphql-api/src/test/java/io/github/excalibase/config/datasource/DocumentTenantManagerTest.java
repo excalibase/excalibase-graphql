@@ -2,6 +2,7 @@ package io.github.excalibase.config.datasource;
 
 import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.schema.TenantEngineNotServedException;
+import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.service.DatabaseEngine;
 import io.github.excalibase.service.VaultCredentialService;
 import io.github.excalibase.service.VaultCredentials;
@@ -42,6 +43,7 @@ class DocumentTenantManagerTest {
   private static final String ORG = "acme";
   private static final String DOC_PROJECT = "doc-app";
   private static final String SQL_PROJECT = "sql-app";
+  private static final String OTHER_DOC_PROJECT = "doc-app-2";
   private static final String COLLECTIONS = "[{\"name\":\"orders\"}]";
   private static final String GATEWAY = "gw.ns.svc";
   private static final String GATEWAY_PORT = "10260";
@@ -251,6 +253,63 @@ class DocumentTenantManagerTest {
     manager.destroy();
 
     assertThat(told).containsExactly(released(DOCUMENT, false));
+  }
+
+  @Test
+  @DisplayName("a status check that finds the document project suspended tells the listeners to close at once and refuses")
+  void statusCheck_suspendedDocumentProject_closesAtOnce() {
+    AtomicReference<Instant> now = new AtomicReference<>(Instant.now());
+    DynamicDataSourceManager ticking = new DynamicDataSourceManager(vault, creds -> sqlPool, Duration.ofMinutes(30),
+        Duration.ofMillis(10), type -> { }, fixedAt(now), Duration.ofMinutes(1));
+    when(vault.fetchCredentials(ORG, DOC_PROJECT)).thenReturn(DOCUMENT)
+        .thenThrow(new UnknownProjectException(DOC_PROJECT));
+    List<DynamicDataSourceManager.DocumentRelease> told = listen(ticking);
+    ticking.getDatabase(ORG, DOC_PROJECT);
+
+    now.set(now.get().plusSeconds(120));
+
+    assertThrows(UnknownProjectException.class, () -> ticking.getDatabase(ORG, DOC_PROJECT));
+    assertThat(told).contains(released(DOCUMENT, true));
+    assertFalse(ticking.isCached(DOC_PROJECT));
+    ticking.destroy();
+  }
+
+  @Test
+  @DisplayName("a listener that fails keeps neither the other listeners nor the eviction from running")
+  void failingListener_doesNotStopTheOthers() {
+    when(vault.fetchCredentials(ORG, DOC_PROJECT)).thenReturn(DOCUMENT);
+    manager.onDocumentReleased(release -> {
+      throw new IllegalStateException("listener broke");
+    });
+    List<DynamicDataSourceManager.DocumentRelease> told = listen(manager);
+    manager.getDatabase(ORG, DOC_PROJECT);
+
+    manager.evictNow(DOC_PROJECT);
+
+    assertThat(told).contains(released(DOCUMENT, true));
+    assertFalse(manager.isCached(DOC_PROJECT));
+  }
+
+  @Test
+  @DisplayName("two document projects keep their own records, and releasing one never releases the other")
+  void twoDocumentProjects_neverShareARecord() {
+    VaultCredentials other = new VaultCredentials("gw2.ns.svc", GATEWAY_PORT, "other", "engine2", "pw2",
+        null, DatabaseEngine.MONGODB, GATEWAY_CA, COLLECTIONS);
+    when(vault.fetchCredentials(ORG, DOC_PROJECT)).thenReturn(DOCUMENT);
+    when(vault.fetchCredentials(ORG, OTHER_DOC_PROJECT)).thenReturn(other);
+    List<DynamicDataSourceManager.DocumentRelease> told = listen(manager);
+
+    assertSame(DOCUMENT, manager.getDatabase(ORG, DOC_PROJECT).document());
+    TenantDatabase otherDatabase = manager.getDatabase(ORG, OTHER_DOC_PROJECT);
+    assertSame(other, otherDatabase.document());
+    assertEquals(OTHER_DOC_PROJECT, otherDatabase.projectId());
+
+    manager.evictNow(DOC_PROJECT);
+
+    assertThat(told).contains(released(DOCUMENT, true))
+        .extracting(DynamicDataSourceManager.DocumentRelease::projectId).containsOnly(DOC_PROJECT);
+    assertTrue(manager.isCached(OTHER_DOC_PROJECT));
+    assertSame(other, manager.getDatabase(ORG, OTHER_DOC_PROJECT).document());
   }
 
   private static Clock fixedAt(AtomicReference<Instant> now) {
