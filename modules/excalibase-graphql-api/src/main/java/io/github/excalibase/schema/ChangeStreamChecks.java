@@ -13,17 +13,33 @@ import java.util.function.Supplier;
 /**
  * Asks a project's database whether its change stream is sound before a subscription opens on it. A sound
  * answer is kept for a minute, so a burst of subscriptions asks once; a refusal is never kept, so the operator's
- * fix takes effect on the next subscription. A database that cannot be asked is refused, never trusted.
+ * fix takes effect on the next subscription. At most {@value #MAX_PROJECTS} projects are remembered, expired ones dropped
+ * first, so the map cannot grow without bound; a project that does not fit is asked every time. A database that cannot be asked is refused, never trusted.
  */
 final class ChangeStreamChecks {
 
     private static final Duration SOUND_FOR = Duration.ofMinutes(1);
 
     private final Supplier<Instant> clock;
+    private static final int MAX_PROJECTS = 10_000;
+
     private final Map<String, Instant> soundUntil = new ConcurrentHashMap<>();
 
     ChangeStreamChecks(Supplier<Instant> clock) {
         this.clock = clock;
+    }
+
+    /** The project's answer is no longer trusted: its permissions or schema changed. */
+    void forget(String projectId) {
+        soundUntil.remove(projectId);
+    }
+
+    void forgetAll() {
+        soundUntil.clear();
+    }
+
+    int remembered() {
+        return soundUntil.size();
     }
 
     void require(String projectId, SqlDialect dialect, ProbeRunner probes) {
@@ -43,6 +59,11 @@ final class ChangeStreamChecks {
             soundUntil.remove(projectId);
             throw new ChangeStreamUnavailableException(problems);
         }
-        soundUntil.put(projectId, now.plus(SOUND_FOR));
+        if (soundUntil.size() >= MAX_PROJECTS) {
+            soundUntil.values().removeIf(expiry -> !now.isBefore(expiry));
+        }
+        if (soundUntil.size() < MAX_PROJECTS) {
+            soundUntil.put(projectId, now.plus(SOUND_FOR));
+        }
     }
 }

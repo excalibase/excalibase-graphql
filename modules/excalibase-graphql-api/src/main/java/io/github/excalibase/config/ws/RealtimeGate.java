@@ -115,6 +115,8 @@ final class RealtimeGate {
         if (projectId == null) {
             return Opening.refused("Unknown project");
         }
+        // Production handlers are injected a non-null plan (a missing bean stops the start), so only a handler
+        // built by a test of its own reaches the pass-through below.
         if (plans == null) {
             return new Opening(new Delivery(null), null, false);
         }

@@ -49,11 +49,13 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.net.URI;
+import java.time.Duration;
 import java.util.Map;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 /**
  * Two MySQL projects served by one engine, each from its own database over verified TLS, both with realtime on
@@ -281,15 +283,21 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
 
     @Test
     @Order(5)
-    void aTokenOfOneTenantOpensNoSocketOnAnother() throws Exception {
+    void aTokenOfOneTenantHearsNothingOfAnother() throws Exception {
         String tokenOfA = jwt(TENANT_A, ALICE);
-        int port = server.getPort();
+        try (WsClient intruder = WsClient.open(URI.create("ws://localhost:" + server.getPort() + "/" + TENANT_B + "/graphql"),
+                null, List.of("graphql-transport-ws"))) {
+            intruder.sendJson(Map.of("type", "connection_init", "payload", Map.of("Authorization", "Bearer " + tokenOfA)));
+            intruder.sendJson(Map.of("type", "subscribe", "id", "sub", "payload",
+                    Map.of("query", "subscription { " + NOTES_CHANGES + " { operation table data } }")));
+            publish(TENANT_B, "INSERT", 31, ALICE, "tenant b's own");
 
-        assertThatThrownBy(() -> ChangeSubscriber.open(port, TENANT_B, tokenOfA, NOTES_CHANGES))
-                .satisfiesAnyOf(
-                        failure -> assertThat(WsClient.refusedStatus(failure)).isIn(401, 403),
-                        failure -> assertThat(failure).isInstanceOf(AssertionError.class)
-                                .hasMessageContaining("no connection_ack"));
+            await().atMost(Duration.ofSeconds(10)).until(() -> !intruder.isOpen());
+            assertThat(intruder.closeCode()).as("the engine closed the session with its refusal").isNotNull();
+            assertThat(intruder.poll(Duration.ofSeconds(1))).as("the only frame is the refusal").contains("connection_error")
+                    .contains("aud_mismatch").doesNotContain("connection_ack").doesNotContain("next");
+            assertThat(intruder.poll(Duration.ofSeconds(1))).as("and no change follows it").isNull();
+        }
     }
 
     @Test

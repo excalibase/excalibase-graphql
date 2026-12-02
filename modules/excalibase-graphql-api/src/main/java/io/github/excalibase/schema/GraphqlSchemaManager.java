@@ -272,6 +272,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         engineState.set(state);
         betweenReflectionAndCacheClear();
         reflections.clear();
+        changeStreamChecks.forgetAll();
         tenantEngineStates.clear();
         afterCacheClear();
         generation.incrementAndGet();   // even again: the caches hold nothing of the old reflection
@@ -525,6 +526,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
             return;
         }
         reflections.remove(projectId);
+        changeStreamChecks.forget(projectId);
         tenantEngineStates.removeIf(key -> projectId.equals(key.projectId()));
     }
 

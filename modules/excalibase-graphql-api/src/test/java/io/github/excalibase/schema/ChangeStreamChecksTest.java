@@ -96,6 +96,47 @@ class ChangeStreamChecksTest {
         assertThat(asked).hasValue(2);
     }
 
+    @Test
+    void theAnswersKeptAreBoundedAndAnExpiredOneMakesRoom() {
+        AtomicInteger asked = new AtomicInteger();
+        SqlDialect dialect = new CountingDialect(asked);
+        for (int project = 0; project < 12_000; project++) {
+            checks.require("proj-" + project, dialect, PROBES);
+        }
+        assertThat(checks.remembered()).isEqualTo(10_000);
+
+        now.set(now.get().plus(Duration.ofSeconds(61)));
+        checks.require("proj-late", dialect, PROBES);
+        assertThat(checks.remembered()).isEqualTo(1);
+    }
+
+    @Test
+    void aProjectThatDidNotFitIsAskedEveryTimeNeverTrusted() {
+        AtomicInteger asked = new AtomicInteger();
+        SqlDialect dialect = new CountingDialect(asked);
+        for (int project = 0; project < 10_000; project++) {
+            checks.require("proj-" + project, dialect, PROBES);
+        }
+        int before = asked.get();
+
+        checks.require("proj-extra", dialect, PROBES);
+        checks.require("proj-extra", dialect, PROBES);
+
+        assertThat(asked.get() - before).isEqualTo(2);
+    }
+
+    @Test
+    void forgettingAProjectAsksItAgain() {
+        AtomicInteger asked = new AtomicInteger();
+        SqlDialect dialect = new CountingDialect(asked);
+        checks.require("proj-a", dialect, PROBES);
+
+        checks.forget("proj-a");
+        checks.require("proj-a", dialect, PROBES);
+
+        assertThat(asked).hasValue(2);
+    }
+
     private static SqlDialect dialectWith(List<String> problems) {
         SqlDialect dialect = mock(SqlDialect.class);
         when(dialect.changeStreamProblems(any())).thenReturn(problems);

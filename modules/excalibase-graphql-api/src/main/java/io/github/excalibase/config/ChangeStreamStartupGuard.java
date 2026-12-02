@@ -35,6 +35,8 @@ public class ChangeStreamStartupGuard {
         GraphqlSchemaManager.EngineState state = natsEnabled && !schemas.documentMode() ? schemas.getEngineState() : null;
         if (state != null) {
             check(true, state.compiler().dialect(), state.probes());
+        } else if (natsEnabled && !schemas.documentMode()) {
+            log.info("change_stream_check_skipped reason=no_default_database: each subscription is checked as it opens");
         }
     }
 

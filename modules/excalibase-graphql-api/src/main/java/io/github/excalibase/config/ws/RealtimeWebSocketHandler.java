@@ -98,7 +98,7 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
                                     ObjectMapper objectMapper,
                                     @Nullable JwtService jwtService,
                                     WebSocketHeartbeat heartbeat,
-                                    @Nullable AccessPlans accessPlans,
+                                    AccessPlans accessPlans,
                                     @Nullable RequestMetrics requestMetrics,
                                     WsRuntime runtime) {
         this.runtime = runtime;
