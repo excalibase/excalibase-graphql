@@ -1,6 +1,7 @@
 package io.github.excalibase.mysql;
 
 import io.github.excalibase.DialectFeature;
+import io.github.excalibase.access.ProbeRunner;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -67,9 +68,65 @@ class MysqlDialectTest {
     }
 
     @Test
-    @DisplayName("MySQL leaves out subscriptions, vector search and DISTINCT ON until each is supported")
+    @DisplayName("MySQL runs subscriptions, and leaves out vector search and DISTINCT ON until each is supported")
     void featuresLeaveOutWhatIsNotSupported() {
-        assertThat(dialect.features()).containsExactlyInAnyOrder(DialectFeature.AGGREGATES, DialectFeature.UPSERT)
-                .doesNotContain(DialectFeature.SUBSCRIPTIONS, DialectFeature.VECTOR_SEARCH, DialectFeature.DISTINCT_ON);
+        assertThat(dialect.features()).containsExactlyInAnyOrder(DialectFeature.AGGREGATES, DialectFeature.UPSERT,
+                        DialectFeature.SUBSCRIPTIONS)
+                .doesNotContain(DialectFeature.VECTOR_SEARCH, DialectFeature.DISTINCT_ON);
+    }
+
+    @Test
+    @DisplayName("a server that logs every row in full has no change-stream problem")
+    void aReadyServerHasNoProblem() {
+        assertThat(dialect.changeStreamProblems(server(true, true, true, true))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("each setting that would starve the stream is named, all at once")
+    void everyWrongSettingIsNamed() {
+        assertThat(dialect.changeStreamProblems(server(false, false, false, false)))
+                .hasSize(6)
+                .anySatisfy(problem -> assertThat(problem).contains("log_bin"))
+                .anySatisfy(problem -> assertThat(problem).contains("binlog_format").contains("ROW"))
+                .anySatisfy(problem -> assertThat(problem).contains("binlog_row_image").contains("FULL"))
+                .anySatisfy(problem -> assertThat(problem).contains("gtid_mode"))
+                .anySatisfy(problem -> assertThat(problem).contains("enforce_gtid_consistency"))
+                .anySatisfy(problem -> assertThat(problem).contains("binlog_row_value_options"));
+    }
+
+    @Test
+    @DisplayName("a server without GTIDs is named even though its binlog is sound")
+    void aServerWithoutGtidsIsNamed() {
+        assertThat(dialect.changeStreamProblems(server(true, true, true, false)))
+                .hasSize(3).allSatisfy(problem -> assertThat(problem).containsAnyOf("gtid", "binlog_row_value_options"));
+    }
+
+    @Test
+    @DisplayName("a statement-format log alone is reported as the format")
+    void aStatementLogIsReportedAsTheFormat() {
+        assertThat(dialect.changeStreamProblems(server(true, false, true, true)))
+                .singleElement().asString().contains("binlog_format");
+    }
+
+    /**
+     * A server whose settings answer as given. The gtid flag covers gtid_mode, enforce_gtid_consistency and
+     * binlog_row_value_options together; the all-in-one probe is sound only when every setting is.
+     */
+    private static ProbeRunner server(boolean logBin, boolean rowFormat, boolean fullImage, boolean gtid) {
+        return (sql, params) -> {
+            if (sql.contains(" AND ")) {
+                return logBin && rowFormat && fullImage && gtid;
+            }
+            if (sql.contains("log_bin")) {
+                return logBin;
+            }
+            if (sql.contains("binlog_format")) {
+                return rowFormat;
+            }
+            if (sql.contains("binlog_row_image")) {
+                return fullImage;
+            }
+            return gtid;
+        };
     }
 }

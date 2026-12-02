@@ -66,6 +66,47 @@ See [excalibase-watcher on GitHub](https://github.com/excalibase/excalibase-watc
 | **PostgreSQL** | Logical replication (pgoutput) | Supported |
 | **MySQL** | Binary log (binlog) | Supported |
 
+### MySQL
+
+MySQL streams through the same watcher, NATS subjects and `<field>Changes` subscriptions as PostgreSQL, and every
+change passes the subscriber's select permission exactly as a read does: the rows the role may not see, and the
+columns it may not read, never reach it.
+
+The server must keep a row-format binlog with whole rows:
+
+```sql
+-- my.cnf: log_bin=mysql-bin, binlog_format=ROW, binlog_row_image=FULL,
+--         gtid_mode=ON, enforce_gtid_consistency=ON
+SELECT @@log_bin, @@binlog_format, @@binlog_row_image;
+```
+
+The engine checks `log_bin`, `binlog_format=ROW`, `binlog_row_image=FULL`, `gtid_mode=ON`, `enforce_gtid_consistency=ON`
+and an empty `binlog_row_value_options`, so a wrong setting is refused loudly instead of delivering nothing. The check
+runs when the engine starts and when a subscription opens:
+
+- With `app.nats.enabled=true` and a configured database, it **refuses to start** and names every setting to fix.
+  A database that is down at start is not judged then.
+- Every subscription is checked as it opens, on each project's own database (a sound answer is kept for a minute, a
+  refusal never). A setting changed while subscriptions are already open is not noticed by them. The client is told only `realtime_unavailable`; the settings to fix are in the engine log (`realtime_refused`).
+  The project's other subscribers are unaffected.
+
+`binlog_row_image=FULL` matters for security, not only for completeness: a DELETE, or the old image of an UPDATE,
+is judged by the permission filter from the image alone, since the row is gone. This is why the engine
+refuses anything but FULL when a subscription opens. Do not change `binlog_row_image` while subscriptions are open:
+the watcher writes a column a minimal image leaves out as `null`, and the engine cannot tell that from a real NULL.
+
+**Least privilege.** Create a separate login for the watcher; the engine's own data login needs none of this:
+
+```sql
+CREATE USER 'cdc'@'%' IDENTIFIED BY '...' REQUIRE SSL;
+GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'cdc'@'%';
+GRANT SELECT ON shop.* TO 'cdc'@'%';
+```
+
+The watcher checks its own grants at start (`REPLICATION SLAVE`, `REPLICATION CLIENT` on `*.*`, `SELECT` on the
+watched schema) and refuses to start, listing what is missing. Give the engine's data login no `REPLICATION`
+privilege: the binlog holds every row of every table, which would bypass the row permissions.
+
 ## GraphQL Schema
 
 Every table the caller's role can select (views excluded) has a `<field>Changes`
@@ -171,6 +212,14 @@ With `REPLICA IDENTITY DEFAULT`, only the primary key is included:
   "error": null
 }
 ```
+
+### TRUNCATE
+
+`TRUNCATE` is **not emitted**, on PostgreSQL or MySQL. The watcher publishes it, and the engine acknowledges it and
+drops it: there are no per-row images to filter by permission, so delivering it would tell every subscriber of the
+table that rows they may not read once existed. MySQL reports `TRUNCATE TABLE` as a DDL statement, which refreshes
+the schema cache and nothing else. A client that keeps a list in sync should re-read it after its own truncate,
+or on reconnect.
 
 ### HEARTBEAT Events
 

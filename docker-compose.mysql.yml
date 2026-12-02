@@ -11,6 +11,8 @@ services:
       - --log-bin=mysql-bin
       - --binlog-format=ROW
       - --binlog-row-image=FULL
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
       - --server-id=1
     ports:
       - "3336:3306"

@@ -37,6 +37,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
 import javax.sql.DataSource;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import io.micronaut.core.propagation.MutablePropagatedContext;
@@ -99,6 +100,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     static final long NO_DOCUMENT = -1;
 
+    private final ChangeStreamChecks changeStreamChecks = new ChangeStreamChecks(Instant::now);
     private final AtomicReference<EngineState> engineState = new AtomicReference<>();
     private final AtomicReference<Reflection> defaultReflection = new AtomicReference<>();
     /** The catalog fingerprint taken just before the default database was last reflected; null when unknown. */
@@ -270,6 +272,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         engineState.set(state);
         betweenReflectionAndCacheClear();
         reflections.clear();
+        changeStreamChecks.forgetAll();
         tenantEngineStates.clear();
         afterCacheClear();
         generation.incrementAndGet();   // even again: the caches hold nothing of the old reflection
@@ -490,10 +493,13 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         if (!dialect.supports(DialectFeature.SUBSCRIPTIONS)) {
             throw new SubscriptionsUnsupportedException(dialect.databaseName() + " does not support subscriptions");
         }
-        return tableFor(state, subscriptionKey).filter(table -> !reservedSchemas.isReservedObject(table)).flatMap(table ->
+        Optional<RealtimeAccess> access = tableFor(state, subscriptionKey).filter(table -> !reservedSchemas.isReservedObject(table)).flatMap(table ->
                 state.plan().changes(table, sessionVariables(principal, projectId))
                         .map(filter -> new RealtimeAccess(table, filter, state.probes(), state.plan().view(),
                                 state.permissionsVersion())));
+        // Asked only once the caller has a table they may follow, so a guess at a name costs the database nothing.
+        access.ifPresent(granted -> changeStreamChecks.require(projectId, dialect, state.probes()));
+        return access;
     }
 
     private static Map<String, String> sessionVariables(Principal principal, String projectId) {
@@ -522,6 +528,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
             return;
         }
         reflections.remove(projectId);
+        changeStreamChecks.forget(projectId);
         tenantEngineStates.removeIf(key -> projectId.equals(key.projectId()));
     }
 

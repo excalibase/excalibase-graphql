@@ -49,7 +49,7 @@ class NatsCDCServiceTest {
         service.start();
 
         assertThat(service.isRunning()).isFalse();
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test
@@ -117,8 +117,34 @@ class NatsCDCServiceTest {
 
         invokeHandleMessage(msg);
 
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
         verify(msg).ack();
+    }
+
+    @Test
+    @DisplayName("a TRUNCATE is acknowledged and never reaches a subscriber, as on every database")
+    void handleMessage_truncate_isAckedAndNotPublished() throws Exception {
+        CDCEvent event = new CDCEvent("TRUNCATE", "shop", "orders", "{\"options\":0}", 1000L);
+        Message msg = mockMessage(event);
+
+        invokeHandleMessage(msg);
+
+        verify(subscriptionService, never()).publish(any(), any());
+        verify(msg).ack();
+    }
+
+    @Test
+    @DisplayName("a MySQL TRUNCATE arrives as DDL: the schema reloads, no subscriber is told")
+    void handleMessage_mysqlTruncateAsDdl_reloadsButPublishesNothing() throws Exception {
+        AtomicInteger reloads = new AtomicInteger();
+        service.setSchemaReloadCallback(reloads::incrementAndGet);
+        CDCEvent event = new CDCEvent("DDL", "shop", null, "TRUNCATE TABLE orders", 1000L);
+        Message msg = mockMessage(event);
+
+        invokeHandleMessage(msg);
+
+        assertThat(reloads).hasValue(1);
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test
@@ -129,7 +155,7 @@ class NatsCDCServiceTest {
 
         invokeHandleMessage(msg);
 
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test
@@ -147,7 +173,7 @@ class NatsCDCServiceTest {
 
         assertThat(firstCount).hasValue(1);
         assertThat(secondCount).hasValue(1);
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
         verify(msg).ack();
     }
 
@@ -173,7 +199,7 @@ class NatsCDCServiceTest {
 
         verify(msg).term();
         verify(msg, never()).ack();
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test

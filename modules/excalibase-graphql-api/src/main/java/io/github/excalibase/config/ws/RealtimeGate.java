@@ -8,11 +8,15 @@ import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
+import io.github.excalibase.schema.ChangeStreamUnavailableException;
 import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.SubscriptionsUnsupportedException;
 import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.ProjectPausedException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -24,6 +28,8 @@ import java.util.Optional;
  * no project in its path is refused: the handshake admits no such session, and none is given the unfiltered stream.
  */
 final class RealtimeGate {
+
+    private static final Logger log = LoggerFactory.getLogger(RealtimeGate.class);
 
     /** The code a subscription is refused under when nothing could deliver it. */
     static final String REALTIME_UNAVAILABLE = "realtime_unavailable";
@@ -109,6 +115,8 @@ final class RealtimeGate {
         if (projectId == null) {
             return Opening.refused("Unknown project");
         }
+        // Production handlers are injected a non-null plan (a missing bean stops the start), so only a handler
+        // built by a test of its own reaches the pass-through below.
         if (plans == null) {
             return new Opening(new Delivery(null), null, false);
         }
@@ -124,6 +132,10 @@ final class RealtimeGate {
             return Opening.refused(SurfaceNotServedException.CODE);
         } catch (SubscriptionsUnsupportedException e) {
             return Opening.refused(e.getMessage());
+        } catch (ChangeStreamUnavailableException e) {
+            // The database's settings are for the operator's log, never for whoever opened the subscription.
+            log.warn("realtime_refused project={} reason={}", projectId, e.getMessage());
+            return Opening.refused(ChangeStreamUnavailableException.CODE);
         } catch (ProjectPausedException _) {
             return new Opening(null, "project_paused", true);
         } catch (SchemaUnavailableException e) {
