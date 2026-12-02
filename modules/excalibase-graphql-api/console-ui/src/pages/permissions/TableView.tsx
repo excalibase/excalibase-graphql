@@ -146,6 +146,10 @@ function TableBody({ arg, doc, tables }: { arg: string; doc: PermissionsDoc; tab
   const table = tables.find((entry) => keyOf(entry) === target.table);
   const listed = roles.includes(target.role) ? roles : [...roles, target.role];
   const scope = `${target.table}/${target.role}`;
+  // An error belongs to the table and role it was raised on: leaving them drops it, so coming back does not show it again.
+  if (shownProblem !== null && shownProblem.scope !== scope) {
+    setShownProblem(null);
+  }
   const problem = shownProblem?.scope === scope ? shownProblem.text : null;
   const onProblem = (text: string | null) => setShownProblem(text === null ? null : { text, scope });
   const go = (next: Partial<typeof target>) => navigate(PAGE, `${PREFIX}/${next.table ?? target.table}/${next.role ?? target.role}`);

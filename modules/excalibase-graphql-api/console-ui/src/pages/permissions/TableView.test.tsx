@@ -141,6 +141,20 @@ describe('the table screen', () => {
     expect(screen.getByLabelText('Owner column')).toHaveValue('');
   });
 
+  it('does not bring an old error back when the table is opened again', async () => {
+    const { user } = await openConsole('#/permissions', withTree());
+    await user.selectOptions(await screen.findByLabelText('Owner column'), '');
+    await user.click(screen.getByRole('button', { name: 'Use Own rows only' }));
+    expect(await screen.findByRole('alert')).toBeVisible();
+
+    window.location.hash = '#/permissions/table%2Fpublic.customers%2Fuser';
+    await screen.findByRole('heading', { name: 'Who can do what with customers' });
+    window.location.hash = '#/permissions/table%2Fpublic.orders%2Fuser';
+
+    expect(await screen.findByRole('heading', { name: 'Who can do what with orders' })).toBeVisible();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('keeps the pickers and says so when the table is not served', async () => {
     await openConsole('#/permissions/table%2Fpublic.ghosts%2Fuser', withTree());
 
