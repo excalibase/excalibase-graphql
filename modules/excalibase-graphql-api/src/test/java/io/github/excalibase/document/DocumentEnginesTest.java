@@ -168,7 +168,9 @@ class DocumentEnginesTest {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
                 PROJECT, serving(held))) {
-            assertThat(engines.database()).isEqualTo("app");
+            assertThat(engines.database(PROJECT)).isEqualTo("app");
+            assertThatThrownBy(() -> engines.database("other")).isInstanceOf(UnknownProjectException.class);
+            assertThat(engines.serves("other")).as("another project is answered 404 by the engine, never by SQL").isTrue();
             assertThat(engines.collections(PROJECT)).extracting(DocumentCollection::name).containsExactly("orders");
             assertThatThrownBy(() -> engines.collections("other")).isInstanceOf(UnknownProjectException.class);
         }

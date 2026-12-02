@@ -134,8 +134,9 @@ public class RestApiController {
         if (!Accepts.includes(request, "application", "openapi+json")) {
             throw new HttpStatusException(HttpStatus.NOT_ACCEPTABLE, "Only application/openapi+json is produced");
         }
-        if (documents != null) {
-            return documentOpenApi(request);
+        Optional<String> documentProject = documentProject(request);
+        if (documentProject.isPresent()) {
+            return documentProject.get().isEmpty() ? projectNotFound() : documentOpenApi(documentProject.get(), request);
         }
         var principal = getPrincipal(request);
         var schemaInfo = schemaProvider.resolveSchemaInfo(principal);
@@ -153,8 +154,9 @@ public class RestApiController {
             @Header("Accept-Profile") @Nullable String acceptProfile,
             HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
-        if (documents != null) {
-            return document(DocumentRestRequest.Method.GET, table, allParams, null, prefer, request);
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.GET, table, allParams, null, prefer, request);
+        if (documentAnswer.isPresent()) {
+            return documentAnswer.get();
         }
 
         var resolved = resolveContext(table, acceptProfile, request);
@@ -243,8 +245,9 @@ public class RestApiController {
             @Header("Content-Profile") @Nullable String cp,
             @QueryValue("on_conflict") @Nullable String onConflict,
             HttpRequest<?> request) {
-        if (documents != null) {
-            return document(DocumentRestRequest.Method.POST, table, allParams(request), body, prefer, request);
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.POST, table, allParams(request), body, prefer, request);
+        if (documentAnswer.isPresent()) {
+            return documentAnswer.get();
         }
 
         var resolved = resolveContext(table, cp, request);
@@ -414,8 +417,9 @@ public class RestApiController {
             @Header("Prefer") @Nullable String prefer, @Header("Content-Profile") @Nullable String cp,
             HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
-        if (documents != null) {
-            return document(DocumentRestRequest.Method.DELETE, table, allParams, null, prefer, request);
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.DELETE, table, allParams, null, prefer, request);
+        if (documentAnswer.isPresent()) {
+            return documentAnswer.get();
         }
 
         var resolved = resolveContext(table, cp, request);
@@ -434,8 +438,9 @@ public class RestApiController {
 
 
     private HttpResponse<Object> mutate(String table, Map<String, Object> body, String prefer, String cp, Map<String, List<String>> allParams, HttpRequest<?> request) {
-        if (documents != null) {
-            return document(DocumentRestRequest.Method.PATCH, table, allParams, body, prefer, request);
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.PATCH, table, allParams, body, prefer, request);
+        if (documentAnswer.isPresent()) {
+            return documentAnswer.get();
         }
         var resolved = resolveContext(table, cp, request);
         if (resolved.refusal() != null) return resolved.refusal();
@@ -452,8 +457,7 @@ public class RestApiController {
     }
 
     /** A document database describes its own collections: only those the caller may reach, as the engine serves them. */
-    private HttpResponse<Object> documentOpenApi(HttpRequest<?> request) {
-        String project = projectOf(request);
+    private HttpResponse<Object> documentOpenApi(String project, HttpRequest<?> request) {
         DocumentRestResponse answer = documents.openApi(project, getPrincipal(request));
         var response = Reply.status(answer.status());
         if (answer.status() == HttpStatus.OK.getCode()) {
@@ -462,23 +466,44 @@ public class RestApiController {
         return answer.body() == null ? response : response.body(answer.body());
     }
 
-    /** A document database answers REST itself: the engine reads the call, applies the permission document and replies. */
-    private HttpResponse<Object> document(DocumentRestRequest.Method method, String collection, Map<String, List<String>> params,
-                                          Object body, String prefer, HttpRequest<?> request) {
-        String project = projectOf(request);
+    /**
+     * A document database answers REST itself: the engine reads the call, applies the permission document and replies.
+     * Empty when the project's calls are SQL's.
+     */
+    private Optional<HttpResponse<Object>> document(DocumentRestRequest.Method method, String collection,
+                                                    Map<String, List<String>> params, Object body, String prefer,
+                                                    HttpRequest<?> request) {
+        Optional<String> project = documentProject(request);
+        if (project.isEmpty()) {
+            return Optional.empty();
+        }
+        if (project.get().isEmpty()) {
+            return Optional.of(projectNotFound());
+        }
         boolean representation = preferContains(prefer, PREFER_REPRESENTATION);
-        DocumentRestResponse answer = documents.handle(project,
+        DocumentRestResponse answer = documents.handle(project.get(),
                 new DocumentRestRequest(method, collection, params, body, representation), getPrincipal(request));
         var response = Reply.status(answer.status());
-        return answer.body() == null ? response : response.body(answer.body());
+        return Optional.of(answer.body() == null ? response : response.body(answer.body()));
     }
 
-    /** The first segment of the public path, unless the caller named the project itself (the console's explorer). */
-    private static String projectOf(HttpRequest<?> request) {
-        return request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElseGet(() -> {
-            String path = request.getPath();
-            return path.substring(1, path.indexOf('/', 1));
-        });
+    /**
+     * The project whose call the document gateway answers, empty when SQL answers it. The project is the one the filters
+     * checked and set on the request, never one read from the path here; a call with none is the empty name, refused.
+     */
+    private Optional<String> documentProject(HttpRequest<?> request) {
+        if (documents == null) {
+            return Optional.empty();
+        }
+        String checked = request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElse(null);
+        if (checked == null) {
+            return Optional.of("");
+        }
+        return documents.serves(checked) ? Optional.of(checked) : Optional.empty();
+    }
+
+    private static HttpResponse<Object> projectNotFound() {
+        return Reply.status(HttpStatus.NOT_FOUND).body(PermissionErrors.restBody("project_not_found", "Project not found"));
     }
 
     private static HttpResponse<Object> permissionDenied(String message) {

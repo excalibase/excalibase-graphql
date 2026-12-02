@@ -84,6 +84,7 @@ class GraphqlControllerDocumentTest {
     private HttpResponse<Object> post(Principal principal) {
         MutableHttpRequest<Object> request = HttpRequest.POST("/p1/graphql", "");
         request.setAttribute(SecurityConstants.PRINCIPAL_ATTR, principal);
+        request.setAttribute(SecurityConstants.PROJECT_ATTR, PROJECT);
         return controller.graphql(PROJECT, Map.of("query", "{ orders { id } }"), request);
     }
 
@@ -117,6 +118,7 @@ class GraphqlControllerDocumentTest {
     void aPathProjectThatIsNotThisDeploymentsIsAnswered404() {
         MutableHttpRequest<Object> request = HttpRequest.POST("/other/graphql", "");
         request.setAttribute(SecurityConstants.PRINCIPAL_ATTR, user());
+        request.setAttribute(SecurityConstants.PROJECT_ATTR, "other");
 
         HttpResponse<Object> answer = controller.graphql("other", Map.of("query", "{ orders { id } }"), request);
 

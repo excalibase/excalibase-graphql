@@ -81,8 +81,10 @@ class RestApiControllerDocumentTest {
         return new Principal("user", false, null, Map.of());
     }
 
+    /** As the filters leave it: the principal, and the path's project once checked. */
     private static MutableHttpRequest<Object> as(MutableHttpRequest<Object> request, Principal principal) {
         request.setAttribute(SecurityConstants.PRINCIPAL_ATTR, principal);
+        request.setAttribute(SecurityConstants.PROJECT_ATTR, request.getPath().split("/")[1]);
         return request;
     }
 

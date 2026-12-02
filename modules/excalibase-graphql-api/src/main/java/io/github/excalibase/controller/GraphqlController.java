@@ -15,7 +15,7 @@ import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.config.GraphQLObservabilityInstrumentation;
-import io.github.excalibase.document.DocumentEngines;
+import io.github.excalibase.document.DocumentGateway;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.GraphqlSchemaManager;
@@ -24,10 +24,12 @@ import io.github.excalibase.security.JwtAuthFilter;
 import io.github.excalibase.security.JwtClaims;
 import io.github.excalibase.security.PermissionCheckFailedException;
 import io.github.excalibase.security.PermissionErrors;
+import io.github.excalibase.security.ProjectPausedException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.SecurityConstants;
 import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.service.QueryExecutionService;
+import io.github.excalibase.service.VaultCredentialException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.excalibase.http.Reply;
@@ -69,13 +71,14 @@ public class GraphqlController {
     private static final String DATA_KEY = "data";
     private static final String MESSAGE_KEY = "message";
     private static final String INTERNAL_ERROR = "internal_error";
+    private static final String PROJECT_UNAVAILABLE = "project_unavailable";
 
     private final GraphqlSchemaManager schemaManager;
     private final QueryExecutionService queryExecutor;
     private final GraphQLObservabilityInstrumentation observability;
     private final boolean requestMetricsOn;
     private final ParsedQueries parsedQueries;
-    private final DocumentEngines documentEngines;
+    private final DocumentGateway documentEngines;
 
     public GraphqlController(GraphqlSchemaManager schemaManager,
                              QueryExecutionService queryExecutor,
@@ -91,7 +94,7 @@ public class GraphqlController {
                              GraphQLObservabilityInstrumentation observability,
                              @Nullable RequestMetrics requestMetrics,
                              ParsedQueries parsedQueries,
-                             @Nullable DocumentEngines documentEngines) {
+                             @Nullable DocumentGateway documentEngines) {
         this.documentEngines = documentEngines;
         this.schemaManager = schemaManager;
         this.queryExecutor = queryExecutor;
@@ -131,7 +134,13 @@ public class GraphqlController {
                 ? (Map<String, Object>) request.get(VARIABLES_KEY) : Map.of();
 
         if (documentEngines != null) {
-            return observability.observe(query, null, () -> documentAnswer(documentEngines, projectId, principal, query, variables));
+            String checked = checkedProject(projectId, httpRequest);
+            if (checked == null) {
+                return projectNotFound();
+            }
+            if (documentEngines.serves(checked)) {
+                return observability.observe(query, null, () -> documentAnswer(documentEngines, checked, principal, query, variables));
+            }
         }
 
         final String finalUserId = userId;
@@ -170,18 +179,56 @@ public class GraphqlController {
         return answer;
     }
 
-    /** A document database's answer: its engine enforces the permission document itself; the service role it skips. */
-    private HttpResponse<Object> documentAnswer(DocumentEngines engines, String projectId, Principal principal,
+    /**
+     * The project the filters checked, set by them on the request and never by the caller; null when the path names
+     * another one or none was checked, so no request is answered for a project nobody vouched for.
+     */
+    private static String checkedProject(String pathProject, HttpRequest<?> request) {
+        String checked = request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElse(null);
+        return checked != null && checked.equals(pathProject) ? checked : null;
+    }
+
+    private static HttpResponse<Object> projectNotFound() {
+        return Reply.status(HttpStatus.NOT_FOUND).body(Map.of(ERRORS_KEY, List.of(
+                PermissionErrors.graphqlError("project_not_found", "Project not found"))));
+    }
+
+    /**
+     * A document database's answer: its engine enforces the permission document itself; the service role it skips.
+     * A database that cannot be reached is a 503 in fixed words, whether the engine could not be built or failed while running.
+     */
+    private HttpResponse<Object> documentAnswer(DocumentGateway engines, String projectId, Principal principal,
                                                 String query, Map<String, Object> variables) {
         Principal caller = principal == null ? Principal.anonymous() : principal;
         try {
-            return Reply.ok(engines.execute(projectId, query, variables, caller));
+            Map<String, Object> answer = engines.execute(projectId, query, variables, caller);
+            return onlyUnavailable(answer) ? projectUnavailable() : Reply.ok(answer);
         } catch (UnknownProjectException _) {
-            return Reply.status(HttpStatus.NOT_FOUND).body(Map.of(ERRORS_KEY, List.of(
-                    PermissionErrors.graphqlError("project_not_found", "Project not found"))));
+            return projectNotFound();
+        } catch (ProjectPausedException _) {
+            return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
+                    PermissionErrors.graphqlError("project_paused", "Project paused"))));
+        } catch (VaultCredentialException e) {
+            log.warn("document_project_unavailable: {}", e.getMessage());
+            return projectUnavailable();
         } catch (Exception e) {
             return errorResponse(e, null, caller);
         }
+    }
+
+    private static HttpResponse<Object> projectUnavailable() {
+        return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
+                PermissionErrors.graphqlError(PROJECT_UNAVAILABLE, "Project unavailable"))));
+    }
+
+    /** Every error the engine answered is its database being out of reach, so the request as a whole could not be served. */
+    private static boolean onlyUnavailable(Map<String, Object> answer) {
+        if (!(answer.get(ERRORS_KEY) instanceof List<?> errors) || errors.isEmpty()) {
+            return false;
+        }
+        return errors.stream().allMatch(error -> error instanceof Map<?, ?> fields
+                && fields.get("extensions") instanceof Map<?, ?> extensions
+                && PROJECT_UNAVAILABLE.equals(extensions.get("code")));
     }
 
     /**

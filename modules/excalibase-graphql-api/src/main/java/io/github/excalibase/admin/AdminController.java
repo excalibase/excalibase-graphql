@@ -152,7 +152,7 @@ public class AdminController {
             return schemaUnavailable();
         }
         try {
-            return HttpResponse.ok(DocumentSchemaView.of(documents.database(), documents.collections(validation.projectId())));
+            return HttpResponse.ok(DocumentSchemaView.of(documents.database(validation.projectId()), documents.collections(validation.projectId())));
         } catch (PermissionsUnavailableException | UnknownProjectException _) {
             return schemaUnavailable();
         }
