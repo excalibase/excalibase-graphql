@@ -3,6 +3,7 @@ package io.github.excalibase.mongodb;
 import org.bson.BsonDocument;
 import org.bson.BsonRegularExpression;
 import org.bson.Document;
+import org.bson.types.Decimal128;
 import org.bson.types.ObjectId;
 import org.junit.jupiter.api.Test;
 
@@ -41,6 +42,17 @@ class DocumentMatcherTest {
         assertThat(matches(five, "{\"n\": {\"$numberDecimal\": \"5.00\"}}")).isTrue();
         assertThat(matches(five, "{\"n\": \"5\"}")).isFalse();
         assertThat(matches(five, "{}")).isFalse();
+    }
+
+    @Test
+    void aDoubleIsComparedByItsExactBinaryValue_soTheDouble01IsNotTheDecimal01() {
+        Document doubleTenth = field("n", new Document("$eq", 0.1));
+        Document decimalTenth = field("n", new Document("$eq", Decimal128.parse("0.1")));
+
+        assertThat(matches(doubleTenth, "{\"n\": {\"$numberDecimal\": \"0.1\"}}")).isFalse();
+        assertThat(matches(decimalTenth, "{\"n\": {\"$numberDouble\": \"0.1\"}}")).isFalse();
+        assertThat(matches(field("n", new Document("$lt", 0.1)), "{\"n\": {\"$numberDecimal\": \"0.1\"}}")).isTrue();
+        assertThat(matches(doubleTenth, "{\"n\": {\"$numberDouble\": \"0.1\"}}")).isTrue();
     }
 
     @Test

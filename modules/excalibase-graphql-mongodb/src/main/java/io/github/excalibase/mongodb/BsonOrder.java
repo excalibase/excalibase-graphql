@@ -18,7 +18,6 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Arrays;
-import java.util.Date;
 import java.util.Optional;
 
 /**
@@ -49,7 +48,6 @@ final class BsonOrder {
             case Boolean flag -> BsonBoolean.valueOf(flag);
             case ObjectId id -> new BsonObjectId(id);
             case Instant instant -> new BsonDateTime(instant.toEpochMilli());
-            case Date date -> new BsonDateTime(date.getTime());
             case Decimal128 decimal -> new BsonDecimal128(decimal);
             default -> null;
         });
@@ -138,7 +136,7 @@ final class BsonOrder {
         return switch (number.getBsonType()) {
             case INT32 -> BigDecimal.valueOf(number.asInt32().getValue());
             case INT64 -> BigDecimal.valueOf(number.asInt64().getValue());
-            case DOUBLE -> new BigDecimal(number.asDouble().getValue());
+            case DOUBLE -> new BigDecimal(number.asDouble().getValue()); // NOSONAR MongoDB compares the exact double
             case DECIMAL128 -> decimal(number.asDecimal128().getValue());
             default -> throw new NotComparable("not a number: " + number.getBsonType());
         };
