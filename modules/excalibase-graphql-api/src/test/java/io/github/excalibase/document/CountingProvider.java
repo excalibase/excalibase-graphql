@@ -1,6 +1,7 @@
 package io.github.excalibase.document;
 
 import io.github.excalibase.rls.UserContext;
+import io.github.excalibase.spi.DocumentCollection;
 import io.github.excalibase.spi.DocumentRestRequest;
 import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.spi.QueryEngine;
@@ -51,6 +52,12 @@ public final class CountingProvider implements QueryEngineProvider {
                 LAST_CALLER.set(caller);
                 LAST_REST.set(request);
                 return new DocumentRestResponse(200, List.of());
+            }
+
+            @Override
+            public List<DocumentCollection> collections() {
+                return List.of(new DocumentCollection("orders",
+                        List.of(new DocumentCollection.Field("id", "objectid", true, List.of("_eq"), "text"))));
             }
 
             @Override

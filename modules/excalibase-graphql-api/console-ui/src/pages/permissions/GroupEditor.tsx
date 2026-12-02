@@ -7,6 +7,8 @@ interface Props {
   label: string;
   onChange: (change: (tree: Group) => Group) => void;
   nested?: boolean;
+  /** A document database enforces one flat group of tests, so no group can be added inside another. */
+  flat?: boolean;
 }
 
 const USER_CHOICES: Choice[] = ['eq', 'neq'];
@@ -94,7 +96,7 @@ function Items({ items, columns, onChange }: { items: Item[]; columns: ColumnInf
 }
 
 /** One group of tests: all of them or any of them, with its tests and the groups inside it. */
-export function GroupEditor({ group, columns, label, onChange, nested = false }: Props) {
+export function GroupEditor({ group, columns, label, onChange, nested = false, flat = false }: Props) {
   const remove = () => onChange((tree) => changeItem(tree, group.id, () => null));
   return (
     <div className={nested ? 'rule-group nested' : 'rule-group'}>
@@ -122,9 +124,11 @@ export function GroupEditor({ group, columns, label, onChange, nested = false }:
         <button type="button" className="btn" onClick={() => onChange((tree) => addTo(tree, group.id, newTest()))}>
           Add a test
         </button>
-        <button type="button" className="btn" onClick={() => onChange((tree) => addTo(tree, group.id, emptyGroup('or')))}>
-          Add a group
-        </button>
+        {flat ? null : (
+          <button type="button" className="btn" onClick={() => onChange((tree) => addTo(tree, group.id, emptyGroup('or')))}>
+            Add a group
+          </button>
+        )}
       </div>
     </div>
   );

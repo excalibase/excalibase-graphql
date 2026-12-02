@@ -216,3 +216,37 @@ describe('without what it needs', () => {
     expect(await screen.findByRole('heading', { name: 'orders' })).toBeVisible();
   });
 });
+
+describe('a collection of a document database', () => {
+  const COLLECTIONS = {
+    tables: [
+      {
+        schema: 'shop',
+        name: 'orders',
+        kind: 'table',
+        document: true,
+        columns: [
+          { name: 'id', type: 'objectid', primaryKey: true, ruleOperators: ['_eq', '_neq', '_in', '_nin', '_is_null'] },
+          { name: 'total', type: 'int4', primaryKey: false, ruleOperators: ['_eq', '_neq', '_gt', '_gte', '_lt', '_lte', '_in', '_is_null'] },
+        ],
+        references: [],
+        referencedBy: [],
+      },
+    ],
+    functions: [],
+  };
+
+  it('is read by its own name and offers only the comparisons the engine has', async () => {
+    const { routes, sent } = withData(() => ({ body: { data: { orders: [{ id: 'a1', total: 5 }] } } }));
+    const { user } = await openConsole('#/data/shop.orders', { ...routes, 'GET /schema': { body: COLLECTIONS } });
+
+    expect(await screen.findByRole('cell', { name: 'a1' })).toBeVisible();
+    expect(sent[0]?.query).toBe('{ orders(limit: 25, offset: 0) { id total } }');
+    const operators = within(screen.getByRole('combobox', { name: 'Filter operator' })).getAllByRole('option').map((option) => option.textContent);
+    expect(operators).toEqual(['eq', 'neq', 'isNull']);
+
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Filter column' }), 'total');
+    const numeric = within(screen.getByRole('combobox', { name: 'Filter operator' })).getAllByRole('option').map((option) => option.textContent);
+    expect(numeric).toEqual(['eq', 'neq', 'gt', 'gte', 'lt', 'lte', 'isNull']);
+  });
+});

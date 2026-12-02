@@ -11,7 +11,7 @@ Reads and writes (insert, update, delete by id) go through the same permission f
 | GraphQL | list, get by id, filters, ordering, paging, introspection, insert, update and delete by id | relationships, aggregates, subscriptions |
 | Permissions | select, insert, update and delete per role from `permissions.yaml`: filters, checks, column lists, presets | `_not`, nested groups, relationships, `_exists`, per-role row limits |
 | REST | list, filter, order, page, bulk insert, update and delete by id or by filter, OpenAPI description, under the same permissions ([REST](#rest)) | `rpc`, embedding, cursor paging |
-| Console | not served | collection browser |
+| Console | schema page, data browser (browse, filter, add, edit, delete as service; read-only as a role), permissions page with the rule builder, REST and GraphQL explorer | "test as role" with an unsaved draft (answers `draft_unavailable`); relations on the schema page; `in` / `notIn` in the data browser filter; nested groups in the rule builder (it offers one flat group, as the engine enforces) |
 | Roles | every role the document names (`anon` and unnamed roles see no collection); the `service` role bypasses the rules | |
 
 ## Start

@@ -15,6 +15,7 @@ import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.UserContext;
+import io.github.excalibase.spi.DocumentCollection;
 import io.github.excalibase.spi.DocumentRestRequest;
 import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.spi.QueryEngine;
@@ -113,6 +114,11 @@ final class MongoQueryEngine implements QueryEngine {
     @Override
     public Map<String, Object> openApi(UserContext caller) {
         return openApi.describe(MaskView.of(catalog, columns, rows, writes, caller));
+    }
+
+    @Override
+    public List<DocumentCollection> collections() {
+        return CollectionDescriptions.of(catalog);
     }
 
     @Override

@@ -7,6 +7,7 @@ import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.security.PermissionErrors;
+import io.github.excalibase.spi.DocumentCollection;
 import io.github.excalibase.spi.DocumentRestGateway;
 import io.github.excalibase.spi.DocumentRestRequest;
 import io.github.excalibase.spi.DocumentRestResponse;
@@ -23,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -39,6 +41,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentEngines.class);
+    private static final String REFUSED_LOG = "document_permissions_refused: {}";
 
     private record Built(long version, QueryEngine engine) {
     }
@@ -47,6 +50,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
     private final Map<String, Object> connection;
     private final PermissionProvider permissions;
     private final String projectId;
+    private final String database;
     private final AtomicReference<Built> current = new AtomicReference<>();
 
     @Inject
@@ -68,6 +72,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         this.databaseType = databaseType;
         this.permissions = permissions;
         this.projectId = projectId;
+        this.database = database;
         Map<String, Object> settings = new HashMap<>();
         settings.put("uri", uri);
         settings.put("database", database);
@@ -103,7 +108,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         try {
             engine = engineFor(projectId);
         } catch (IllegalStateException refused) {
-            log.error("document_permissions_refused: {}", refused.getMessage());
+            log.error(REFUSED_LOG, refused.getMessage());
             throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
         }
         return engine.execute(query, variables, new RequestCaller(principal, projectId));
@@ -125,6 +130,30 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         return answer(project, principal, (engine, caller) -> new DocumentRestResponse(200, engine.openApi(caller)));
     }
 
+    @Override
+    public String database() {
+        return database;
+    }
+
+    /**
+     * The collections this deployment serves, for the console.
+     *
+     * @throws UnknownProjectException {@code project} is not the project this deployment serves
+     * @throws PermissionsUnavailableException the engine cannot be built from the permission document
+     */
+    @Override
+    public List<DocumentCollection> collections(String project) {
+        if (!projectId.equals(project)) {
+            throw new UnknownProjectException(String.valueOf(project));
+        }
+        try {
+            return engineFor(projectId).collections();
+        } catch (IllegalStateException refused) {
+            log.error(REFUSED_LOG, refused.getMessage());
+            throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
+        }
+    }
+
     @FunctionalInterface
     private interface RestCall {
         DocumentRestResponse run(QueryEngine engine, RequestCaller caller);
@@ -138,7 +167,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         try {
             engine = engineFor(projectId);
         } catch (PermissionsUnavailableException | IllegalStateException refused) {
-            log.error("document_permissions_refused: {}", refused.getMessage());
+            log.error(REFUSED_LOG, refused.getMessage());
             return new DocumentRestResponse(503, PermissionErrors.restBody(PermissionsUnavailableException.CODE, "Permissions unavailable"));
         }
         return call.run(engine, new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId));

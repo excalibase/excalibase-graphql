@@ -104,6 +104,7 @@ final class AdminCaller {
     HttpResponse<Object> servedAs(String projectId, Principal principal, HttpRequest<?> request, DocumentValidation.Draft draft,
                                   Supplier<HttpResponse<Object>> run) {
         request.getAttributes().put(SecurityConstants.PRINCIPAL_ATTR, principal);
+        request.getAttributes().put(SecurityConstants.PROJECT_ATTR, projectId);
         TenantContext.setTenantId(projectId);
         MutablePropagatedContext context = MutablePropagatedContext.of(PropagatedContext.getOrEmpty());
         try {

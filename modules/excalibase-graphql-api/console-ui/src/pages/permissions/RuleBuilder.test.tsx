@@ -152,3 +152,22 @@ describe('testing a rule as a role', () => {
     expect(screen.queryByRole('button', { name: 'Test as user' })).toBeNull();
   });
 });
+
+describe('the row-rule builder on a collection of a document database', () => {
+  it('offers no nested group, which the document engine cannot enforce', async () => {
+    const collection = {
+      schema: 'shop',
+      name: 'orders',
+      kind: 'table',
+      document: true,
+      columns: [{ name: 'owner', type: 'string', primaryKey: false, ruleOperators: ['_eq'], ruleInput: 'text' }],
+      references: [],
+      referencedBy: [],
+    };
+    const tree = { projectId: 'my-app', tables: [] };
+    await openConsole('#/permissions/rules%2Fshop.orders%2Fuser%2Fselect%2Ffilter', withTree(tree, { 'GET /schema': { body: { tables: [collection], functions: [] } } }));
+
+    expect(await screen.findByRole('button', { name: 'Add a test' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Add a group' })).toBeNull();
+  });
+});

@@ -56,7 +56,7 @@ export function RuleEditor({ doc, table, role, operation, part, projectId, initi
 
   return (
     <>
-      <GroupEditor group={group} columns={columns} label="The rule needs" onChange={change} />
+      <GroupEditor group={group} columns={columns} label="The rule needs" onChange={change} flat={table.document === true} />
       {problems.length === 0 ? null : (
         <div role="alert" className="notice bad">
           {problems.map((text) => (

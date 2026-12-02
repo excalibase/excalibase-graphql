@@ -2,11 +2,14 @@ package io.github.excalibase.admin;
 
 import io.github.excalibase.metadata.AdminMetadataView;
 import io.github.excalibase.metadata.DocumentValidation;
+import io.github.excalibase.permissions.PermissionsUnavailableException;
+import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.permissions.compile.PermissionDialect;
 import io.github.excalibase.permissions.compile.RuleOperators;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.schema.ReservedSchemas;
 import io.github.excalibase.schema.SchemaInfo;
+import io.github.excalibase.spi.DocumentRestGateway;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
@@ -40,6 +43,7 @@ import java.util.Optional;
 @Produces(MediaType.APPLICATION_JSON)
 public class AdminController {
 
+    private static final String KEY_ERROR = "error";
     private static final String KEY_SCHEMA = "schema";
     /** The key of a link's table, and the kind of one that is not a view. */
     private static final String KEY_TABLE = "table";
@@ -50,9 +54,11 @@ public class AdminController {
     private final GraphqlSchemaManager schemas;
     private final AdminConfig.ValidationSettings validation;
     private final AdminSchemaCheck schemaCheck;
+    private final DocumentRestGateway documents;
 
     public AdminController(AdminMetadataView metadata, GraphqlSchemaManager schemas,
-                           AdminConfig.ValidationSettings validation) {
+                           AdminConfig.ValidationSettings validation, @Nullable DocumentRestGateway documents) {
+        this.documents = documents;
         this.metadata = metadata;
         this.schemas = schemas;
         this.validation = validation;
@@ -64,7 +70,7 @@ public class AdminController {
     public HttpResponse<Map<String, Object>> metadata() {
         Optional<Map<String, Object>> document = metadata.document();
         if (document.isEmpty()) {
-            return HttpResponse.notFound(Map.<String, Object>of("error", "no_metadata_source"));
+            return HttpResponse.notFound(Map.<String, Object>of(KEY_ERROR, "no_metadata_source"));
         }
         return HttpResponse.ok(withProject(document.get(), validation.projectId()));
     }
@@ -129,13 +135,32 @@ public class AdminController {
 
     @Get("/schema")
     public HttpResponse<Map<String, Object>> schema() {
+        if (schemas.documentMode()) {
+            return documentSchema();
+        }
         GraphqlSchemaManager.EngineState state = schemas.getEngineState();
         if (state == null) {
-            return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
-                    .body(Map.<String, Object>of("error", "schema_unavailable"));
+            return schemaUnavailable();
         }
         SchemaInfo reflected = state.compiler().schemaInfo();
         return HttpResponse.ok(schemaView(reflected, validation.reserved(), ruleDialect(state)));
+    }
+
+    /** A document database's collections, shaped as tables so the console lists, browses and edits them the same way. */
+    private HttpResponse<Map<String, Object>> documentSchema() {
+        if (documents == null) {
+            return schemaUnavailable();
+        }
+        try {
+            return HttpResponse.ok(DocumentSchemaView.of(documents.database(), documents.collections(validation.projectId())));
+        } catch (PermissionsUnavailableException | UnknownProjectException _) {
+            return schemaUnavailable();
+        }
+    }
+
+    private static HttpResponse<Map<String, Object>> schemaUnavailable() {
+        return HttpResponse.<Map<String, Object>>status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(Map.<String, Object>of(KEY_ERROR, "schema_unavailable"));
     }
 
     /** The dialect rules compile for, or null when this database cannot enforce them: the console then offers no rule builder. */

@@ -38,6 +38,19 @@ public enum FieldKind {
         };
     }
 
+    /** The column type name the console reads for this kind, the names it already knows from SQL. */
+    public String consoleType() {
+        return switch (this) {
+            case STRING -> "text";
+            case OBJECT_ID -> "objectid";
+            case INT -> "int4";
+            case LONG -> "int8";
+            case DOUBLE -> "float8";
+            case BOOLEAN -> "bool";
+            case DATETIME -> "timestamptz";
+        };
+    }
+
     public static FieldKind parse(String declared) {
         String normalised = declared == null ? "" : declared.trim().replace("_", "").toLowerCase(Locale.ROOT);
         return switch (normalised) {

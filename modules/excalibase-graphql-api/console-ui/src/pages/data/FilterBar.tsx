@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { SchemaTable } from '../../api';
-import { OPERATORS, type Filter, type Operator } from '../../lib/dataQuery';
+import { operatorsFor, type Filter, type Operator } from '../../lib/dataQuery';
 
 interface Props {
   table: SchemaTable;
@@ -15,6 +15,15 @@ export function FilterBar({ table, applied, onApply }: Props) {
   const [op, setOp] = useState<Operator>('eq');
   const [value, setValue] = useState('');
 
+  const operators = operatorsFor(table, column);
+
+  function pickColumn(name: string) {
+    setColumn(name);
+    if (!operatorsFor(table, name).includes(op)) {
+      setOp('eq');
+    }
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault();
     onApply({ column, op, value });
@@ -22,7 +31,7 @@ export function FilterBar({ table, applied, onApply }: Props) {
 
   return (
     <form className="actions" onSubmit={submit} aria-label="Filter rows">
-      <select className="input" aria-label="Filter column" value={column} onChange={(event) => setColumn(event.target.value)}>
+      <select className="input" aria-label="Filter column" value={column} onChange={(event) => pickColumn(event.target.value)}>
         {table.columns.map((entry) => (
           <option key={entry.name} value={entry.name}>
             {entry.name}
@@ -30,7 +39,7 @@ export function FilterBar({ table, applied, onApply }: Props) {
         ))}
       </select>
       <select className="input" aria-label="Filter operator" value={op} onChange={(event) => setOp(event.target.value as Operator)}>
-        {OPERATORS.map((operator) => (
+        {operators.map((operator) => (
           <option key={operator} value={operator}>
             {operator}
           </option>
