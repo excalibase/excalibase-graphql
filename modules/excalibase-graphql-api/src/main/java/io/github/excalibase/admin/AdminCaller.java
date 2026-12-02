@@ -120,7 +120,9 @@ final class AdminCaller {
         } catch (ProjectPausedException _) {
             return refusal(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
         } catch (SurfaceNotServedException _) {
-            return refusal(HttpStatus.CONFLICT, "Testing a draft is not available for this database", "draft_unavailable");
+            return draft == null
+                    ? refusal(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database", SurfaceNotServedException.CODE)
+                    : refusal(HttpStatus.CONFLICT, "Testing a draft is not available for this database", "draft_unavailable");
         } catch (VaultCredentialException | SchemaUnavailableException _) {
             return refusal(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable");
         } finally {
