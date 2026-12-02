@@ -73,8 +73,8 @@ public final class TenantDocumentEngines implements AutoCloseable {
             return database == current && permissionsVersion == document.version();
         }
 
-        boolean builtFrom(String project, VaultCredentials record) {
-            return projectId.equals(project) && database.document().equals(record);
+        boolean builtFrom(String project, VaultCredentials credentials) {
+            return projectId.equals(project) && database.document().equals(credentials);
         }
 
         void close() {
@@ -207,15 +207,15 @@ public final class TenantDocumentEngines implements AutoCloseable {
 
     /** Only named fields of the project's own record and permissions: no URI and no hand-written rule can get in. */
     private Map<String, Object> settings(TenantDatabase database, PermissionSet document) {
-        VaultCredentials record = database.document();
+        VaultCredentials credentials = database.document();
         Map<String, Object> settings = new HashMap<>();
-        settings.put("host", record.host());
-        settings.put("port", record.port());
-        settings.put("username", record.username());
-        settings.put("password", record.password());
-        settings.put("database", record.database());
-        settings.put("collections", collections(record.collections()));
-        settings.put("sslContext", trust.apply(record.serverCa()));
+        settings.put("host", credentials.host());
+        settings.put("port", credentials.port());
+        settings.put("username", credentials.username());
+        settings.put("password", credentials.password());
+        settings.put("database", credentials.database());
+        settings.put("collections", collections(credentials.collections()));
+        settings.put("sslContext", trust.apply(credentials.serverCa()));
         settings.put("permissions", document);
         settings.put("maxTimeMs", limits.maxTimeMs());
         settings.put("maxRows", (long) limits.maxRows());
@@ -233,13 +233,13 @@ public final class TenantDocumentEngines implements AutoCloseable {
     /** A record left the manager's cache: the engine built from exactly it closes, and no other. Idempotent. */
     private void released(DocumentRelease release) {
         Entry held = current.get(release.projectId());
-        if (held != null && held.builtFrom(release.projectId(), release.record())
+        if (held != null && held.builtFrom(release.projectId(), release.credentials())
                 && current.remove(release.projectId(), held)) {
             retire(held);
         }
         if (release.now()) {
             List.copyOf(retiring.keySet()).stream()
-                    .filter(entry -> entry.builtFrom(release.projectId(), release.record()))
+                    .filter(entry -> entry.builtFrom(release.projectId(), release.credentials()))
                     .forEach(this::closeNow);
         }
     }

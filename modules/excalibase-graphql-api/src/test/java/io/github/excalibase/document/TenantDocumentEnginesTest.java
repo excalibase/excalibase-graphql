@@ -223,12 +223,12 @@ class TenantDocumentEnginesTest {
         engines.close();
         engines = engines(LONG_GRACE);
         QueryEngine engineA = engines.engineFor(PROJECT_A);
-        VaultCredentials record = databases.getDatabase(null, PROJECT_A).document();
+        VaultCredentials credentials = databases.getDatabase(null, PROJECT_A).document();
 
-        releases.accept(new DocumentRelease(PROJECT_A, record, false));
+        releases.accept(new DocumentRelease(PROJECT_A, credentials, false));
         verify(engineA, never()).close();
-        releases.accept(new DocumentRelease(PROJECT_A, record, true));
-        releases.accept(new DocumentRelease(PROJECT_A, record, true));
+        releases.accept(new DocumentRelease(PROJECT_A, credentials, true));
+        releases.accept(new DocumentRelease(PROJECT_A, credentials, true));
 
         verify(engineA).close();
     }
