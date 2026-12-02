@@ -133,7 +133,7 @@ class CrossSurfacePermissionsIntegrationTest extends EngineIntegrationTest {
 
     private String jwt(String role) throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                .subject(CALLER).claim("projectId", PROJECT).claim("role", role).claim("scope", "authenticated")
+                .subject(CALLER).claim("userId", CALLER).claim("projectId", PROJECT).claim("role", role).claim("scope", "authenticated")
                 .audience("excalibase:" + PROJECT).issuer("excalibase")
                 .issueTime(Date.from(Instant.parse("2024-01-01T00:00:00Z")))
                 .expirationTime(Date.from(Instant.parse("2099-01-01T00:00:00Z"))).build();
