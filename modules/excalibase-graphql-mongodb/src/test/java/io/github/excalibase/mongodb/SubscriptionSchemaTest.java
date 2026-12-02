@@ -55,7 +55,7 @@ class SubscriptionSchemaTest {
 
         assertThat(subscriptionFields(engine)).extracting(field -> field.get("name"))
                 .containsExactly("ordersChanges", "orderItemsChanges");
-        assertThat(data(engine, CHANGE_EVENT).get("__type")).isEqualTo(Map.of("fields", List.of(Map.of("name", "operation"),
+        assertThat(data(engine, CHANGE_EVENT)).containsEntry("__type", Map.of("fields", List.of(Map.of("name", "operation"),
                 Map.of("name", "table"), Map.of("name", "data"), Map.of("name", "timestamp"))));
     }
 

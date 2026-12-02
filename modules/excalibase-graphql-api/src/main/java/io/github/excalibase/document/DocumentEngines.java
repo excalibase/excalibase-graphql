@@ -45,6 +45,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentEngines.class);
     private static final String REFUSED_LOG = "document_permissions_refused: {}";
+    private static final String NOT_ENFORCEABLE = "The permission document cannot be enforced";
 
     private record Built(long version, QueryEngine engine) {
     }
@@ -127,7 +128,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
             engine = engineFor(projectId);
         } catch (IllegalStateException refused) {
             log.error(REFUSED_LOG, refused.getMessage());
-            throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
+            throw new PermissionsUnavailableException(NOT_ENFORCEABLE, refused);
         }
         return engine.execute(query, variables, new RequestCaller(principal, projectId));
     }
@@ -168,7 +169,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
             return engineFor(projectId).collections();
         } catch (IllegalStateException refused) {
             log.error(REFUSED_LOG, refused.getMessage());
-            throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
+            throw new PermissionsUnavailableException(NOT_ENFORCEABLE, refused);
         }
     }
 
@@ -207,7 +208,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
             built = builtFor(projectId);
         } catch (IllegalStateException refused) {
             log.error(REFUSED_LOG, refused.getMessage());
-            throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
+            throw new PermissionsUnavailableException(NOT_ENFORCEABLE, refused);
         }
         RequestCaller caller = new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId);
         return built.engine().changes(collection, caller)

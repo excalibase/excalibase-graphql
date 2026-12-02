@@ -72,12 +72,9 @@ final class DocumentChangeFilter implements ChangeFilter {
 
     /** The image as a read shows it, when the caller's select filter keeps it. */
     private Optional<Map<String, Object>> judged(Object image) {
-        Optional<BsonDocument> document = parsed(image);
-        if (document.isEmpty()) {
-            return Optional.empty();
-        }
-        Optional<DocumentMatcher> matcher = matcher();
-        return matcher.isPresent() && matcher.get().matches(document.get()) ? Optional.of(shown(document.get())) : Optional.empty();
+        return parsed(image).flatMap(document -> matcher()
+                .filter(matcher -> matcher.matches(document))
+                .map(matcher -> shown(document)));
     }
 
     private Optional<DocumentMatcher> matcher() {
