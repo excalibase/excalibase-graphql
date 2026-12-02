@@ -30,6 +30,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.util.Date;
 import java.util.Map;
@@ -122,12 +123,14 @@ class CrossSurfacePermissionsIntegrationTest extends EngineIntegrationTest {
     }
 
     @BeforeEach
-    void noPermissions() throws SQLException {
+    void noPermissionsAndFreshRows() throws SQLException {
         permit();
-        try (Connection db = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())) {
-            db.createStatement().execute("DELETE FROM notes WHERE id > 2");
-            db.createStatement().execute("UPDATE notes SET title = 'mine' WHERE id = 1");
-            db.createStatement().execute("UPDATE notes SET title = 'theirs' WHERE id = 2");
+        try (Connection db = DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
+             Statement statement = db.createStatement()) {
+            statement.execute("DELETE FROM notes");
+            statement.execute("INSERT INTO notes (id, owner_id, title, secret) VALUES "
+                    + "(1, 'u-1', 'mine', 'my-secret'), (2, 'u-2', 'theirs', 'their-secret'), (3, 'u-2', 'theirs too', 'x'), "
+                    + "(4, 'u-1', 'mine to delete', 'x'), (5, 'u-1', 'mine to delete too', 'x')");
         }
     }
 
@@ -183,11 +186,11 @@ class CrossSurfacePermissionsIntegrationTest extends EngineIntegrationTest {
     void aRowFilter_holdsOnEverySelectShape() throws Exception {
         ownNotesOnly();
 
-        graphql("{ publicNotes { id } }").expect(jsonPath("$.data.publicNotes.length()").value(1));
+        graphql("{ publicNotes { id } }").expect(jsonPath("$.data.publicNotes.length()").value(3));
         graphql("{ publicNotes(where: { id: { eq: 2 } }) { id } }").expect(jsonPath("$.data.publicNotes.length()").value(0));
         graphql("{ publicNotesConnection(first: 10) { edges { node { id } } } }")
-                .expect(jsonPath("$.data.publicNotesConnection.edges.length()").value(1));
-        rest("notes").expect(jsonPath("$.data.length()").value(1));
+                .expect(jsonPath("$.data.publicNotesConnection.edges.length()").value(3));
+        rest("notes").expect(jsonPath("$.data.length()").value(3));
         rest("notes?id=eq.2").expect(jsonPath("$.data.length()").value(0));
         rest("notes?id=in.(1,2)").expect(jsonPath("$.data.length()").value(1));
         rest("notes?or=(id.eq.2,id.eq.1)").expect(jsonPath("$.data.length()").value(1));
@@ -209,15 +212,12 @@ class CrossSurfacePermissionsIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    void anUpdateAndADelete_reachOnlyTheCallersRowsOnEverySurface() throws Exception {
-        ownNotesOnly();
+    void anUpdate_reachesOnlyTheCallersRowsOnEverySurface() throws Exception {
+        permit(entry(NOTES, ROLE, select("{}", COLUMNS), update(OWNED, OWNED, "[\"title\"]", "{}")));
 
         graphql("mutation { updatePublicNotes(where: { id: { eq: 2 } }, input: { title: \"pwned\" }) { id } }")
                 .expect(jsonPath("$.data.updatePublicNotes.length()").value(0));
         restWrite("PATCH", "notes?id=eq.2", "{\"title\":\"pwned\"}").expect(jsonPath("$.data.length()").value(0));
-        graphql("mutation { deletePublicNotes(where: { id: { eq: 2 } }) { id } }")
-                .expect(jsonPath("$.data.deletePublicNotes.length()").value(0));
-        restWrite("DELETE", "notes?id=eq.2", null).expect(jsonPath("$.data.length()").value(0));
         assertThat(stored("title", 2)).isEqualTo("theirs");
 
         graphql("mutation { updatePublicNotes(where: { id: { eq: 1 } }, input: { title: \"via graphql\" }) { id } }")
@@ -228,25 +228,51 @@ class CrossSurfacePermissionsIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    void aDelete_reachesOnlyTheCallersRowsOnEverySurface() throws Exception {
+        permit(entry(NOTES, ROLE, select("{}", COLUMNS), PermissionDocs.delete(OWNED)));
+
+        graphql("mutation { deletePublicNotes(where: { id: { eq: 2 } }) { id } }")
+                .expect(jsonPath("$.data.deletePublicNotes.length()").value(0));
+        restWrite("DELETE", "notes?id=eq.3", null).expect(jsonPath("$.data.length()").value(0));
+        assertThat(stored("title", 2)).isEqualTo("theirs");
+        assertThat(stored("title", 3)).isEqualTo("theirs too");
+
+        graphql("mutation { deletePublicNotes(where: { id: { eq: 4 } }) { id } }")
+                .expect(jsonPath("$.data.deletePublicNotes.length()").value(1));
+        assertThat(stored("title", 4)).isNull();
+        restWrite("DELETE", "notes?id=eq.5", null).expect(jsonPath("$.data.length()").value(1));
+        assertThat(stored("title", 5)).isNull();
+    }
+
+    /** Patching owner_id to the caller's own id passes the update check, so only the column list can refuse it. */
+    @Test
     void aColumnOutsideTheUpdateList_isRefusedOnEverySurface() throws Exception {
         ownNotesOnly();
 
-        graphql("mutation { updatePublicNotes(where: { id: { eq: 1 } }, input: { owner_id: \"u-2\" }) { id } }")
+        graphql("mutation { updatePublicNotes(where: { id: { eq: 1 } }, input: { owner_id: \"u-1\" }) { id } }")
                 .expect(jsonPath("$.errors[0].message", containsString("owner_id")));
-        assertThat(restWrite("PATCH", "notes?id=eq.1", "{\"owner_id\":\"u-2\"}").status()).isGreaterThanOrEqualTo(400);
-        assertThat(stored("owner_id", 1)).isEqualTo("u-1");
+        HttpAnswer viaRest = restWrite("PATCH", "notes?id=eq.1", "{\"owner_id\":\"u-1\"}");
+        assertThat(viaRest.status()).isEqualTo(403);
+        assertThat(viaRest.body()).contains("permission_denied").contains("owner_id");
     }
 
     @Test
-    void anInsertForSomeoneElse_failsTheCheckOnEverySurface() throws Exception {
+    void anInsert_forTheCallerPassesAndForSomeoneElseFailsTheCheckOnEverySurface() throws Exception {
         ownNotesOnly();
 
-        HttpAnswer viaGraphql = graphql("mutation { createPublicNotes(input: { id: 10, owner_id: \"u-2\", title: \"forged\" }) { id } }");
-        assertThat(viaGraphql.body()).contains("errors");
-        HttpAnswer viaRest = restWrite("POST", "notes", "{\"id\":11,\"owner_id\":\"u-2\",\"title\":\"forged\"}");
-        assertThat(viaRest.status()).isGreaterThanOrEqualTo(400);
-        assertThat(stored("title", 10)).isNull();
-        assertThat(stored("title", 11)).isNull();
+        graphql("mutation { createPublicNotes(input: { id: 10, owner_id: \"u-1\", title: \"own\" }) { id } }")
+                .expect(jsonPath("$.data.createPublicNotes.id").value(10));
+        restWrite("POST", "notes", "{\"id\":11,\"owner_id\":\"u-1\",\"title\":\"own\"}").expect(status().isCreated());
+        assertThat(stored("title", 10)).isEqualTo("own");
+        assertThat(stored("title", 11)).isEqualTo("own");
+
+        HttpAnswer viaGraphql = graphql("mutation { createPublicNotes(input: { id: 12, owner_id: \"u-2\", title: \"forged\" }) { id } }");
+        assertThat(viaGraphql.body()).contains("permission_check_failed");
+        HttpAnswer viaRest = restWrite("POST", "notes", "{\"id\":13,\"owner_id\":\"u-2\",\"title\":\"forged\"}");
+        assertThat(viaRest.status()).isEqualTo(403);
+        assertThat(viaRest.body()).contains("permission_check_failed");
+        assertThat(stored("title", 12)).isNull();
+        assertThat(stored("title", 13)).isNull();
     }
 
     @Test
