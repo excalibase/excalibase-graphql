@@ -13,16 +13,18 @@ import java.util.function.Supplier;
 /**
  * Asks a project's database whether its change stream is sound before a subscription opens on it. A sound
  * answer is kept for a minute, so a burst of subscriptions asks once; a refusal is never kept, so the operator's
- * fix takes effect on the next subscription. At most {@value #MAX_PROJECTS} projects are remembered, expired ones dropped
- * first, so the map cannot grow without bound; a project that does not fit is asked every time. A database that cannot be asked is refused, never trusted.
+ * fix takes effect on the next subscription. At most {@value #MAX_PROJECTS} projects are remembered, expired ones
+ * dropped first, so the map cannot grow without bound; a project that does not fit is asked every time. A database
+ * that cannot be asked is refused, never trusted. Only subscriptions opening after a change are checked: one already
+ * open keeps running if the server's settings are changed later.
  */
 final class ChangeStreamChecks {
 
     private static final Duration SOUND_FOR = Duration.ofMinutes(1);
 
-    private final Supplier<Instant> clock;
     private static final int MAX_PROJECTS = 10_000;
 
+    private final Supplier<Instant> clock;
     private final Map<String, Instant> soundUntil = new ConcurrentHashMap<>();
 
     ChangeStreamChecks(Supplier<Instant> clock) {

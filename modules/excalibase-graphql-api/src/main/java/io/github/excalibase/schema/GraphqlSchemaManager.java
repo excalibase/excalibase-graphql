@@ -493,11 +493,13 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         if (!dialect.supports(DialectFeature.SUBSCRIPTIONS)) {
             throw new SubscriptionsUnsupportedException(dialect.databaseName() + " does not support subscriptions");
         }
-        changeStreamChecks.require(String.valueOf(projectId), dialect, state.probes());
-        return tableFor(state, subscriptionKey).filter(table -> !reservedSchemas.isReservedObject(table)).flatMap(table ->
+        Optional<RealtimeAccess> access = tableFor(state, subscriptionKey).filter(table -> !reservedSchemas.isReservedObject(table)).flatMap(table ->
                 state.plan().changes(table, sessionVariables(principal, projectId))
                         .map(filter -> new RealtimeAccess(table, filter, state.probes(), state.plan().view(),
                                 state.permissionsVersion())));
+        // Asked only once the caller has a table they may follow, so a guess at a name costs the database nothing.
+        access.ifPresent(granted -> changeStreamChecks.require(projectId, dialect, state.probes()));
+        return access;
     }
 
     private static Map<String, String> sessionVariables(Principal principal, String projectId) {

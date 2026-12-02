@@ -15,6 +15,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -62,24 +63,46 @@ public class MysqlDialect implements SqlDialect {
         return EnumSet.of(DialectFeature.AGGREGATES, DialectFeature.UPSERT, DialectFeature.SUBSCRIPTIONS);
     }
 
+    private static final String ALL_SOUND = "SELECT @@GLOBAL.log_bin = 1 AND UPPER(@@GLOBAL.binlog_format) = 'ROW'"
+            + " AND UPPER(@@GLOBAL.binlog_row_image) = 'FULL' AND UPPER(@@GLOBAL.gtid_mode) = 'ON'"
+            + " AND UPPER(@@GLOBAL.enforce_gtid_consistency) = 'ON' AND @@GLOBAL.binlog_row_value_options = ''";
+
+    /** One check per setting, in the order they are named to the operator. */
+    private static final Map<String, String> SETTING_PROBES = new LinkedHashMap<>();
+
+    static {
+        SETTING_PROBES.put("SELECT @@GLOBAL.log_bin = 1",
+                "log_bin is off, so the server keeps no binlog; start it with --log-bin");
+        SETTING_PROBES.put("SELECT UPPER(@@GLOBAL.binlog_format) = 'ROW'",
+                "binlog_format must be ROW, or the binlog holds no row to deliver");
+        SETTING_PROBES.put("SELECT UPPER(@@GLOBAL.binlog_row_image) = 'FULL'",
+                "binlog_row_image must be FULL, or a change carries too few columns to judge by permission");
+        SETTING_PROBES.put("SELECT UPPER(@@GLOBAL.gtid_mode) = 'ON'",
+                "gtid_mode must be ON, or the watcher refuses to start and nothing is delivered");
+        SETTING_PROBES.put("SELECT UPPER(@@GLOBAL.enforce_gtid_consistency) = 'ON'",
+                "enforce_gtid_consistency must be ON, or the watcher refuses to start and nothing is delivered");
+        SETTING_PROBES.put("SELECT @@GLOBAL.binlog_row_value_options = ''",
+                "binlog_row_value_options must be empty, or an update carries a partial JSON diff instead of the value");
+    }
+
     /**
-     * The binlog the watcher reads must exist, hold whole rows and be row-based: a statement-format log carries
-     * no row to deliver, and a minimal row image carries too few columns to judge a delete by the subscriber's
-     * permissions. The login the watcher streams with is checked by the watcher itself, which refuses to start
-     * without REPLICATION SLAVE, REPLICATION CLIENT and SELECT.
+     * What the watcher needs of the server: a row-format binlog with whole rows (a statement log carries no row to
+     * deliver, a minimal image too few columns to judge a delete by permission), GTIDs on, and no partial JSON
+     * values. One query answers when all is sound; only a failing server is asked setting by setting. The login the
+     * watcher streams with is checked by the watcher, which refuses to start without REPLICATION SLAVE,
+     * REPLICATION CLIENT and SELECT.
      */
     @Override
     public List<String> changeStreamProblems(ProbeRunner probes) {
+        if (probes.exists(ALL_SOUND, Map.of())) {
+            return List.of();
+        }
         List<String> problems = new ArrayList<>();
-        if (!probes.exists("SELECT @@GLOBAL.log_bin = 1", Map.of())) {
-            problems.add("log_bin is off, so the server keeps no binlog; start it with --log-bin");
-        }
-        if (!probes.exists("SELECT UPPER(@@GLOBAL.binlog_format) = 'ROW'", Map.of())) {
-            problems.add("binlog_format must be ROW, or the binlog holds no row to deliver");
-        }
-        if (!probes.exists("SELECT UPPER(@@GLOBAL.binlog_row_image) = 'FULL'", Map.of())) {
-            problems.add("binlog_row_image must be FULL, or a change carries too few columns to judge by permission");
-        }
+        SETTING_PROBES.forEach((sql, problem) -> {
+            if (!probes.exists(sql, Map.of())) {
+                problems.add(problem);
+            }
+        });
         return problems;
     }
 

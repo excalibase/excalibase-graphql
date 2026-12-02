@@ -28,7 +28,8 @@ class MysqlBinlogProbeIntegrationTest {
     private static final String ROW_IMAGE_FULL = "binlog_row_image must be FULL";
     private static final String FORMAT_ROW = "binlog_format must be ROW";
 
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
+    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4")
+            .withCommand("--gtid-mode=ON", "--enforce-gtid-consistency=ON");
     static final MySQLContainer<?> withoutBinlog = new MySQLContainer<>("mysql:8.4").withCommand("--skip-log-bin");
 
     @BeforeAll
@@ -93,6 +94,16 @@ class MysqlBinlogProbeIntegrationTest {
         assertThatThrownBy(() -> engineOn(mysql, true))
                 .hasStackTraceContaining(FORMAT_ROW)
                 .hasStackTraceContaining(ROW_IMAGE_FULL);
+    }
+
+    @Test
+    void aServerWithoutGtidsStopsTheStartAndNamesTheSettings() {
+        try (MySQLContainer<?> noGtid = new MySQLContainer<>("mysql:8.4")) {
+            noGtid.start();
+            assertThatThrownBy(() -> engineOn(noGtid, true))
+                    .hasStackTraceContaining("gtid_mode must be ON")
+                    .hasStackTraceContaining("enforce_gtid_consistency must be ON");
+        }
     }
 
     @Test

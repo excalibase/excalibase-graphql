@@ -106,7 +106,8 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
                 .withInitScript("init-mysql-realtime.sql")
                 .withCopyToContainer(Transferable.of(PKI.serverCertificate), "/tls/server.crt")
                 .withCopyToContainer(Transferable.of(PKI.serverKey), "/tls/server.key")
-                .withCommand("--ssl-cert=/tls/server.crt", "--ssl-key=/tls/server.key");
+                .withCommand("--ssl-cert=/tls/server.crt", "--ssl-key=/tls/server.key", "--gtid-mode=ON",
+                        "--enforce-gtid-consistency=ON");
     }
 
     private static Path createPkiDir() {

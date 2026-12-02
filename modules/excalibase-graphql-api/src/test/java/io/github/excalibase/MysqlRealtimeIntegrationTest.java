@@ -53,7 +53,8 @@ class MysqlRealtimeIntegrationTest extends EngineIntegrationTest {
     private static final String ROLE = "app_authenticated";
     private static final String NOTES_CHANGES = "testNotesChanges";
 
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4").withInitScript("init-mysql-realtime.sql");
+    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4")
+            .withInitScript("init-mysql-realtime.sql").withCommand("--gtid-mode=ON", "--enforce-gtid-consistency=ON");
 
     private static final ECPrivateKey PRIVATE_KEY;
     private static final StubControlPlane CONTROL_PLANE;
