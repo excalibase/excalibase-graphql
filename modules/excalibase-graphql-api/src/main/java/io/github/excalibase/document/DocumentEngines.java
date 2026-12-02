@@ -22,9 +22,15 @@ import jakarta.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -41,6 +47,7 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentEngines.class);
     private static final String REFUSED_LOG = "document_permissions_refused: {}";
+    private static final Duration RETIRE_GRACE = Duration.ofSeconds(90);
 
     private record Built(long version, QueryEngine engine) {
     }
@@ -51,6 +58,13 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
     private final String projectId;
     private final String database;
     private final AtomicReference<Built> current = new AtomicReference<>();
+    private final Duration grace;
+    private final Set<QueryEngine> retiring = ConcurrentHashMap.newKeySet();
+    private final ScheduledExecutorService closer = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "document-engine-closer");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     @Inject
     public DocumentEngines(@Value("${app.database-type}") String databaseType,
@@ -61,6 +75,12 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
                            @Value("${app.max-rows:30}") int maxRows,
                            @Value("${app.project-id:}") String projectId,
                            @Nullable PermissionProvider permissions) {
+        this(databaseType, uri, database, collectionsFile, maxTimeMs, maxRows, projectId, permissions, RETIRE_GRACE);
+    }
+
+    /** @param grace how long a replaced engine keeps serving the requests already running on it */
+    DocumentEngines(String databaseType, String uri, String database, String collectionsFile, long maxTimeMs,
+                    int maxRows, String projectId, PermissionProvider permissions, Duration grace) {
         if (permissions == null || !permissions.configured()) {
             throw new IllegalStateException("A " + databaseType + " database is served only under a permission document: "
                     + "set app.security.jwt-enabled and a metadata source (METADATA_SOURCE), there is no open mode");
@@ -79,6 +99,7 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
         settings.put("maxTimeMs", maxTimeMs);
         settings.put("maxRows", (long) maxRows);
         this.connection = Map.copyOf(settings);
+        this.grace = grace;
     }
 
     /** Builds the engine for the document now served, so an invalid document stops the start rather than the first request. */
@@ -209,16 +230,30 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
             QueryEngine built = QueryEngineFactory.create(databaseType, settings);
             current.set(new Built(document.version(), built));
             if (held != null) {
-                held.engine().close();
+                retire(held.engine());
             }
             log.info("document_engine_built type={} permissions_version={}", databaseType, document.version());
             return built;
         }
     }
 
+    /** A replaced engine may be serving a request right now: it is closed after the grace period, not under it. */
+    private void retire(QueryEngine replaced) {
+        retiring.add(replaced);
+        closer.schedule(() -> closeRetired(replaced), grace.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private void closeRetired(QueryEngine replaced) {
+        if (retiring.remove(replaced)) {
+            replaced.close();
+        }
+    }
+
     @PreDestroy
     @Override
     public void close() {
+        closer.shutdownNow();
+        List.copyOf(retiring).forEach(this::closeRetired);
         Built held = current.getAndSet(null);
         if (held != null) {
             held.engine().close();
