@@ -208,7 +208,7 @@ class CrossSurfacePermissionsIntegrationTest extends EngineIntegrationTest {
         rest("notes?select=id,secret").expect(status().isBadRequest());
         rest("notes?secret=eq.my-secret").expect(status().isBadRequest());
         rest("notes?order=secret.asc").expect(status().isBadRequest());
-        rest("notes").expect(content().string(not(containsString("my-secret"))));
+        rest("notes").expect(jsonPath("$.data.length()").value(3)).expect(content().string(not(containsString("my-secret"))));
     }
 
     @Test
