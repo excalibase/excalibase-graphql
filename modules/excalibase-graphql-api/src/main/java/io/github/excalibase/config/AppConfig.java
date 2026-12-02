@@ -131,7 +131,6 @@ public class AppConfig {
             JwtEnabledSetting jwtEnabledSetting,
             @Value("${app.security.auth.jwks-url:}") String jwksUrl,
             @Value("${app.security.auth.hmac-secret:}") String hmacSecret,
-            @Value("${app.security.auth.jwks-ttl-minutes:}") String jwksTtlMinutes,
             @Value("${app.security.auth.issuer:}") String issuer,
             @Value("${app.security.auth.require-aud:true}") boolean requireAud,
             @Value("${app.security.auth.aud-prefix:excalibase:}") String audPrefix,
@@ -139,7 +138,7 @@ public class AppConfig {
             @Value("${app.security.multi-tenant.provisioning-pat:}") String provisioningPat,
             @Value("${app.security.multi-tenant.provisioning-pat-file:}") String provisioningPatFile) {
         return new SecurityProperties(jwtEnabledSetting.enabled(),
-                new SecurityProperties.Auth(jwksUrl, hmacSecret, jwksTtlMinutes, blankToNull(issuer), requireAud, audPrefix),
+                new SecurityProperties.Auth(jwksUrl, hmacSecret, blankToNull(issuer), requireAud, audPrefix),
                 new SecurityProperties.MultiTenant(provisioningUrl, provisioningPat, provisioningPatFile));
     }
 

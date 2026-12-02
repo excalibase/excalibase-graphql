@@ -34,7 +34,6 @@ public record SecurityProperties(
     public record Auth(
             String jwksUrl,
             String hmacSecret,
-            String jwksTtlMinutes,
             String issuer,
             /**
              * EXC-11. When true (the default), a token is accepted only if its

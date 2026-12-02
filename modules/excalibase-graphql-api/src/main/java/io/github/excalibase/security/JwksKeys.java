@@ -47,12 +47,24 @@ public final class JwksKeys {
     private final Fetcher fetcher;
     private final long ttlMillis;
     private final long minRetryMillis;
+    private final long maxStaleMillis;
     private final LongSupplier clock;
     private final ReentrantLock refreshing = new ReentrantLock();
     private final AtomicReference<Snapshot> snapshot;
     private volatile long lastAttemptMillis;
 
     public JwksKeys(Fetcher fetcher, Duration ttl, Duration minRetry, LongSupplier millisClock, List<Key> initial) {
+        this(fetcher, ttl, minRetry, millisClock, initial, Duration.ZERO);
+    }
+
+    /**
+     * As above, plus the longest the held keys are trusted without a successful fetch; zero means no bound. Past
+     * it no key is offered, so every token is refused: after an emergency rotation a retired key must not keep
+     * verifying behind an auth service the engine cannot reach.
+     */
+    public JwksKeys(Fetcher fetcher, Duration ttl, Duration minRetry, LongSupplier millisClock, List<Key> initial,
+                    Duration maxStale) {
+        this.maxStaleMillis = maxStale.toMillis();
         this.fetcher = fetcher;
         this.ttlMillis = ttl.toMillis();
         this.minRetryMillis = minRetry.toMillis();
@@ -63,11 +75,15 @@ public final class JwksKeys {
 
     /** The keys a token with {@code keyId} (null when it names none) may be verified with. */
     public List<Key> keysFor(String keyId) {
-        if (clock.getAsLong() - snapshot.get().fetchedAtMillis() >= ttlMillis) {
+        long refreshAfterMillis = maxStaleMillis > 0 ? Math.min(ttlMillis, maxStaleMillis) : ttlMillis;
+        if (clock.getAsLong() - snapshot.get().fetchedAtMillis() >= refreshAfterMillis) {
             refresh();
         }
         if (keyId != null && snapshot.get().keys().stream().noneMatch(key -> keyId.equals(key.keyId()))) {
             refresh();
+        }
+        if (maxStaleMillis > 0 && clock.getAsLong() - snapshot.get().fetchedAtMillis() >= maxStaleMillis) {
+            return List.of();
         }
         List<Key> keys = snapshot.get().keys();
         if (keyId == null) {

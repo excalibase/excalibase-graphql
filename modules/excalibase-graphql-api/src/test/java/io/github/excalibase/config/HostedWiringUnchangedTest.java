@@ -41,7 +41,7 @@ class HostedWiringUnchangedTest {
 
     private static JwtService hostedService() {
         SecurityProperties props = new SecurityProperties(true,
-                new SecurityProperties.Auth(null, SECRET, null, null, null, null),
+                new SecurityProperties.Auth(null, SECRET, null, null, null),
                 new SecurityProperties.MultiTenant("http://provisioning/api", "", ""));
         return new AppConfig().jwtService(props, 30, null, EngineAuth.of(true));
     }
@@ -63,7 +63,7 @@ class HostedWiringUnchangedTest {
     @DisplayName("the three-argument form the existing tests use is the same as with no engine settings")
     void threeArgumentFormIsUnchanged() throws Exception {
         SecurityProperties props = new SecurityProperties(true,
-                new SecurityProperties.Auth(null, SECRET, null, null, null, null), null);
+                new SecurityProperties.Auth(null, SECRET, null, null, null), null);
 
         assertThat(new AppConfig().jwtService(props, 30, null).verify(token("excalibase:proj-1"), "proj-1").userId())
                 .isEqualTo("u-1");

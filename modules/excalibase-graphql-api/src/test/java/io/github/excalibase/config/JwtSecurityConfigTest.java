@@ -42,7 +42,7 @@ class JwtSecurityConfigTest {
     @DisplayName("authentication on with neither JWKS nor HMAC refuses with a clear message")
     void noVerifier_refuses() {
         SecurityProperties props = new SecurityProperties(true,
-                new SecurityProperties.Auth(null, " ", null, null, null, null), null);
+                new SecurityProperties.Auth(null, " ", null, null, null), null);
 
         assertThatThrownBy(() -> new AppConfig().jwtService(props, 30, null))
                 .isInstanceOf(IllegalStateException.class)
@@ -55,7 +55,7 @@ class JwtSecurityConfigTest {
     @DisplayName("both a JWKS URL and an HMAC secret is refused, never one picked silently")
     void bothVerifiers_refused() {
         SecurityProperties props = new SecurityProperties(true,
-                new SecurityProperties.Auth("http://auth/jwks.json", SECRET, null, null, null, null), null);
+                new SecurityProperties.Auth("http://auth/jwks.json", SECRET, null, null, null), null);
 
         assertThatThrownBy(() -> new AppConfig().jwtService(props, 30, null))
                 .isInstanceOf(IllegalStateException.class)

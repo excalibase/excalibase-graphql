@@ -45,6 +45,44 @@ class JwksKeysTest {
     }
 
     @Test
+    void keysThatCannotBeRefreshedPastTheBoundAreNotTrusted() throws Exception {
+        long[] now = {0};
+        boolean[] authDown = {false};
+        JwksKeys.Key held = key("a");
+        Duration maxStale = Duration.ofMinutes(5);
+        JwksKeys keys = new JwksKeys(() -> {
+            if (authDown[0]) {
+                throw new java.io.IOException("auth is down");
+            }
+            return List.of(held);
+        }, TTL, MIN_RETRY, () -> now[0], List.of(held), maxStale);
+        authDown[0] = true;
+
+        now[0] = maxStale.toMillis() - 1;
+        assertThat(keys.keysFor("a")).as("inside the bound the held keys still verify").containsExactly(held);
+
+        now[0] = maxStale.toMillis() + 1;
+        assertThat(keys.keysFor("a")).as("past the bound a retired key must not verify forever").isEmpty();
+
+        authDown[0] = false;
+        now[0] += MIN_RETRY.toMillis() + 1;
+        assertThat(keys.keysFor("a")).as("a recovered auth restores verification").containsExactly(held);
+    }
+
+    @Test
+    void withoutABoundHeldKeysNeverGoStale() throws Exception {
+        long[] now = {0};
+        JwksKeys.Key held = key("a");
+        JwksKeys keys = new JwksKeys(() -> {
+            throw new java.io.IOException("auth is down");
+        }, TTL, MIN_RETRY, () -> now[0], List.of(held));
+
+        now[0] = Duration.ofDays(30).toMillis();
+
+        assertThat(keys.keysFor("a")).containsExactly(held);
+    }
+
+    @Test
     void aHangingRefreshDoesNotBlockOtherRequests() throws Exception {
         long[] now = {0};
         CountDownLatch fetching = new CountDownLatch(1);
