@@ -225,11 +225,11 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
 
     @Test
     @Order(1)
-    void aTenantWhoseBinlogCarriesNoRowsIsRefusedWithTheReason_andTheOtherTenantIsNot() throws Exception {
+    void aTenantWhoseBinlogCarriesNoRowsIsRefused_andTheOtherTenantIsNot() throws Exception {
         setGlobal(tenantB, "binlog_format", "STATEMENT");
         try {
             try (ChangeSubscriber refused = subscribe(TENANT_B, ALICE)) {
-                assertThat(refused.refusal()).contains("realtime_unavailable").contains("binlog_format must be ROW");
+                assertThat(refused.refusal()).contains("realtime_unavailable").doesNotContain("binlog_format");
             }
             ChangeSubscriber served = subscribe(TENANT_A, ALICE);
             publish(TENANT_A, "INSERT", 1, ALICE, "a fine tenant");

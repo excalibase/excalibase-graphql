@@ -49,7 +49,7 @@ class NatsCDCServiceTest {
         service.start();
 
         assertThat(service.isRunning()).isFalse();
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test
@@ -117,7 +117,7 @@ class NatsCDCServiceTest {
 
         invokeHandleMessage(msg);
 
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
         verify(msg).ack();
     }
 
@@ -129,7 +129,7 @@ class NatsCDCServiceTest {
 
         invokeHandleMessage(msg);
 
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
         verify(msg).ack();
     }
 
@@ -144,7 +144,7 @@ class NatsCDCServiceTest {
         invokeHandleMessage(msg);
 
         assertThat(reloads).hasValue(1);
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test
@@ -155,7 +155,7 @@ class NatsCDCServiceTest {
 
         invokeHandleMessage(msg);
 
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test
@@ -173,7 +173,7 @@ class NatsCDCServiceTest {
 
         assertThat(firstCount).hasValue(1);
         assertThat(secondCount).hasValue(1);
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
         verify(msg).ack();
     }
 
@@ -199,7 +199,7 @@ class NatsCDCServiceTest {
 
         verify(msg).term();
         verify(msg, never()).ack();
-        verify(subscriptionService, never()).publish(any(String.class), any(CDCEvent.class));
+        verify(subscriptionService, never()).publish(any(), any());
     }
 
     @Test

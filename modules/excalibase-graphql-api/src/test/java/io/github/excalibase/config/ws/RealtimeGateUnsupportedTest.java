@@ -36,7 +36,7 @@ class RealtimeGateUnsupportedTest {
     }
 
     @Test
-    void aServerWhoseBinlogCarriesNoRowsRefusesTheSubscriptionWithTheReasons() {
+    void aServerWhoseBinlogCarriesNoRowsRefusesTheSubscriptionAndKeepsTheReasonsToItself() {
         AccessPlans plans = mock(AccessPlans.class);
         when(plans.realtime(any(), any(), any(), any())).thenThrow(new ChangeStreamUnavailableException(
                 List.of("binlog_format must be ROW, or the binlog holds no row to deliver")));
@@ -48,7 +48,7 @@ class RealtimeGateUnsupportedTest {
         RealtimeGate.Opening opening = RealtimeGate.open(plans, session, "orders", true);
 
         assertThat(opening.delivery()).isNull();
-        assertThat(opening.refusal()).startsWith("realtime_unavailable").contains("binlog_format must be ROW");
+        assertThat(opening.refusal()).isEqualTo("realtime_unavailable");
         assertThat(opening.unavailable()).isFalse();
     }
 
