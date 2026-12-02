@@ -98,6 +98,10 @@ final class MongoRest {
         } catch (RequestException e) {
             return failure(400, BAD_REQUEST, e.getMessage());
         } catch (RuntimeException e) {
+            if (Outage.is(e)) {
+                log.warn("MongoDB out of reach: {}", e.getClass().getSimpleName());
+                return failure(503, Outage.CODE, Outage.MESSAGE);
+            }
             log.error("MongoDB REST request failed", e);
             return failure(500, INTERNAL, INTERNAL_MESSAGE);
         }
@@ -279,6 +283,9 @@ final class MongoRest {
         Object extensions = error.get("extensions");
         if (extensions instanceof Map<?, ?> map && PermissionCheckException.CODE.equals(((Map<String, Object>) map).get("code"))) {
             return failure(403, PermissionCheckException.CODE, message);
+        }
+        if (extensions instanceof Map<?, ?> map && Outage.CODE.equals(map.get("code"))) {
+            return failure(503, Outage.CODE, Outage.MESSAGE);
         }
         if (INTERNAL_MESSAGE.equals(message)) {
             return failure(500, INTERNAL, message);
