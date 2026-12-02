@@ -102,6 +102,10 @@ class VaultCredentialServiceTest {
     String valid = "\"username\":\"u\",\"password\":\"p\",\"collections\":[{\"name\":\"orders\"}]";
     serveRecord("doc-no-ca", "{\"engine\":\"documentdb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"10260\","
         + "\"database\":\"app\"," + valid + "}");
+    serveRecord("doc-empty-ca", "{\"engine\":\"documentdb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"10260\","
+        + "\"database\":\"app\",\"sslrootcert\":\"\"," + valid + "}");
+    serveRecord("doc-blank-ca", "{\"engine\":\"documentdb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"10260\","
+        + "\"database\":\"app\",\"sslrootcert\":\" \\n \"," + valid + "}");
     serveRecord("doc-plain", "{\"engine\":\"mongodb\",\"host\":\"h\",\"port\":\"27017\",\"database\":\"app\","
         + "\"sslrootcert\":\"CA\"," + valid + "}");
     serveRecord("doc-bad-host", "{\"engine\":\"mongodb\",\"tls\":\"required\",\"host\":\"h/evil?x=1\",\"port\":\"27017\","
@@ -273,6 +277,16 @@ class VaultCredentialServiceTest {
   void fetchCredentials_documentRecord_tlsCaAndEndpointAreRequired() {
     for (String project : new String[] {"doc-no-ca", "doc-plain", "doc-bad-host", "doc-bad-db"}) {
       assertThrows(VaultCredentialException.class, () -> service.fetchCredentials("duc-corp", project), project);
+    }
+  }
+
+  @Test
+  @DisplayName("a document record whose CA is empty or only whitespace is refused as carrying no CA")
+  void fetchCredentials_documentRecordWithBlankCa_isRefused() {
+    for (String project : new String[] {"doc-empty-ca", "doc-blank-ca"}) {
+      VaultCredentialException refused = assertThrows(VaultCredentialException.class,
+          () -> service.fetchCredentials("duc-corp", project), project);
+      assertTrue(refused.getMessage().contains("carry its CA"), refused.getMessage());
     }
   }
 
