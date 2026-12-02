@@ -97,14 +97,14 @@ class DynamicRoutingDataSourceTest {
     @DisplayName("a request decided as documents never reaches a SQL pool, even once the project's record has become SQL")
     void aRequestDecidedAsDocuments_isRefused_whateverTheRecordSaysNow() throws Exception {
         DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
-        VaultCredentials record = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+        VaultCredentials credentials = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
                 "CA", "[{\"name\":\"orders\"}]");
         DataSource nowSql = mock(DataSource.class);
         when(manager.getDataSource(null, DOC_PROJECT)).thenReturn(nowSql);
         DynamicRoutingDataSource routing = new DynamicRoutingDataSource(manager, null);
         TenantContext.setTenantId(DOC_PROJECT);
         PropagatedContext decided = PropagatedContext.empty()
-                .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, record)));
+                .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, credentials)));
 
         try (PropagatedContext.Scope ignored = decided.propagate()) {
             assertThatThrownBy(routing::getConnection).isInstanceOf(SurfaceNotServedException.class);
@@ -116,14 +116,14 @@ class DynamicRoutingDataSourceTest {
     @DisplayName("a request decided as SQL for another project does not decide this one")
     void aDecisionForAnotherProject_isNotThisProjects() throws Exception {
         DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
-        VaultCredentials record = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+        VaultCredentials credentials = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
                 "CA", "[{\"name\":\"orders\"}]");
         DataSource own = mock(DataSource.class);
         when(manager.getDataSource(null, "proj-sql")).thenReturn(own);
         DynamicRoutingDataSource routing = new DynamicRoutingDataSource(manager, null);
         TenantContext.setTenantId("proj-sql");
         PropagatedContext decided = PropagatedContext.empty()
-                .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, record)));
+                .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, credentials)));
 
         try (PropagatedContext.Scope ignored = decided.propagate()) {
             routing.getConnection();

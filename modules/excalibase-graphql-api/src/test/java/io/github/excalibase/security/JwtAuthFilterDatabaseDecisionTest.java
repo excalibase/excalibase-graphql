@@ -107,27 +107,27 @@ class JwtAuthFilterDatabaseDecisionTest {
 
     @Test
     void aSqlProject_isReadOnce_andThatRecordIsCarriedAndHandedToThePlan() throws Exception {
-        TenantDatabase record = sql();
-        when(databases.getDatabase(null, PROJECT)).thenReturn(record);
+        TenantDatabase known = sql();
+        when(databases.getDatabase(null, PROJECT)).thenReturn(known);
 
         Outcome outcome = run();
 
         assertThat(outcome.refusal()).isNull();
-        assertThat(outcome.carried()).containsSame(record);
-        assertThat(seenByPlan.get()).containsSame(record);
+        assertThat(outcome.carried()).containsSame(known);
+        assertThat(seenByPlan.get()).containsSame(known);
         verify(databases, times(1)).getDatabase(null, PROJECT);
     }
 
     @Test
     void aDocumentProject_isCarriedAsADocumentDecision_andGoesOnWithoutAGuard() throws Exception {
-        TenantDatabase record = document();
-        when(databases.getDatabase(null, PROJECT)).thenReturn(record);
+        TenantDatabase known = document();
+        when(databases.getDatabase(null, PROJECT)).thenReturn(known);
         doReturn(null).when(plans).planFor(any(), any());
 
         Outcome outcome = run();
 
         assertThat(outcome.refusal()).isNull();
-        assertThat(outcome.carried()).containsSame(record);
+        assertThat(outcome.carried()).containsSame(known);
         assertThat(outcome.context().getContext().find(RequestContextElement.class))
                 .hasValueSatisfying(element -> assertThat(element.guard()).isNull());
     }

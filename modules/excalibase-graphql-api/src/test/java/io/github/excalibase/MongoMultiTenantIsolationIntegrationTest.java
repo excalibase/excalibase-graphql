@@ -217,8 +217,8 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
         }
     }
 
-    private static StubControlPlane.Answer standing(AtomicInteger status, String record) {
-        return status.get() == 200 ? new StubControlPlane.Answer(200, record)
+    private static StubControlPlane.Answer standing(AtomicInteger status, String body) {
+        return status.get() == 200 ? new StubControlPlane.Answer(200, body)
                 : new StubControlPlane.Answer(status.get(), "{\"error\":\"not served\"}");
     }
 
@@ -229,11 +229,11 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
         seedMongo();
         seedPostgres();
         String vault = "/api/vault/secrets/projects/";
-        String record = "/credentials/excalibase_app";
-        CONTROL_PLANE.serve(vault + PROJECT_A + record,
+        String credentialsPath = "/credentials/excalibase_app";
+        CONTROL_PLANE.serve(vault + PROJECT_A + credentialsPath,
                 () -> standing(STATUS_A, documentRecord(DB_A, USER_A, PASSWORD_A.get())));
-        CONTROL_PLANE.serve(vault + PROJECT_B + record, () -> standing(STATUS_B, documentRecord(DB_B, USER_B, "pw-b")));
-        CONTROL_PLANE.serveJson(vault + SQL_PROJECT + record, sqlRecord());
+        CONTROL_PLANE.serve(vault + PROJECT_B + credentialsPath, () -> standing(STATUS_B, documentRecord(DB_B, USER_B, "pw-b")));
+        CONTROL_PLANE.serveJson(vault + SQL_PROJECT + credentialsPath, sqlRecord());
         for (String project : List.of(PROJECT_A, PROJECT_B, SQL_PROJECT)) {
             CONTROL_PLANE.serveJson("/api/provision/" + project + "/permissions/", () -> permissions(project));
             CONTROL_PLANE.serveJson("/api/projects/" + project + "/info", "{\"corsAllowedOrigins\":[]}");
