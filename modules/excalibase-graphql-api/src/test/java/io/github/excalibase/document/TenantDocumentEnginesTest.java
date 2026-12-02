@@ -353,4 +353,23 @@ class TenantDocumentEnginesTest {
         assertThat(built).isEmpty();
         verify(databases, never()).getDataSource(any(), any());
     }
+
+    @Test
+    void aDecidedRecordOfAnotherProject_isRefused_andBuildsNoEngine() {
+        TenantDatabase ofB = database(PROJECT_B, HOST_B, COLLECTIONS_B, "pw-b");
+
+        assertThatThrownBy(() -> engines.engineFor(PROJECT_A, ofB)).isInstanceOf(UnknownProjectException.class);
+        assertThat(built).isEmpty();
+    }
+
+    @Test
+    void aStaleDecidedRecord_buildsAtMostOneEngine_thenIsA503() {
+        TenantDatabase decided = database(PROJECT_A, HOST_A, COLLECTIONS_A, "decided");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(database(PROJECT_A, HOST_A, COLLECTIONS_A, "newer"));
+
+        assertThatThrownBy(() -> engines.engineFor(PROJECT_A, decided))
+                .isInstanceOf(TenantDatabaseUnreachableException.class);
+        assertThat(built).hasSize(1);
+        verify(built.getFirst().engine()).close();
+    }
 }

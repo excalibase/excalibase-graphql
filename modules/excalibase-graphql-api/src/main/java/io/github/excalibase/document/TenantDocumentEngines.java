@@ -143,9 +143,12 @@ public final class TenantDocumentEngines implements AutoCloseable {
             if (made != null) {
                 return made.engine;
             }
+            if (decided != null) {
+                break; // the decided record is fixed: building again from it can only be discarded again
+            }
         }
         throw new TenantDatabaseUnreachableException(projectId,
-                new IllegalStateException("the record changed on every build"));
+                new IllegalStateException("the record changed while it was built"));
     }
 
     private TenantDatabase documentDatabase(String projectId) {

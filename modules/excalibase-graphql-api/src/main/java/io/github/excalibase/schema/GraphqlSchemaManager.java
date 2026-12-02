@@ -457,10 +457,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     @Override
     public AccessPlan planFor(Principal principal, MutablePropagatedContext request) {
-        boolean decidedAsDocuments = request != null
-                && RequestDatabase.decided(request.getContext(), String.valueOf(TenantContext.getTenantId()))
-                        .map(TenantDatabase::isDocument).orElse(false);
-        if (documentMode() || decidedAsDocuments) {
+        if (documentMode() || decidedAsDocuments(request)) {
             return null; // the document engine enforces permissions itself, on every request
         }
         EngineState state = resolveEngineState(principal);
@@ -468,6 +465,11 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
             request.add(new ResolvedEngine(principal, TenantContext.getTenantId(), state));
         }
         return state == null ? null : state.plan();
+    }
+
+    private static boolean decidedAsDocuments(MutablePropagatedContext request) {
+        return RequestDatabase.decided(request.getContext(), String.valueOf(TenantContext.getTenantId()))
+                .map(TenantDatabase::isDocument).orElse(false);
     }
 
     @Override
