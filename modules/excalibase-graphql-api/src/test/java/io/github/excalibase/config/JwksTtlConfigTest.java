@@ -115,8 +115,9 @@ class JwksTtlConfigTest {
     @Test
     void theRetiredMinutesSettingIsRefusedAtBootWithTheNewName() {
         SecurityProperties security = security();
+        AppConfig config = new AppConfig();
 
-        assertThatThrownBy(() -> new AppConfig().jwtService(security, 30, null, EngineAuth.NONE, "5"))
+        assertThatThrownBy(() -> config.jwtService(security, 30, null, EngineAuth.NONE, "5"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("jwks-ttl-minutes")
                 .hasMessageContaining("jwks-ttl-seconds");
