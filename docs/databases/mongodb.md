@@ -263,9 +263,9 @@ A request without the session variable a filter needs is refused, and returns no
 
 ## Known limits
 
-- One project per engine. A MongoDB or DocumentDB engine refuses to start in multi-tenant mode (a provisioning URL), and
-  answers `404 project_not_found` for any project but `APP_PROJECT_ID`. Per-project document databases are in progress:
-  see [Multi-tenant vault record](#multi-tenant-vault-record).
+- `APP_DATABASE_TYPE=mongodb` (or `documentdb`) serves one project: it refuses to start beside a provisioning URL, and
+  answers `404 project_not_found` for any project but `APP_PROJECT_ID`. A multi-tenant engine serves document projects
+  by their own vault record instead: see [Multi-tenant](#multi-tenant).
 - A role sees only the collections it may read or insert into. A collection it holds no permission on is absent from its
   schema and from introspection, and asking for it answers an unknown-field error. A column a role may not read is removed
   from that role's schema and from its `where`, `orderBy` and types. A role with no collection at all sees one placeholder
@@ -276,11 +276,17 @@ A request without the session variable a filter needs is refused, and returns no
 - The native-image build has not been tried with the MongoDB driver; use the JVM image.
 - Reloading the permission document replaces the engine; a request in flight at that moment can fail once.
 
-## Multi-tenant vault record
+## Multi-tenant
 
-In progress: a multi-tenant engine (one with a provisioning URL) reads and checks a project's document record, but does
-not serve its data yet. Until it does, a document project is known (no `404`) and every SQL surface answers
-`501 surface_not_served` for it, never a SQL query on a missing pool. Nothing in the platform files this record yet.
+A multi-tenant engine (one with `app.security.multi-tenant.provisioning-url`) serves each project from the database its
+own vault record names. A project whose record says `engine: mongodb` or `engine: documentdb` is answered by a document
+engine of its own; every other project stays SQL, on the same engine and the same ports. Leave `APP_DATABASE_TYPE` unset:
+the document type there means one project, and is refused beside a provisioning URL.
+
+**Nothing in the platform files a document record yet.** Until the control plane writes one (the gateway address, an
+engine login, the CA and the collections), a DocumentDB project is still served as the Postgres record it has today.
+
+### The vault record
 
 ```json
 {"engine": "documentdb", "host": "app-gateway.ns.svc.cluster.local", "port": "10260", "database": "app",
@@ -289,12 +295,38 @@ not serve its data yet. Until it does, a document project is known (no `404`) an
 ```
 
 - `engine` is `mongodb` or `documentdb`. A build without the document plugin refuses the project.
-- `tls: required` and a CA in `sslrootcert` are always required: the server is checked against that CA alone, whatever
-  `app.tenant-db.sslmode` says.
+- `tls: required` and a CA in `sslrootcert` are always required: the server is checked against that CA alone, and its
+  certificate must name `host`, whatever `app.tenant-db.sslmode` says.
 - `collections` is required and non-empty, in the shape of the collections file (as a list, or as text holding one).
-- Each project gets its own engine, keyed by its exact id, built only from its own record and its own permission
-  document: the login goes to the driver as a credential (never inside a URI), over TLS with host-name checking, with a
-  pool of 4 connections and the record's database as the auth source. A changed record or permission version builds a
-  new engine; the old one closes after a grace period, or at once when the project is suspended.
 - Host and database are checked as for SQL records. A record that carries `permissions`, `policies`, `columnPolicies`,
   `openCollections` or `uri` is refused: rules come only from the project's permission document.
+- The login should be one per project with `readWrite` on its own database only. The engine reaches only the record's
+  database, but isolation must not rest on that field alone.
+
+### How a request is served
+
+- The project is the first path segment, checked by the engine before anything runs (`404` for one the vault does not
+  know, `503 project_paused` for a paused one). The authentication filter reads the project's record once and the
+  request is served as SQL or as documents from that one record, so a record that changes mid-request cannot move it to
+  the other path.
+- Each project gets its own engine, keyed by its exact id (no case folding, no trimming, no decoding), built only from its
+  own record and its own permission document. The login goes to the driver as a credential, never inside a URI, over TLS
+  with host-name checking, with a pool of 4 connections and the record's database as the auth source.
+- GraphQL and REST (and the OpenAPI document) are served from the same engine and the same permissions, as for a
+  single-project engine.
+- A changed record (a rotated password) or a new permission version builds a new engine; the old one closes after a grace
+  period, so requests running on it finish. A suspension closes it at once.
+- Realtime, testing a draft, functions (`/rpc`) and every other SQL surface answer `501 surface_not_served`, naming the
+  project's engine.
+
+### Status codes
+
+| Status | Code | When |
+| --- | --- | --- |
+| `404` | `project_not_found` | The vault does not know the project, or it was suspended. |
+| `501` | `surface_not_served` | A surface documents do not have: realtime, drafts, functions. |
+| `503` | `project_paused` | The project is paused. |
+| `503` | `permissions_unavailable` | Its permission document cannot be read, or no permission source is configured. |
+| `503` | `project_unavailable` | Its engine cannot be built, or its database is out of reach (down, refusing the login). |
+
+Every refusal is a fixed body: none names a host, a port, a login or another project.
