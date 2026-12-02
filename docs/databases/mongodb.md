@@ -27,6 +27,8 @@ METADATA_SOURCE=file
 METADATA_FILE_PATH=/etc/excalibase/permissions.yaml
 ```
 
+Use a DNS name for the host in `APP_MONGODB_URI`, not an IP address: the driver checks the TLS name of an IP host against reverse DNS, so a certificate that names the host can still be refused.
+
 There is no open mode: without a permission document the engine refuses to start. A document that holds a rule the engine
 cannot enforce exactly also refuses to start (and, on a reload, answers `503 permissions_unavailable` until it is fixed).
 
