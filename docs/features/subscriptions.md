@@ -65,6 +65,8 @@ See [excalibase-watcher on GitHub](https://github.com/excalibase/excalibase-watc
 |----------|-----------|--------|
 | **PostgreSQL** | Logical replication (pgoutput) | Supported |
 | **MySQL** | Binary log (binlog) | Supported |
+| **DocumentDB** | Logical replication of DocumentDB's own data tables | Engine side ready; delivers once the watcher's `documentdb` mode and the platform's setup ship |
+| **MongoDB** (a real MongoDB server) | none | Refused: `surface_not_served` |
 
 ### MySQL
 
@@ -106,6 +108,37 @@ GRANT SELECT ON shop.* TO 'cdc'@'%';
 The watcher checks its own grants at start (`REPLICATION SLAVE`, `REPLICATION CLIENT` on `*.*`, `SELECT` on the
 watched schema) and refuses to start, listing what is missing. Give the engine's data login no `REPLICATION`
 privilege: the binlog holds every row of every table, which would bypass the row permissions.
+
+### DocumentDB
+
+DocumentDB does not serve MongoDB change streams, so changes are read where it keeps documents: the PostgreSQL tables
+under it, by the same watcher (its `documentdb` mode) and the same NATS subjects. A change arrives with the database name
+as its schema, the collection as its table and the document as canonical extended JSON; an UPDATE carries both images.
+The engine serves it with `app.database-type=documentdb`; there is no engine flag.
+
+- **Subscriptions.** Each collection the role may read has `<collection>Changes` in the schema, under the collection's
+  own name (`orderItems` gives `orderItemsChanges`; nothing is snake_cased). On `/api/v1/realtime`, `collection` is the
+  collection's name and `schema` the database's name, or no schema.
+- **Who sees what.** Every image is judged in memory by the same select rule a read applies, with the semantics the
+  database's own read has: an insert by the new document, a delete by the removed one, an update by each image on its
+  own, so a document that leaves the subscriber's rule shows only its old image, and one that enters it only its new one.
+  Only the columns the role may read are sent, as a query shows them (`id` for `_id`, dates as ISO-8601, ids as hex),
+  and masked columns are `null`. The service role is judged by no rule and still sees only declared fields.
+- **Exact semantics.** A missing field and a stored `null` are both null; a comparison never matches either, and
+  `_is_null` matches both. Numbers compare by value across int, long, double and decimal; any other value only with a
+  value of its own type; strings by their bytes. An array never satisfies a rule. Two cases are never delivered at all,
+  where a read might return the document: a judged field holding `NaN`, and a decimal judged by `_in` / `_nin`
+  (DocumentDB's `$in` disagrees with its own `$eq` for decimals). A rule outside the served subset delivers nothing and
+  is logged once (`document_change_condition_unsupported`). A test runs every operator on every type, missing and null
+  included, against a real DocumentDB read and requires the same documents.
+- **Whole images.** A delete, and the old side of an update, can be judged only from the whole document. The platform
+  sets `REPLICA IDENTITY FULL` on every DocumentDB data table; a table without it delivers inserts only, because the
+  watcher withholds any change whose old image is incomplete. The engine never sees a partial image.
+- **The database name** must not be a reserved schema (`auth`, `excalibase`, `excalibase_meta` or
+  `app.reserved-schemas`): its changes would be dropped, so the engine refuses to start with such a database.
+- A dot in a collection name (`fs.files`) becomes `_` in the NATS subject; the engine accepts both forms.
+- `TRUNCATE` and dropping a collection deliver nothing, as on PostgreSQL and MySQL.
+- Cost: with FULL images, every update and delete writes the whole old document to the write-ahead log.
 
 ## GraphQL Schema
 

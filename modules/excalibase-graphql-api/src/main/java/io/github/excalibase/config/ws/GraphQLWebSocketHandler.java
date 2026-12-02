@@ -49,6 +49,7 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GraphQLWebSocketHandler.class);
     private static final String PAYLOAD = "payload";
+    private static final String CHANGES = "Changes";
     static final String SESSION_TENANT_KEY = "excalibase.tenantId";
     /** Verified JWT claims for the session — used by realtime column masking. */
     static final String SESSION_CLAIMS_KEY = "excalibase.jwtClaims";
@@ -259,8 +260,10 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
             sendError(session, id, "Could not extract table name from subscription query");
             return;
         }
-        String tableName = extracted[0];
         String fieldName = extracted[1];
+        // a document collection is named as declared; a SQL table by the snake_case of its field
+        String tableName = accessPlans != null && accessPlans.documentMode()
+                ? fieldName.substring(0, fieldName.length() - CHANGES.length()) : extracted[0];
 
         long generation = runtime.permissionGeneration(session);
         RealtimeGate.Opening opening = RealtimeGate.open(accessPlans, session, tableName, natsEnabled);
@@ -401,8 +404,8 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
             for (Selection<?> sel : op.getSelectionSet().getSelections()) {
                 if (sel instanceof Field field) {
                     String name = field.getName(); // e.g., "customerChanges"
-                    if (name.endsWith("Changes")) {
-                        String tablePart = name.substring(0, name.length() - "Changes".length());
+                    if (name.endsWith(CHANGES)) {
+                        String tablePart = name.substring(0, name.length() - CHANGES.length());
                         // camelCase -> snake_case (e.g., "testSchemaCustomer" -> "test_schema.customer")
                         String snakeName = NamingUtils.camelToSnakeCase(tablePart);
                         // Convert underscore-joined schema_table to dot-separated schema.table

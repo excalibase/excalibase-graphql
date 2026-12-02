@@ -12,6 +12,7 @@ import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.permissions.compile.PermissionDialect;
 import io.github.excalibase.permissions.PermissionProvider;
+import io.github.excalibase.document.DocumentEngines;
 import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
@@ -64,6 +65,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     private static final String NOT_SERVED_SUFFIX = " databases yet";
     private static final String MYSQL = "mysql";
+    private static final String DOCUMENTDB = "documentdb";
     private static final int FINGERPRINT_TIMEOUT_SECONDS = 5;
     private static final int RELOAD_TIMEOUT_SECONDS = 60;
 
@@ -77,6 +79,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     private final DynamicDataSourceManager dataSourceManager;
     private final PermissionProvider permissionProvider;
     private final boolean jwtEnabled;
+    private DocumentEngines documents;
 
     /**
      * One role's engine on one project.
@@ -99,6 +102,9 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     record EngineKey(String projectId, String role) {}
 
     static final long NO_DOCUMENT = -1;
+
+    /** A document change is judged in memory: nothing is ever asked of a database. */
+    private static final ProbeRunner NO_PROBES = (sql, params) -> false;
 
     private final ChangeStreamChecks changeStreamChecks = new ChangeStreamChecks(Instant::now);
     private final AtomicReference<EngineState> engineState = new AtomicReference<>();
@@ -211,7 +217,14 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         }
     }
 
+    /** Set when the configured database is a document database: realtime is judged by its engine. */
+    @Inject
+    public void serveDocuments(@Nullable DocumentEngines engines) {
+        this.documents = engines;
+    }
+
     /** True when the configured database is a document database: it has no SQL schema, plan or compiler. */
+    @Override
     public boolean documentMode() {
         return documentMode;
     }
@@ -483,7 +496,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     public Optional<RealtimeAccess> realtime(String orgSlug, String projectId, Principal principal,
                                              String subscriptionKey) {
         if (documentMode) {
-            throw new SurfaceNotServedException("Realtime is not served for " + databaseType + NOT_SERVED_SUFFIX);
+            return documentRealtime(projectId, principal, subscriptionKey);
         }
         EngineState state = resolveEngineState(orgSlug, projectId, principal);
         if (state == null) {
@@ -500,6 +513,22 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         // Asked only once the caller has a table they may follow, so a guess at a name costs the database nothing.
         access.ifPresent(granted -> changeStreamChecks.require(projectId, dialect, state.probes()));
         return access;
+    }
+
+    /**
+     * A collection named exactly as declared, bare or as {@code database.collection}: a document database has no
+     * default schema and its names are not snake_cased. The engine refuses another project and an unreadable collection.
+     */
+    private Optional<RealtimeAccess> documentRealtime(String projectId, Principal principal, String subscriptionKey) {
+        // changes come from DocumentDB's own tables through the watcher; a real MongoDB server has no source here
+        if (documents == null || !DOCUMENTDB.equalsIgnoreCase(databaseType)) {
+            throw new SurfaceNotServedException("Realtime is not served for " + databaseType + NOT_SERVED_SUFFIX);
+        }
+        String databasePrefix = documents.database() + ".";
+        String collection = subscriptionKey != null && subscriptionKey.startsWith(databasePrefix)
+                ? subscriptionKey.substring(databasePrefix.length()) : subscriptionKey;
+        return documents.changes(projectId, collection, principal).map(changes -> new RealtimeAccess(changes.sinkKey(),
+                changes.filter(), NO_PROBES, new SchemaInfo(), changes.permissionsVersion()));
     }
 
     private static Map<String, String> sessionVariables(Principal principal, String projectId) {

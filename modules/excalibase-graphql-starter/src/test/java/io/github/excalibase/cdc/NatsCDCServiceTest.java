@@ -310,6 +310,36 @@ class NatsCDCServiceTest {
                 org.mockito.ArgumentMatchers.eq(event));
     }
 
+    @Test
+    @DisplayName("a collection name with a dot arrives under the watcher's sanitized subject and keeps its tenant")
+    void handleMessage_tenantMode_sanitizedDottedCollection() throws Exception {
+        Fields.set(service, "subjectPrefix", "cdc");
+        Fields.set(service, "tenantInSubject", true);
+
+        CDCEvent event = new CDCEvent("INSERT", "app", "fs.files", "{}", 1L);
+        Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.app.fs_files");
+
+        invokeHandleMessage(msg);
+
+        verify(subscriptionService).publish("proj_abc123", event);
+    }
+
+    @Test
+    @DisplayName("the sanitized suffix must match the body exactly: another collection's subject gives no tenant")
+    void handleMessage_tenantMode_sanitizedSuffixOfAnotherCollection() throws Exception {
+        Fields.set(service, "subjectPrefix", "cdc");
+        Fields.set(service, "tenantInSubject", true);
+
+        CDCEvent event = new CDCEvent("INSERT", "app", "fs.files", "{}", 1L);
+        Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.app.fs_chunks");
+
+        invokeHandleMessage(msg);
+
+        verify(subscriptionService).publish(
+                (String) org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.eq(event));
+    }
+
     private Message mockMessageWithSubject(CDCEvent event, String subject) throws Exception {
         Message msg = org.mockito.Mockito.mock(Message.class);
         when(msg.getData()).thenReturn(objectMapper.writeValueAsBytes(event));

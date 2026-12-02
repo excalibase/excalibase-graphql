@@ -241,13 +241,25 @@ public class NatsCDCService {
         }
         String afterHead = subject.substring(head.length());
         String schemaTable = event.schema() + "." + event.table();
-        if (!afterHead.endsWith(schemaTable)) {
+        // the watcher turns a dot inside a name (a collection such as fs.files) into an underscore in the subject
+        String sanitized = subjectToken(event.schema()) + "." + subjectToken(event.table());
+        String suffix = afterHead.endsWith(schemaTable) ? schemaTable : sanitized;
+        if (!afterHead.endsWith(suffix)) {
             return null;
         }
-        String middle = afterHead.substring(0, afterHead.length() - schemaTable.length());
+        String middle = afterHead.substring(0, afterHead.length() - suffix.length());
         // middle is either "" (no tenant) or "{tenantTokens}."
         if (middle.isEmpty()) return null;
         return middle.endsWith(".") ? middle.substring(0, middle.length() - 1) : middle;
+    }
+
+    /** A name as the watcher writes it into one subject token: separators, wildcards and whitespace become {@code _}. */
+    private static String subjectToken(String name) {
+        String text = String.valueOf(name);
+        StringBuilder token = new StringBuilder(text.length());
+        text.codePoints().forEach(point -> token.appendCodePoint(point == '.' || point == '*' || point == '>'
+                || Character.isWhitespace(point) || Character.isSpaceChar(point) || Character.isISOControl(point) ? '_' : point));
+        return token.toString();
     }
 
     private boolean isDmlEvent(CDCEvent event) {

@@ -1,9 +1,11 @@
 package io.github.excalibase.document;
 
+import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.metadata.DocumentCollections;
 import io.github.excalibase.permissions.PermissionProvider;
 import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
+import io.github.excalibase.schema.ReservedSchemas;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.security.PermissionErrors;
@@ -26,6 +28,7 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -46,6 +49,15 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
     private record Built(long version, QueryEngine engine) {
     }
 
+    /**
+     * What one subscriber may receive of one collection's changes.
+     *
+     * @param sinkKey            {@code database.collection}, the key the changes are published under
+     * @param permissionsVersion the permission document the filter was built from
+     */
+    public record Changes(String sinkKey, ChangeFilter filter, long permissionsVersion) {
+    }
+
     private final String databaseType;
     private final Map<String, Object> connection;
     private final PermissionProvider permissions;
@@ -61,13 +73,19 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
                            @Value("${app.mongodb.max-time-ms:5000}") long maxTimeMs,
                            @Value("${app.max-rows:30}") int maxRows,
                            @Value("${app.project-id:}") String projectId,
-                           @Nullable PermissionProvider permissions) {
+                           @Nullable PermissionProvider permissions,
+                           @Value("${app.reserved-schemas:}") String reservedSchemas) {
         if (permissions == null || !permissions.configured()) {
             throw new IllegalStateException("A " + databaseType + " database is served only under a permission document: "
                     + "set app.security.jwt-enabled and a metadata source (METADATA_SOURCE), there is no open mode");
         }
         if (projectId == null || projectId.isBlank()) {
             throw new IllegalStateException("A " + databaseType + " database needs app.project-id (APP_PROJECT_ID)");
+        }
+        // changes are published under the database's name, and a reserved schema's changes are dropped before delivery
+        if (ReservedSchemas.fromConfig(reservedSchemas).isReserved(database)) {
+            throw new IllegalStateException("The " + databaseType + " database \"" + database
+                    + "\" has a reserved name (app.reserved-schemas): its realtime changes would never be delivered");
         }
         this.databaseType = databaseType;
         this.permissions = permissions;
@@ -173,6 +191,29 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         return call.run(engine, new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId));
     }
 
+    /**
+     * What {@code principal} may receive of the changes to {@code collection} on this deployment's own project, from the
+     * engine of the document now served. Empty for another project, a collection not declared under exactly that name,
+     * or one the role may not read: each is refused like an unknown subscription.
+     *
+     * @throws PermissionsUnavailableException the document cannot be read, or holds a rule that cannot be enforced
+     */
+    public Optional<Changes> changes(String project, String collection, Principal principal) {
+        if (!projectId.equals(project)) {
+            return Optional.empty();
+        }
+        Built built;
+        try {
+            built = builtFor(projectId);
+        } catch (IllegalStateException refused) {
+            log.error(REFUSED_LOG, refused.getMessage());
+            throw new PermissionsUnavailableException("The permission document cannot be enforced", refused);
+        }
+        RequestCaller caller = new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId);
+        return built.engine().changes(collection, caller)
+                .map(filter -> new Changes(database + "." + collection, filter, built.version()));
+    }
+
     /** Whether the database answers now; false when no engine could be built yet (permissions not loaded, a refused rule). */
     public boolean healthy() {
         try {
@@ -184,20 +225,24 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
     }
 
     private QueryEngine engineFor(String project) {
+        return builtFor(project).engine();
+    }
+
+    private Built builtFor(String project) {
         PermissionSet document = permissions.permissionsFor(project);
         Built held = current.get();
         if (held != null && held.version() == document.version()) {
-            return held.engine();
+            return held;
         }
         synchronized (this) {
             held = current.get();
             if (held != null && held.version() == document.version()) {
-                return held.engine();
+                return held;
             }
             Map<String, Object> settings = new HashMap<>(connection);
             settings.put("permissions", document);
-            QueryEngine built = QueryEngineFactory.create(databaseType, settings);
-            current.set(new Built(document.version(), built));
+            Built built = new Built(document.version(), QueryEngineFactory.create(databaseType, settings));
+            current.set(built);
             if (held != null) {
                 held.engine().close();
             }

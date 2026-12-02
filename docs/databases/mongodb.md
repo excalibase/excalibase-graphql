@@ -8,7 +8,7 @@ Reads and writes (insert, update, delete by id) go through the same permission f
 
 | | Served now | Not yet (later phases) |
 |---|---|---|
-| GraphQL | list, get by id, filters, ordering, paging, introspection, insert, update and delete by id | relationships, aggregates, subscriptions |
+| GraphQL | list, get by id, filters, ordering, paging, introspection, insert, update and delete by id, `<collection>Changes` subscriptions on DocumentDB ([realtime](#realtime)) | relationships, aggregates, subscriptions on a real MongoDB server |
 | Permissions | select, insert, update and delete per role from `permissions.yaml`: filters, checks, column lists, presets | `_not`, nested groups, relationships, `_exists`, per-role row limits |
 | REST | list, filter, order, page, bulk insert, update and delete by id or by filter, OpenAPI description, under the same permissions ([REST](#rest)) | `rpc`, embedding, cursor paging |
 | Console | schema page, data browser (browse, filter, add, edit, delete as service; read-only as a role), permissions page with the rule builder, REST and GraphQL explorer | "test as role" with an unsaved draft (answers `draft_unavailable`); relations on the schema page; `in` / `notIn` in the data browser filter; nested groups in the rule builder (it offers one flat group, as the engine enforces) |
@@ -261,6 +261,18 @@ match, and `_neq` does not return documents without the field.
 
 A request without the session variable a filter needs is refused, and returns no rows.
 
+## Realtime
+
+On DocumentDB, `<collection>Changes` (GraphQL over `graphql-transport-ws`) and `/api/v1/realtime` deliver inserts,
+updates and deletes, each image judged by the role's select rule and cut to its columns, exactly as a read would return
+the document. The watcher reads them from DocumentDB's data tables and publishes them over NATS, as for PostgreSQL. The
+semantics, the cases never delivered and the setup are in [Subscriptions](../features/subscriptions.md#documentdb).
+
+- The database name must not be a reserved schema name (`auth`, `excalibase`, `excalibase_meta`, or one in
+  `app.reserved-schemas`): the engine refuses to start with one.
+- Realtime is served with `app.database-type=documentdb` only. A real MongoDB server (`mongodb`) has no change source
+  here, so its subscriptions are refused with `surface_not_served`.
+
 ## Known limits
 
 - One project per engine. A MongoDB or DocumentDB engine refuses to start in multi-tenant mode (a provisioning URL), and
@@ -269,7 +281,7 @@ A request without the session variable a filter needs is refused, and returns no
   schema and from introspection, and asking for it answers an unknown-field error. A column a role may not read is removed
   from that role's schema and from its `where`, `orderBy` and types. A role with no collection at all sees one placeholder
   field, `_noReadableCollections`.
-- Realtime and `graphql-ws` subscriptions answer `surface_not_served`.
+- Realtime needs DocumentDB, the watcher's `documentdb` mode and the platform's setup ([realtime](#realtime)).
 - `/health` pings MongoDB: a wrong or unreachable URI reports the engine down. The start logs a warning instead of
   refusing, so an engine can start before its database does.
 - The native-image build has not been tried with the MongoDB driver; use the JVM image.
