@@ -134,12 +134,13 @@ test("a table's screen shows a role with all: true as full access and keeps it w
   await signIn(page, "#/permissions/table%2Fpublic.todos%2Fadmin");
   await expect(page.getByRole("heading", { name: "Who can do what with todos" })).toBeVisible();
   for (const region of ["Read", "Add", "Change", "Remove"]) {
-    await expect(page.getByRole("region", { name: region })).toContainText("admin can");
+    await expect(page.getByRole("region", { name: region })).toContainText(/admin can (read|add|change|remove) every row/);
     await expect(page.getByRole("region", { name: region })).not.toContainText("cannot");
   }
   await expect(page.getByText("all, including columns added later").first()).toBeVisible();
 
   await page.evaluate(() => { window.location.hash = "#/permissions/table%2Fpublic.todos%2Fanon"; });
+  await expect(page.getByRole("region", { name: "Read" })).toContainText("anon cannot read rows");
   await page.getByRole("button", { name: "Use Own rows only" }).click();
   await saveButton(page).click();
   await page.getByRole("dialog").getByRole("button", { name: "Save and apply" }).click();
