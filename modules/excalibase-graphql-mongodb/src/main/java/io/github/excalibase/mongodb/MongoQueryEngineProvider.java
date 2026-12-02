@@ -1,5 +1,6 @@
 package io.github.excalibase.mongodb;
 
+import com.mongodb.MongoClientSettings;
 import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.rls.ColumnPolicy;
 import io.github.excalibase.rls.Policy;
@@ -10,11 +11,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import javax.net.ssl.SSLContext;
 
 /**
  * Serves MongoDB, and DocumentDB, which speaks its wire protocol. Settings:
- * {@code uri}, {@code database}, {@code collections} (declared fields, see {@link Catalog}),
+ * {@code uri} or the named connection settings of {@link MongoConnection}, {@code database}, {@code collections} (declared fields, see {@link Catalog}),
  * {@code policies} / {@code columnPolicies} (the shared rls-core models), {@code openCollections}
  * (names, or {@code "*"}, served without row rules), and the limits {@code maxRows},
  * {@code maxFields}, {@code maxTimeMs} and {@code maxRelationDepth} (relations followed in a row, 0 to 5, default 2), and an optional {@code sslContext} for a private CA. Writes are granted only
@@ -35,8 +35,8 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
 
     @Override
     public QueryEngine create(Map<String, Object> settings) {
-        String uri = required(settings, "uri");
         String database = required(settings, "database");
+        MongoClientSettings client = MongoConnection.settings(settings, number(settings, "maxTimeMs", DEFAULT_MAX_TIME_MS));
         Catalog catalog = Catalog.fromSettings(settings);
         Rules rules = rules(settings, database, catalog);
         RowSecurity rows = new RowSecurity(catalog, rules.policies());
@@ -44,8 +44,7 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
         requireGoverned(catalog, rows, rules.open());
 
         int hops = hops(settings);
-        PipelineRunner runner = new DriverPipelineRunner(uri, database,
-                number(settings, "maxTimeMs", DEFAULT_MAX_TIME_MS), sslContext(settings));
+        PipelineRunner runner = new DriverPipelineRunner(client, database, number(settings, "maxTimeMs", DEFAULT_MAX_TIME_MS));
         try {
             return new MongoQueryEngine(catalog, rows, columns, new WriteSecurity(catalog, rules.writes()), runner,
                     MongoCapabilities.STANDARD, new MongoQueryEngine.Limits(
@@ -114,18 +113,6 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
             }
         }
         return open;
-    }
-
-    /** The wiring may hand over the trust for a database with a private CA; the URI alone cannot carry it. */
-    private static SSLContext sslContext(Map<String, Object> settings) {
-        Object value = settings.get("sslContext");
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof SSLContext context) {
-            return context;
-        }
-        throw new IllegalStateException("Setting \"sslContext\" must be a javax.net.ssl.SSLContext");
     }
 
     private static String required(Map<String, Object> settings, String key) {
