@@ -240,17 +240,20 @@ public class NatsCDCService {
             return null;
         }
         String afterHead = subject.substring(head.length());
-        String schemaTable = event.schema() + "." + event.table();
+        String tenant = tenantBefore(afterHead, event.schema() + "." + event.table());
         // the watcher turns a dot inside a name (a collection such as fs.files) into an underscore in the subject
-        String sanitized = subjectToken(event.schema()) + "." + subjectToken(event.table());
-        String suffix = afterHead.endsWith(schemaTable) ? schemaTable : sanitized;
-        if (!afterHead.endsWith(suffix)) {
+        return tenant != null ? tenant
+                : tenantBefore(afterHead, subjectToken(event.schema()) + "." + subjectToken(event.table()));
+    }
+
+    /** The tokens before {@code .schema.table}, or {@code null} when the subject does not end in those whole tokens. */
+    private static String tenantBefore(String afterHead, String schemaTable) {
+        String boundary = "." + schemaTable;
+        if (!afterHead.endsWith(boundary)) {
             return null;
         }
-        String middle = afterHead.substring(0, afterHead.length() - suffix.length());
-        // middle is either "" (no tenant) or "{tenantTokens}."
-        if (middle.isEmpty()) return null;
-        return middle.endsWith(".") ? middle.substring(0, middle.length() - 1) : middle;
+        String tenant = afterHead.substring(0, afterHead.length() - boundary.length());
+        return tenant.isEmpty() ? null : tenant;
     }
 
     /** A name as the watcher writes it into one subject token: separators, wildcards and whitespace become {@code _}. */

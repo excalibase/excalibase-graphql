@@ -340,6 +340,34 @@ class NatsCDCServiceTest {
         verify(subscriptionService).publish((String) isNull(), eq(event));
     }
 
+    @Test
+    @DisplayName("the schema must start a token: a subject that only ends in the same characters gives no tenant")
+    void handleMessage_tenantMode_suffixWithoutTokenBoundary() throws Exception {
+        Fields.set(service, "subjectPrefix", "cdc");
+        Fields.set(service, "tenantInSubject", true);
+
+        CDCEvent event = new CDCEvent("INSERT", "public", "customers", "{}", 1L);
+        Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.notpublic.customers");
+
+        invokeHandleMessage(msg);
+
+        verify(subscriptionService).publish((String) isNull(), eq(event));
+    }
+
+    @Test
+    @DisplayName("the sanitized schema must start a token too")
+    void handleMessage_tenantMode_sanitizedSuffixWithoutTokenBoundary() throws Exception {
+        Fields.set(service, "subjectPrefix", "cdc");
+        Fields.set(service, "tenantInSubject", true);
+
+        CDCEvent event = new CDCEvent("INSERT", "app", "fs.files", "{}", 1L);
+        Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.myapp.fs_files");
+
+        invokeHandleMessage(msg);
+
+        verify(subscriptionService).publish((String) isNull(), eq(event));
+    }
+
     private Message mockMessageWithSubject(CDCEvent event, String subject) throws Exception {
         Message msg = org.mockito.Mockito.mock(Message.class);
         when(msg.getData()).thenReturn(objectMapper.writeValueAsBytes(event));
