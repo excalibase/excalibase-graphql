@@ -41,7 +41,7 @@ class TenantDataSourceFactoryTest {
 
   private static VaultCredentials mysqlRecord(String serverCa) {
     return new VaultCredentials("db.svc.cluster.local", "3306", "app", "excalibase_app", "pw",
-        null, DatabaseEngine.MYSQL, serverCa);
+        null, DatabaseEngine.MYSQL, serverCa, null);
   }
 
   @Test

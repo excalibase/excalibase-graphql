@@ -26,12 +26,7 @@ public record VaultCredentials(String host, String port, String database,
 
   public VaultCredentials(String host, String port, String database, String username, String password,
                           TenantTlsCredentials tls, DatabaseEngine engine) {
-    this(host, port, database, username, password, tls, engine, null);
-  }
-
-  public VaultCredentials(String host, String port, String database, String username, String password,
-                          TenantTlsCredentials tls, DatabaseEngine engine, String serverCa) {
-    this(host, port, database, username, password, tls, engine, serverCa, null);
+    this(host, port, database, username, password, tls, engine, null, null);
   }
 
   public String jdbcUrl() {

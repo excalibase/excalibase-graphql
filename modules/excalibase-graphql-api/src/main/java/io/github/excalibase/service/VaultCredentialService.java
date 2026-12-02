@@ -118,7 +118,8 @@ public class VaultCredentialService {
         json.get("password").asText(),
         mysql ? null : tlsCredentials(json),
         engine,
-        mysql ? textOrNull(json, SSL_ROOT_CERT) : null
+        mysql ? textOrNull(json, SSL_ROOT_CERT) : null,
+        null
     );
   }
 

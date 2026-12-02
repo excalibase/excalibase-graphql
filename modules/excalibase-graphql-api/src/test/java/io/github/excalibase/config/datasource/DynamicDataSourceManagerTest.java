@@ -189,9 +189,9 @@ class DynamicDataSourceManagerTest {
   @DisplayName("a MySQL CA re-filed in vault reaches the next pool, which trusts the new CA")
   void agedOutMysqlPoolTrustsRefiledCa() {
     var original = new VaultCredentials("localhost", "3306", "app_db", "excalibase_app", "secret", null,
-        DatabaseEngine.MYSQL, "OLD-CA-PEM");
+        DatabaseEngine.MYSQL, "OLD-CA-PEM", null);
     var refiled = new VaultCredentials("localhost", "3306", "app_db", "excalibase_app", "secret", null,
-        DatabaseEngine.MYSQL, "NEW-CA-PEM");
+        DatabaseEngine.MYSQL, "NEW-CA-PEM", null);
     List<String> trustedCas = new CopyOnWriteArrayList<>();
     var ageing = new DynamicDataSourceManager(vaultService, creds -> {
       trustedCas.add(creds.serverCa());
