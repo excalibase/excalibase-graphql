@@ -7,6 +7,7 @@ import io.github.excalibase.config.datasource.TenantTrust;
 import io.github.excalibase.permissions.PermissionProvider;
 import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
+import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.security.PermissionErrors;
 import io.github.excalibase.security.Principal;
@@ -161,7 +162,7 @@ public class TenantDocumentGateway implements DocumentGateway, AutoCloseable {
             return refusal(503, PermissionsUnavailableException.CODE, "Permissions unavailable");
         } catch (SurfaceNotServedException _) {
             return refusal(501, SurfaceNotServedException.CODE, "Not served for this project's database");
-        } catch (VaultCredentialException e) {
+        } catch (VaultCredentialException | SchemaUnavailableException e) {
             log.warn("document_project_unavailable tenant={}: {}", project, e.getMessage());
             return refusal(503, PROJECT_UNAVAILABLE, "Project unavailable");
         }

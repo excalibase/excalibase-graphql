@@ -7,6 +7,7 @@ import io.github.excalibase.config.datasource.TenantDatabaseUnreachableException
 import io.github.excalibase.permissions.PermissionProvider;
 import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.schema.SurfaceNotServedException;
+import io.github.excalibase.schema.TenantEngineNotServedException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.ProjectPausedException;
 import io.github.excalibase.security.UnknownProjectException;
@@ -178,6 +179,17 @@ class TenantDocumentGatewayTest {
         DocumentRestResponse paused = gateway.handle("proj_paused", LIST, user());
         assertThat(paused.status()).isEqualTo(503);
         assertThat(String.valueOf(paused.body())).contains("project_paused");
+    }
+
+    @Test
+    void aBuildWithoutTheDocumentPlugin_isA503InFixedWords() {
+        doThrow(new TenantEngineNotServedException("proj_slim", new IllegalArgumentException("no plugin for mongodb")))
+                .when(databases).getDatabase(null, "proj_slim");
+
+        DocumentRestResponse answer = gateway.handle("proj_slim", LIST, user());
+
+        assertThat(answer.status()).isEqualTo(503);
+        assertThat(String.valueOf(answer.body())).contains("project_unavailable").doesNotContain("plugin");
     }
 
     @Test

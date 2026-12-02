@@ -19,6 +19,7 @@ import io.github.excalibase.document.DocumentGateway;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.GraphqlSchemaManager;
+import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.security.JwtAuthFilter;
 import io.github.excalibase.security.JwtClaims;
@@ -208,7 +209,7 @@ public class GraphqlController {
         } catch (ProjectPausedException _) {
             return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
                     PermissionErrors.graphqlError("project_paused", "Project paused"))));
-        } catch (VaultCredentialException e) {
+        } catch (VaultCredentialException | SchemaUnavailableException e) {
             log.warn("document_project_unavailable: {}", e.getMessage());
             return projectUnavailable();
         } catch (Exception e) {

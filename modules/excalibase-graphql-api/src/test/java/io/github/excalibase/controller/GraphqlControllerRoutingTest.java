@@ -7,6 +7,7 @@ import io.github.excalibase.config.datasource.TenantDatabaseUnreachableException
 import io.github.excalibase.document.DocumentGateway;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.schema.SurfaceNotServedException;
+import io.github.excalibase.schema.TenantEngineNotServedException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.ProjectPausedException;
 import io.github.excalibase.security.SecurityConstants;
@@ -119,6 +120,17 @@ class GraphqlControllerRoutingTest {
         assertThat(String.valueOf(answer.body())).contains("project_unavailable")
                 .doesNotContain("gw.ns-b.svc").doesNotContain("engine_b").doesNotContain("proj_other")
                 .doesNotContain("10260");
+    }
+
+    @Test
+    void aBuildWithoutTheDocumentPlugin_isA503InFixedWords() {
+        when(documents.execute(eq(DOCUMENT_PROJECT), anyString(), anyMap(), any())).thenThrow(
+                new TenantEngineNotServedException(DOCUMENT_PROJECT, new IllegalArgumentException("no plugin")));
+
+        HttpResponse<Object> answer = post(DOCUMENT_PROJECT, DOCUMENT_PROJECT);
+
+        assertThat(answer.code()).isEqualTo(503);
+        assertThat(String.valueOf(answer.body())).contains("project_unavailable").doesNotContain("plugin");
     }
 
     @Test
