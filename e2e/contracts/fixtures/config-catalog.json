@@ -465,6 +465,14 @@
       "declaredIn": "yaml"
     },
     {
+      "property": "app.security.auth.jwks-ttl-seconds",
+      "default": "30",
+      "envForms": [
+        "APP_SECURITY_AUTH_JWKS_TTL_SECONDS"
+      ],
+      "declaredIn": "code"
+    },
+    {
       "property": "app.security.auth.jwks-ttl-minutes",
       "default": "",
       "envForms": [

@@ -113,10 +113,12 @@ class JwtServiceKeyRotationTest {
     void aPromotedKeyIsAcceptedOnTheFirstTokenThatNamesIt() throws Exception {
         JwtService service = service();
         published.set(jwks(newKey, oldKey));
+        String fromNewKey = token(newKey);
+        String fromOldKey = token(oldKey);
 
         await().atMost(5, TimeUnit.SECONDS).pollInterval(100, TimeUnit.MILLISECONDS).ignoreExceptions()
-                .untilAsserted(() -> assertThat(service.verify(token(newKey)).userId()).isEqualTo(USER_ID));
-        assertThat(service.verify(token(oldKey)).userId()).isEqualTo(USER_ID);
+                .untilAsserted(() -> assertThat(service.verify(fromNewKey).userId()).isEqualTo(USER_ID));
+        assertThat(service.verify(fromOldKey).userId()).isEqualTo(USER_ID);
     }
 
     @Test
@@ -127,5 +129,19 @@ class JwtServiceKeyRotationTest {
 
         await().during(JWKS_TTL.plusSeconds(1)).atMost(5, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(service.verify(fromOldKey).userId()).isEqualTo(USER_ID));
+    }
+
+    /** A token naming a key id nobody publishes is checked against the published keys: a published key's signature still counts. */
+    @Test
+    void anUnknownKeyIdFallsBackToThePublishedKeysAndAStrangersSignatureStillFails() throws Exception {
+        JwtService service = service();
+        TestKey stranger = newKey("old-kid");
+        String signedByAPublishedKeyUnderAGhostKid = token(new TestKey("ghost-kid", oldKey.privateKey(), oldKey.publicKey()));
+        String signedByAStrangerUnderAPublishedKid = token(stranger);
+        String signedByAStrangerUnderAGhostKid = token(new TestKey("ghost-kid", stranger.privateKey(), stranger.publicKey()));
+
+        assertThat(service.verify(signedByAPublishedKeyUnderAGhostKid).userId()).isEqualTo(USER_ID);
+        assertThatThrownBy(() -> service.verify(signedByAStrangerUnderAPublishedKid)).isInstanceOf(JwtVerificationException.class);
+        assertThatThrownBy(() -> service.verify(signedByAStrangerUnderAGhostKid)).isInstanceOf(JwtVerificationException.class);
     }
 }

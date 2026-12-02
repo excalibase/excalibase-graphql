@@ -168,9 +168,15 @@ public class AppConfig {
                 key -> environment.getProperty("app.auth." + key, String.class).orElse(null)));
     }
 
+    /** Kept for callers that pass engine settings but no retired {@code jwks-ttl-minutes}. */
+    JwtService jwtService(SecurityProperties security, int jwksTtlSeconds, @Nullable PermissionProvider permissionSource,
+                          EngineAuth engineAuth) {
+        return jwtService(security, jwksTtlSeconds, permissionSource, engineAuth, "");
+    }
+
     /** Kept for callers with no engine settings of their own. */
     JwtService jwtService(SecurityProperties security, int jwksTtlSeconds, @Nullable PermissionProvider permissionSource) {
-        return jwtService(security, jwksTtlSeconds, permissionSource, EngineAuth.NONE);
+        return jwtService(security, jwksTtlSeconds, permissionSource, EngineAuth.NONE, "");
     }
 
     /**
@@ -182,7 +188,12 @@ public class AppConfig {
     @Context
     @Requires(property = "app.security.jwt-enabled", pattern = JwtEnabledSetting.ON_PATTERN)
     JwtService jwtService(SecurityProperties security, @Value("${app.security.auth.jwks-ttl-seconds:30}") int jwksTtlSeconds,
-                          @Nullable PermissionProvider permissionSource, EngineAuth engineAuth) {
+                          @Nullable PermissionProvider permissionSource, EngineAuth engineAuth,
+                          @Value("${app.security.auth.jwks-ttl-minutes:}") String retiredJwksTtlMinutes) {
+        if (retiredJwksTtlMinutes != null && !retiredJwksTtlMinutes.isBlank()) {
+            throw new IllegalStateException("app.security.auth.jwks-ttl-minutes was never read and is gone: "
+                    + "set app.security.auth.jwks-ttl-seconds (APP_SECURITY_AUTH_JWKS_TTL_SECONDS) instead");
+        }
         MetadataSource metadata = permissionSource instanceof MetadataSource source ? source : null;
         SecurityProperties.Auth auth = security.auth();
         boolean hasJwks = auth != null && auth.hasJwksUrl();
