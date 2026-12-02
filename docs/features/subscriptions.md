@@ -136,7 +136,9 @@ The engine serves it with `app.database-type=documentdb`; there is no engine fla
   watcher withholds any change whose old image is incomplete. The engine never sees a partial image.
 - **The database name** must not be a reserved schema (`auth`, `excalibase`, `excalibase_meta` or
   `app.reserved-schemas`): its changes would be dropped, so the engine refuses to start with such a database.
-- A dot in a collection name (`fs.files`) becomes `_` in the NATS subject; the engine accepts both forms.
+- A collection with a dot in its name (`fs.files`) cannot be subscribed to: a served collection's name must be
+  letters, digits and underscore, starting with a letter, so such a collection cannot be declared. The watcher still
+  publishes its changes, with the dot as `_` in the NATS subject, and the engine reads the tenant from either form.
 - `TRUNCATE` and dropping a collection deliver nothing, as on PostgreSQL and MySQL.
 - Cost: with FULL images, every update and delete writes the whole old document to the write-ahead log.
 
