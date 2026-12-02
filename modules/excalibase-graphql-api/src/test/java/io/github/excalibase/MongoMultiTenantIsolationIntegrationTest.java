@@ -74,14 +74,21 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
     private static final String PROJECT_A = "proj_mongoa12345";
     private static final String PROJECT_B = "proj_mongob12345";
     private static final String SQL_PROJECT = "proj_sqlside1234";
+    private static final String PROJECT_C = "proj_mongoc12345";
     private static final String DB_A = "db_a";
     private static final String DB_B = "db_b";
     private static final String USER_A = "engine_a";
     private static final String USER_B = "engine_b";
+    private static final String DB_C = "db_c";
+    private static final String USER_C = "engine_c";
+    private static final String PASSWORD_C = "pw-c";
+    // C's server presents a certificate from C's own CA naming only this host, while the engine dials localhost.
+    private static final String OTHER_NAME = "mongo.other.test";
     private static final String ROOT_PASSWORD = "root-secret";
     private static final String LABEL_A = "only-in-a";
     private static final String LABEL_B = "only-in-b";
     private static final String LABEL_SQL = "only-in-sql";
+    private static final String LABEL_C = "only-in-c";
     private static final String ORDERS = "orders";
     private static final String QUERY = "{ orders { id owner label } }";
     private static final String ERRORS = "errors";
@@ -94,17 +101,12 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Path PKI_DIR = createPkiDir();
-    private static final TestPki PKI = generatePki();
+    private static final TestPki PKI = generatePki(PKI_DIR, "DNS:localhost");
+    private static final Path OTHER_PKI_DIR = createPkiDir();
+    private static final TestPki OTHER_PKI = generatePki(OTHER_PKI_DIR, "DNS:" + OTHER_NAME);
 
-    private static final GenericContainer<?> MONGO = new GenericContainer<>(DockerImageName.parse(MONGO_IMAGE))
-            .withExposedPorts(27017)
-            .withEnv("MONGO_INITDB_ROOT_USERNAME", "root")
-            .withEnv("MONGO_INITDB_ROOT_PASSWORD", ROOT_PASSWORD)
-            .withCopyToContainer(Transferable.of(PKI.serverCertificate + PKI.serverKey), "/tls/server.pem")
-            .withCopyToContainer(Transferable.of(PKI.caCertificate), "/tls/ca.crt")
-            .withCommand("--tlsMode", "preferTLS", "--tlsCertificateKeyFile", "/tls/server.pem",
-                    "--tlsCAFile", "/tls/ca.crt", "--tlsAllowConnectionsWithoutCertificates")
-            .waitingFor(Wait.forLogMessage(".*Waiting for connections.*", 2).withStartupTimeout(Duration.ofMinutes(2)));
+    private static final GenericContainer<?> MONGO = mongo(PKI);
+    private static final GenericContainer<?> OTHER_NAME_MONGO = mongo(OTHER_PKI);
     @SuppressWarnings("resource")
     private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
             DockerImageName.parse(POSTGRES_IMAGE).asCompatibleSubstituteFor("postgres"));
@@ -146,9 +148,22 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
         }
     }
 
-    private static TestPki generatePki() {
+    @SuppressWarnings("resource")
+    private static GenericContainer<?> mongo(TestPki pki) {
+        return new GenericContainer<>(DockerImageName.parse(MONGO_IMAGE))
+                .withExposedPorts(27017)
+                .withEnv("MONGO_INITDB_ROOT_USERNAME", "root")
+                .withEnv("MONGO_INITDB_ROOT_PASSWORD", ROOT_PASSWORD)
+                .withCopyToContainer(Transferable.of(pki.serverCertificate + pki.serverKey), "/tls/server.pem")
+                .withCopyToContainer(Transferable.of(pki.caCertificate), "/tls/ca.crt")
+                .withCommand("--tlsMode", "preferTLS", "--tlsCertificateKeyFile", "/tls/server.pem",
+                        "--tlsCAFile", "/tls/ca.crt", "--tlsAllowConnectionsWithoutCertificates")
+                .waitingFor(Wait.forLogMessage(".*Waiting for connections.*", 2).withStartupTimeout(Duration.ofMinutes(2)));
+    }
+
+    private static TestPki generatePki(Path dir, String subjectAltName) {
         try {
-            return TestPki.generate(PKI_DIR, "unused-client", "DNS:localhost");
+            return TestPki.generate(dir, "unused-client", subjectAltName);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         } catch (InterruptedException e) {
@@ -160,6 +175,8 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
     /** A's role {@code user} reads and inserts; B grants {@code user} nothing, only {@code reader} reads. */
     private static String permissions(String project) {
         return switch (project) {
+            case PROJECT_C -> PermissionDocs.document(PROJECT_C, PermissionDocs.entry(DB_C + "." + ORDERS, "user",
+                    PermissionDocs.selectAll()));
             case PROJECT_A -> PermissionDocs.document(PROJECT_A, PermissionDocs.entry(DB_A + "." + ORDERS, "user",
                     PermissionDocs.selectAll(), PermissionDocs.insert("{}", "[\"owner\",\"label\"]", "{}")));
             case PROJECT_B -> PermissionDocs.document(PROJECT_B, PermissionDocs.entry(DB_B + "." + ORDERS, "reader",
@@ -170,9 +187,14 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
     }
 
     private static String documentRecord(String database, String user, String password) {
+        return documentRecord(MONGO, PKI, database, user, password);
+    }
+
+    private static String documentRecord(GenericContainer<?> server, TestPki pki, String database, String user,
+                                         String password) {
         return json(Map.of("engine", "mongodb", "tls", "required", "host", "localhost",
-                "port", String.valueOf(MONGO.getMappedPort(27017)), "database", database, "username", user,
-                "password", password, "sslrootcert", PKI.caCertificate, "collections", COLLECTIONS));
+                "port", String.valueOf(server.getMappedPort(27017)), "database", database, "username", user,
+                "password", password, "sslrootcert", pki.caCertificate, "collections", COLLECTIONS));
     }
 
     private static String sqlRecord() {
@@ -190,15 +212,18 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
     }
 
     private static MongoClient root() {
-        return MongoClients.create("mongodb://root:" + ROOT_PASSWORD + "@" + MONGO.getHost() + ":"
-                + MONGO.getMappedPort(27017) + "/?authSource=admin&directConnection=true");
+        return root(MONGO);
+    }
+
+    private static MongoClient root(GenericContainer<?> server) {
+        return MongoClients.create("mongodb://root:" + ROOT_PASSWORD + "@" + server.getHost() + ":"
+                + server.getMappedPort(27017) + "/?authSource=admin&directConnection=true");
     }
 
     /** Each database gets a login that may read and write that database and nothing else. */
-    private static void seedMongo() {
-        try (MongoClient root = root()) {
-            for (String[] tenant : List.of(new String[]{DB_A, USER_A, PASSWORD_A.get(), LABEL_A},
-                    new String[]{DB_B, USER_B, "pw-b", LABEL_B})) {
+    private static void seedMongo(GenericContainer<?> server, List<String[]> tenants) {
+        try (MongoClient root = root(server)) {
+            for (String[] tenant : tenants) {
                 var database = root.getDatabase(tenant[0]);
                 database.runCommand(new Document("createUser", tenant[1]).append("pwd", tenant[2])
                         .append("roles", List.of(new Document("role", "readWrite").append("db", tenant[0]))));
@@ -225,8 +250,11 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
     @Override
     public Map<String, String> getProperties() {
         MONGO.start();
+        OTHER_NAME_MONGO.start();
         POSTGRES.start();
-        seedMongo();
+        seedMongo(MONGO, List.of(new String[]{DB_A, USER_A, PASSWORD_A.get(), LABEL_A},
+                new String[]{DB_B, USER_B, "pw-b", LABEL_B}));
+        seedMongo(OTHER_NAME_MONGO, List.<String[]>of(new String[]{DB_C, USER_C, PASSWORD_C, LABEL_C}));
         seedPostgres();
         String vault = "/api/vault/secrets/projects/";
         String credentialsPath = "/credentials/excalibase_app";
@@ -234,7 +262,9 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
                 () -> standing(STATUS_A, documentRecord(DB_A, USER_A, PASSWORD_A.get())));
         CONTROL_PLANE.serve(vault + PROJECT_B + credentialsPath, () -> standing(STATUS_B, documentRecord(DB_B, USER_B, "pw-b")));
         CONTROL_PLANE.serveJson(vault + SQL_PROJECT + credentialsPath, sqlRecord());
-        for (String project : List.of(PROJECT_A, PROJECT_B, SQL_PROJECT)) {
+        CONTROL_PLANE.serveJson(vault + PROJECT_C + credentialsPath,
+                documentRecord(OTHER_NAME_MONGO, OTHER_PKI, DB_C, USER_C, PASSWORD_C));
+        for (String project : List.of(PROJECT_A, PROJECT_B, SQL_PROJECT, PROJECT_C)) {
             CONTROL_PLANE.serveJson("/api/provision/" + project + "/permissions/", () -> permissions(project));
             CONTROL_PLANE.serveJson("/api/projects/" + project + "/info", "{\"corsAllowedOrigins\":[]}");
         }
@@ -270,10 +300,13 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
     static void stop() throws IOException {
         CONTROL_PLANE.close();
         MONGO.stop();
+        OTHER_NAME_MONGO.stop();
         POSTGRES.stop();
-        try (Stream<Path> paths = Files.walk(PKI_DIR)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                Files.delete(path);
+        for (Path dir : List.of(PKI_DIR, OTHER_PKI_DIR)) {
+            try (Stream<Path> paths = Files.walk(dir)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                    Files.delete(path);
+                }
             }
         }
     }
@@ -461,6 +494,18 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
                 .doesNotContain(USER_A).doesNotContain(String.valueOf(MONGO.getMappedPort(27017)));
         assertThat(rotated.status()).isEqualTo(200);
         assertThat(rotated.body()).contains(LABEL_A).doesNotContain(LABEL_B);
+    }
+
+    @Test
+    void aServerCertificateThatDoesNotNameTheDialledHost_isRefused_andNothingIsRead() {
+        HttpAnswer graphql = graphql(PROJECT_C, token(PROJECT_C, "user"), QUERY);
+        HttpAnswer rest = rest(PROJECT_C, token(PROJECT_C, "user"));
+
+        assertThat(graphql.status()).as("the record's CA and login are right, only the name is not: " + graphql.body())
+                .isEqualTo(503);
+        assertThat(rest.status()).as(rest.body()).isEqualTo(503);
+        assertThat(graphql.body() + rest.body()).contains("project_unavailable").doesNotContain(LABEL_C)
+                .doesNotContain(OTHER_NAME);
     }
 
     @Test
