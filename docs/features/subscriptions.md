@@ -85,7 +85,7 @@ The engine checks `log_bin`, `binlog_format=ROW` and `binlog_row_image=FULL` and
 - With `app.nats.enabled=true` and a configured database, it **refuses to start** and names every setting to fix.
   A database that is down at start is not judged then.
 - In a multi-tenant engine each subscription is checked as it opens (a sound answer is kept for a minute, a refusal never). The client is told only `realtime_unavailable`; the settings to fix are in the engine log (`realtime_refused`).
-  The client gets `realtime_unavailable: binlog_format must be ROW, ...` and the project's other subscribers are unaffected.
+  The project's other subscribers are unaffected.
 
 `binlog_row_image=FULL` matters for security, not only for completeness: a DELETE, or the old image of an UPDATE,
 is judged by the permission filter from the image alone, since the row is gone. A minimal image would carry too
