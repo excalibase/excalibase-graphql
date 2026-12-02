@@ -98,6 +98,17 @@ class ChangeFilterTest {
         });
     }
 
+    /** What the watcher now sends for a column a minimal image left out: no key, never a null that reads as a value. */
+    @Test
+    void aDeleteWithoutTheColumnAnIsNullRuleJudges_isWithheldNotMatched() {
+        ChangeFilter unowned = filter("{\"owner_id\":{\"_is_null\":true}}", "\"*\"");
+        Map<String, Object> minimalImage = Map.of("id", 1);
+        Map<String, Object> realNull = new LinkedHashMap<>(order(1, null));
+
+        assertThat(unowned.render("DELETE", minimalImage, NO_PROBE)).isEmpty();
+        assertThat(unowned.render("DELETE", realNull, NO_PROBE)).isPresent();
+    }
+
     @Test
     void aDeleteLackingAColumnTheSubscriberWouldBeSent_isWithheld() {
         ChangeFilter filter = filter(OWNED_FILTER, "[\"id\",\"owner_id\",\"total\"]");
