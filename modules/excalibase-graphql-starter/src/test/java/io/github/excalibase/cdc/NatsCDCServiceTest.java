@@ -9,6 +9,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -17,6 +20,7 @@ import java.lang.reflect.Method;
 import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -31,6 +35,8 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class NatsCDCServiceTest {
+
+    private static final String DOTTED_COLLECTION = "fs.files";
 
     @Mock
     SubscriptionService subscriptionService;
@@ -318,7 +324,7 @@ class NatsCDCServiceTest {
         Fields.set(service, "subjectPrefix", "cdc");
         Fields.set(service, "tenantInSubject", true);
 
-        CDCEvent event = new CDCEvent("INSERT", "app", "fs.files", "{}", 1L);
+        CDCEvent event = new CDCEvent("INSERT", "app", DOTTED_COLLECTION, "{}", 1L);
         Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.app.fs_files");
 
         invokeHandleMessage(msg);
@@ -326,42 +332,25 @@ class NatsCDCServiceTest {
         verify(subscriptionService).publish("proj_abc123", event);
     }
 
-    @Test
-    @DisplayName("the sanitized suffix must match the body exactly: another collection's subject gives no tenant")
-    void handleMessage_tenantMode_sanitizedSuffixOfAnotherCollection() throws Exception {
-        Fields.set(service, "subjectPrefix", "cdc");
-        Fields.set(service, "tenantInSubject", true);
-
-        CDCEvent event = new CDCEvent("INSERT", "app", "fs.files", "{}", 1L);
-        Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.app.fs_chunks");
-
-        invokeHandleMessage(msg);
-
-        verify(subscriptionService).publish((String) isNull(), eq(event));
+    static Stream<Arguments> subjectsThatGiveNoTenant() {
+        return Stream.of(
+                Arguments.of("the sanitized suffix must match the body exactly: another collection's subject",
+                        "app", DOTTED_COLLECTION, "cdc.proj_abc123.app.fs_chunks"),
+                Arguments.of("the schema must start a token: a subject that only ends in the same characters",
+                        "public", "customers", "cdc.proj_abc123.notpublic.customers"),
+                Arguments.of("the sanitized schema must start a token too",
+                        "app", DOTTED_COLLECTION, "cdc.proj_abc123.myapp.fs_files"));
     }
 
-    @Test
-    @DisplayName("the schema must start a token: a subject that only ends in the same characters gives no tenant")
-    void handleMessage_tenantMode_suffixWithoutTokenBoundary() throws Exception {
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("subjectsThatGiveNoTenant")
+    void handleMessage_tenantMode_subjectWithoutWholeTokens_givesNoTenant(
+            String description, String schema, String table, String subject) throws Exception {
         Fields.set(service, "subjectPrefix", "cdc");
         Fields.set(service, "tenantInSubject", true);
 
-        CDCEvent event = new CDCEvent("INSERT", "public", "customers", "{}", 1L);
-        Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.notpublic.customers");
-
-        invokeHandleMessage(msg);
-
-        verify(subscriptionService).publish((String) isNull(), eq(event));
-    }
-
-    @Test
-    @DisplayName("the sanitized schema must start a token too")
-    void handleMessage_tenantMode_sanitizedSuffixWithoutTokenBoundary() throws Exception {
-        Fields.set(service, "subjectPrefix", "cdc");
-        Fields.set(service, "tenantInSubject", true);
-
-        CDCEvent event = new CDCEvent("INSERT", "app", "fs.files", "{}", 1L);
-        Message msg = mockMessageWithSubject(event, "cdc.proj_abc123.myapp.fs_files");
+        CDCEvent event = new CDCEvent("INSERT", schema, table, "{}", 1L);
+        Message msg = mockMessageWithSubject(event, subject);
 
         invokeHandleMessage(msg);
 
