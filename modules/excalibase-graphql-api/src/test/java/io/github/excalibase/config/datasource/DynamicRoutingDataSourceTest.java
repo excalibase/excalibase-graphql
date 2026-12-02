@@ -3,10 +3,13 @@ package io.github.excalibase.config.datasource;
 import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.service.DatabaseEngine;
 import io.github.excalibase.service.VaultCredentials;
+import io.micronaut.core.propagation.PropagatedContext;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
@@ -88,5 +91,43 @@ class DynamicRoutingDataSourceTest {
         TenantContext.setTenantId(DOC_PROJECT);
 
         assertThatThrownBy(routing::getConnection).isInstanceOf(SurfaceNotServedException.class);
+    }
+
+    @Test
+    @DisplayName("a request decided as documents never reaches a SQL pool, even once the project's record has become SQL")
+    void aRequestDecidedAsDocuments_isRefused_whateverTheRecordSaysNow() throws Exception {
+        DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
+        VaultCredentials record = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+                "CA", "[{\"name\":\"orders\"}]");
+        DataSource nowSql = mock(DataSource.class);
+        when(manager.getDataSource(null, DOC_PROJECT)).thenReturn(nowSql);
+        DynamicRoutingDataSource routing = new DynamicRoutingDataSource(manager, null);
+        TenantContext.setTenantId(DOC_PROJECT);
+        PropagatedContext decided = PropagatedContext.empty()
+                .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, record)));
+
+        try (PropagatedContext.Scope ignored = decided.propagate()) {
+            assertThatThrownBy(routing::getConnection).isInstanceOf(SurfaceNotServedException.class);
+        }
+        verify(nowSql, never()).getConnection();
+    }
+
+    @Test
+    @DisplayName("a request decided as SQL for another project does not decide this one")
+    void aDecisionForAnotherProject_isNotThisProjects() throws Exception {
+        DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
+        VaultCredentials record = new VaultCredentials("gw", "10260", "app", "u", "p", null, DatabaseEngine.DOCUMENTDB,
+                "CA", "[{\"name\":\"orders\"}]");
+        DataSource own = mock(DataSource.class);
+        when(manager.getDataSource(null, "proj-sql")).thenReturn(own);
+        DynamicRoutingDataSource routing = new DynamicRoutingDataSource(manager, null);
+        TenantContext.setTenantId("proj-sql");
+        PropagatedContext decided = PropagatedContext.empty()
+                .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, record)));
+
+        try (PropagatedContext.Scope ignored = decided.propagate()) {
+            routing.getConnection();
+        }
+        verify(own).getConnection();
     }
 }

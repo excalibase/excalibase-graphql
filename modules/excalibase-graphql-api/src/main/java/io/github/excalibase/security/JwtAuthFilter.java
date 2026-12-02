@@ -2,6 +2,8 @@ package io.github.excalibase.security;
 
 import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.config.JwtEnabledSetting;
+import io.github.excalibase.config.datasource.DynamicDataSourceManager;
+import io.github.excalibase.config.datasource.RequestDatabase;
 import io.github.excalibase.access.RequestGuard;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
@@ -19,6 +21,7 @@ import io.micronaut.http.annotation.Filter;
 import io.micronaut.http.annotation.RequestFilter;
 import io.micronaut.http.annotation.ServerFilter;
 import io.opentelemetry.api.trace.Span;
+import jakarta.inject.Inject;
 import org.slf4j.MDC;
 
 import java.util.Collections;
@@ -42,10 +45,19 @@ public class JwtAuthFilter implements Ordered {
 
     private final JwtService jwtService;
     private final AccessPlans accessPlans;
+    private final DynamicDataSourceManager databases;
 
     public JwtAuthFilter(JwtService jwtService, @Nullable AccessPlans accessPlans) {
+        this(jwtService, accessPlans, null);
+    }
+
+    /** @param databases the per-project databases of a multi-tenant engine; null on a single-database one */
+    @Inject
+    public JwtAuthFilter(JwtService jwtService, @Nullable AccessPlans accessPlans,
+                         @Nullable DynamicDataSourceManager databases) {
         this.jwtService = jwtService;
         this.accessPlans = accessPlans;
+        this.databases = databases;
     }
 
     @Override
@@ -131,24 +143,27 @@ public class JwtAuthFilter implements Ordered {
      */
     private HttpResponse<?> applyGuards(String projectId, Principal principal, JwtClaims claims,
                                         MutablePropagatedContext propagated) {
-        AccessPlan plan = null;
-        if (accessPlans != null) {
-            try {
-                plan = accessPlans.planFor(principal, propagated);
-            } catch (PermissionsUnavailableException e) {
-                return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Permissions unavailable",
-                        PermissionsUnavailableException.CODE);
-            } catch (UnknownProjectException e) {
-                return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
-            } catch (ProjectPausedException _) {
-                return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
-            } catch (SurfaceNotServedException _) {
-                return FilterErrors.write(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database",
-                        SurfaceNotServedException.CODE);
-            } catch (VaultCredentialException | SchemaUnavailableException e) {
-                return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
-                        "project_unavailable");
+        AccessPlan plan;
+        try {
+            RequestDatabase decided = decide(projectId, claims, propagated);
+            plan = accessPlans == null ? null : accessPlans.planFor(principal, propagated);
+            if (decided != null && !decided.isDocument() && accessPlans != null && plan == null) {
+                // A SQL request with no plan would run with no guard at all; refused, never served unfiltered.
+                throw new PermissionsUnavailableException("No access plan for a SQL project");
             }
+        } catch (PermissionsUnavailableException e) {
+            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Permissions unavailable",
+                    PermissionsUnavailableException.CODE);
+        } catch (UnknownProjectException e) {
+            return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+        } catch (ProjectPausedException _) {
+            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
+        } catch (SurfaceNotServedException _) {
+            return FilterErrors.write(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database",
+                    SurfaceNotServedException.CODE);
+        } catch (VaultCredentialException | SchemaUnavailableException e) {
+            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
+                    "project_unavailable");
         }
         Map<String, String> sessionVariables = accessPlans == null ? null : principal.sessionVariables(projectId);
         RequestGuard guard = null;
@@ -165,6 +180,20 @@ public class JwtAuthFilter implements Ordered {
         propagated.add(new RequestContextElement(projectId, claims != null ? claims.orgSlug() : null,
                 projectName, orgName, guard, guard, sessionVariables));
         return null;
+    }
+
+    /**
+     * On a multi-tenant engine, the project's database read once for this request and carried to its handler, which
+     * routes by it; null on a single-database engine, where the configured database decides.
+     */
+    private RequestDatabase decide(String projectId, JwtClaims claims, MutablePropagatedContext propagated) {
+        if (databases == null) {
+            return null;
+        }
+        RequestDatabase decided = new RequestDatabase(projectId,
+                databases.getDatabase(claims != null ? claims.orgSlug() : null, projectId));
+        propagated.add(decided);
+        return decided;
     }
 
     /** The request's {@code x-excalibase-*} headers, which carry session variables for a service token. */

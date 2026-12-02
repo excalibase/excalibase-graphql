@@ -1,5 +1,6 @@
 package io.github.excalibase.config.datasource;
 
+import io.github.excalibase.schema.SurfaceNotServedException;
 import io.micronaut.core.annotation.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -62,6 +63,10 @@ public class DynamicRoutingDataSource extends AbstractDataSource {
     private DataSource target() throws SQLException {
         String tenantId = TenantContext.getTenantId();
         if (tenantId != null && dataSourceManager != null) {
+            // A request the filter decided as documents never reaches a SQL pool, whatever the record says by now.
+            if (RequestDatabase.decided(tenantId).map(TenantDatabase::isDocument).orElse(false)) {
+                throw new SurfaceNotServedException("A SQL surface is not served for a document database");
+            }
             return dataSourceManager.getDataSource(TenantContext.getOrgSlug(), tenantId);
         }
         if (defaultTarget == null) {
