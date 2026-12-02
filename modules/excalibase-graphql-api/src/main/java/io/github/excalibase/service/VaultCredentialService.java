@@ -30,6 +30,9 @@ public class VaultCredentialService {
   // own could serve collections ungoverned or point the client elsewhere.
   private static final List<String> DOCUMENT_FOREIGN_KEYS =
       List.of("permissions", "policies", "columnPolicies", "openCollections", "uri");
+  // A DNS name ends in a label that starts with a letter; every IPv4 form (dotted, short, decimal, hex, octal) and every
+  // IPv6 form fails it. The driver checks an IP host against its reverse-DNS name, so a document host must be a name.
+  private static final Pattern DNS_TOP_LABEL = Pattern.compile("^[a-zA-Z][a-zA-Z0-9_-]*$");
   // One or two segments of [A-Za-z0-9_-], each 1-64 chars, separated by '/'.
   // Bounded length, no '.'/'..' — safe to interpolate into the vault path.
   private static final Pattern SLUG_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{1,64}(/[a-zA-Z0-9_-]{1,64})?$");
@@ -162,6 +165,9 @@ public class VaultCredentialService {
     if (serverCa == null || serverCa.isBlank()) {
       throw refused(engine, "carry its CA");
     }
+    if (!namedByDns(json.get("host").asText())) {
+      throw new VaultCredentialException("A " + engine.type() + " vault record host must be a DNS name, not an IP address");
+    }
     VaultCredentials credentials = new VaultCredentials(
         json.get("host").asText(), json.get("port").asText(), json.get("database").asText(),
         json.get("username").asText(), json.get("password").asText(), null, engine, serverCa,
@@ -172,6 +178,11 @@ public class VaultCredentialService {
       throw new VaultCredentialException(e.getMessage(), e);
     }
     return credentials;
+  }
+
+  private static boolean namedByDns(String host) {
+    String name = host.endsWith(".") ? host.substring(0, host.length() - 1) : host;
+    return DNS_TOP_LABEL.matcher(name.substring(name.lastIndexOf('.') + 1)).matches();
   }
 
   private static VaultCredentialException refused(DatabaseEngine engine, String requirement) {

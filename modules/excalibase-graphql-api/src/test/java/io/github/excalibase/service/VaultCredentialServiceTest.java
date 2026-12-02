@@ -6,12 +6,15 @@ import io.github.excalibase.security.ProjectWithoutDatabaseException;
 import io.github.excalibase.security.UnknownProjectException;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -19,6 +22,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class VaultCredentialServiceTest {
 
   private static final String DOC_APP = "doc-app";
+  private static final String DOC_HOST = "doc-host-";
+  private static final String ORG = "duc-corp";
+  private static final String NOT_AN_IP = "host must be a DNS name, not an IP address";
+  private static final String[] DOC_HOSTS = {
+      "127.0.0.1", "10.0.0.7", "127.0.0.1.", "127.1", "2130706433", "0x7f000001", "0177.0.0.1",
+      "::1", "[::1]", "fe80::1%eth0", "[fe80::1%25eth0]", "::ffff:127.0.0.1", "2001:db8::1",
+      "localhost", "localhost.", "mongo-gw", "mongo-gw.tenant.svc.cluster.local", "1password.com", "a.b-1.example"};
 
   private static HttpServer mockVault;
   private static int port;
@@ -115,6 +125,13 @@ class VaultCredentialServiceTest {
           + "\"host\":\"h\",\"port\":\"10260\",\"database\":\"app\",\"sslrootcert\":\"CA\",\"" + key
           + "\":\"*\"," + valid + "}");
     }
+    for (int index = 0; index < DOC_HOSTS.length; index++) {
+      serveRecord(DOC_HOST + index, "{\"engine\":\"mongodb\",\"tls\":\"required\",\"host\":\"" + DOC_HOSTS[index]
+          + "\",\"port\":\"27017\",\"database\":\"app\",\"sslrootcert\":\"CA\"," + valid + "}");
+    }
+    serveRecord("pg-ip-host", """
+        {"host":"10.0.0.9","port":"5432","database":"app","username":"u","password":"p"}
+        """);
     serveRecord("doc-bad-db", "{\"engine\":\"mongodb\",\"tls\":\"required\",\"host\":\"h\",\"port\":\"27017\","
         + "\"database\":\"a$b\",\"sslrootcert\":\"CA\"," + valid + "}");
 
@@ -278,6 +295,36 @@ class VaultCredentialServiceTest {
     for (String project : new String[] {"doc-no-ca", "doc-plain", "doc-bad-host", "doc-bad-db"}) {
       assertThrows(VaultCredentialException.class, () -> service.fetchCredentials("duc-corp", project), project);
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"127.0.0.1", "10.0.0.7", "127.0.0.1.", "127.1", "2130706433", "0x7f000001", "0177.0.0.1",
+      "::1", "[::1]", "fe80::1%eth0", "[fe80::1%25eth0]", "::ffff:127.0.0.1", "2001:db8::1"})
+  @DisplayName("a document record whose host is an IP address in any form is refused, naming the field, not the value")
+  void fetchCredentials_documentRecordWithIpHost_isRefused(String host) {
+    String project = documentHostProject(host);
+
+    VaultCredentialException refused = assertThrows(VaultCredentialException.class,
+        () -> service.fetchCredentials(ORG, project));
+    assertEquals("A mongodb vault record " + NOT_AN_IP, refused.getMessage());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"localhost", "localhost.", "mongo-gw", "mongo-gw.tenant.svc.cluster.local", "1password.com",
+      "a.b-1.example"})
+  @DisplayName("a document record whose host is a DNS name is read")
+  void fetchCredentials_documentRecordWithDnsHost_isParsed(String host) {
+    assertEquals(host, service.fetchCredentials(ORG, documentHostProject(host)).host());
+  }
+
+  @Test
+  @DisplayName("a SQL record may still name its host by IP address")
+  void fetchCredentials_postgresRecordWithIpHost_isParsed() {
+    assertEquals("10.0.0.9", service.fetchCredentials(ORG, "pg-ip-host").host());
+  }
+
+  private static String documentHostProject(String host) {
+    return DOC_HOST + Arrays.asList(DOC_HOSTS).indexOf(host);
   }
 
   @Test
