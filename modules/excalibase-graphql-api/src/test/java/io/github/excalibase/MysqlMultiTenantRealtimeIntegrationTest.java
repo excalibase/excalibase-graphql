@@ -315,8 +315,7 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
 
     private static String jwt(String project, String userId) throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                .subject("user@test.com")
-                .claim("userId", userId)
+                .subject(userId)
                 .claim("projectId", project)
                 .audience("excalibase:" + project)
                 .claim("role", ROLE)
