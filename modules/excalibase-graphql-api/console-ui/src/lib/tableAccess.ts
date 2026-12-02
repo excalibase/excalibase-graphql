@@ -1,6 +1,6 @@
 // The per-table permissions screen's model: five ready-made rule sets, the columns a rule opens, and a rule in plain words.
 // Everything is a pure edit of the permissions document; the engine still decides what is valid.
-import { setColumns, setOperations, writableProblem, type Operation, type PermissionsDoc } from './docmodel';
+import { ruleOf, setColumns, setOperations, writableProblem, type Operation, type PermissionsDoc } from './docmodel';
 import { readRule, sentence, USER_VARIABLE, type ColumnInfo } from './ruleBuilder';
 
 export type TemplateId = 'everyone-reads' | 'own-rows' | 'read-all-change-own' | 'full-access' | 'no-access';
@@ -65,7 +65,7 @@ export function applyTemplate(doc: PermissionsDoc, table: string, role: string, 
   return problem === null ? { ok: true, doc: setOperations(doc, table, role, operationsFor(id, own)) } : { ok: false, problem };
 }
 
-/** The column most likely to hold the owner, or empty when none is named like one: the person decides, never a guess. */
+/** The column whose name says it holds the owner, or empty when none does. It only pre-fills the choice; the person confirms it. */
 export function ownerColumnGuess(columns: ColumnInfo[]): string {
   return columns.find((column) => column.operators.includes('_eq') && OWNER_NAME.test(column.name))?.name ?? '';
 }
@@ -80,7 +80,13 @@ export function columnChoice(operation: Record<string, unknown> | undefined, all
   return all.filter((name) => chosen.has(name));
 }
 
-/** The document with the columns of one operation set: `*` when every column is chosen, else the list in table order. */
+/** True when the operation opens every column by `*`, which also covers columns added later. */
+export const opensAllColumns = (operation: Record<string, unknown> | undefined): boolean => !Array.isArray(operation?.columns);
+
+/**
+ * The document with the columns of one operation set, in table order. A rule that held `*` or no list keeps `*` when every
+ * column is chosen; a rule that listed its columns keeps a list, so a column added later is never opened by an edit here.
+ */
 export function setColumnChoice(doc: PermissionsDoc, table: string, role: string, operation: Operation, chosen: string[], all: string[]): Edit {
   if (operation === 'delete') {
     return { ok: false, problem: 'Removing rows has no columns to choose.' };
@@ -89,7 +95,9 @@ export function setColumnChoice(doc: PermissionsDoc, table: string, role: string
   if (picked.length === 0) {
     return { ok: false, problem: 'Keep at least one column, or take the permission away.' };
   }
-  return { ok: true, doc: setColumns(doc, table, role, operation, picked.length === all.length ? ANY : picked) };
+  const held = ruleOf(doc, table, role)?.[operation] as Record<string, unknown> | undefined;
+  const everyColumn = picked.length === all.length && opensAllColumns(held);
+  return { ok: true, doc: setColumns(doc, table, role, operation, everyColumn ? ANY : picked) };
 }
 
 const CUSTOM = 'the rows a custom rule picks (see Advanced)';

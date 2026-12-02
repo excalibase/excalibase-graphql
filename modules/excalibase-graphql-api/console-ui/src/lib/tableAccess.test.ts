@@ -114,13 +114,19 @@ describe('columns', () => {
     expect(columnChoice({ filter: {} }, all)).toEqual(all);
   });
 
-  it('writes * when every column is chosen and a list otherwise', () => {
+  it('keeps * when a rule that opens every column is given every column, and writes a list otherwise', () => {
     const start = applyTemplate(EMPTY, TABLE, 'user', 'everyone-reads', '');
     const doc = start.ok ? start.doc : EMPTY;
+    const unchanged = setColumnChoice(doc, TABLE, 'user', 'select', all, all);
+    expect(unchanged.ok && rule(unchanged.doc)?.select).toEqual({ filter: {}, columns: '*' });
     const some = setColumnChoice(doc, TABLE, 'user', 'select', ['id', 'note'], all);
     expect(some.ok && rule(some.doc)?.select).toEqual({ filter: {}, columns: ['id', 'note'] });
-    const every = setColumnChoice(some.ok ? some.doc : doc, TABLE, 'user', 'select', all, all);
-    expect(every.ok && rule(every.doc)?.select).toEqual({ filter: {}, columns: '*' });
+  });
+
+  it('keeps a list a list when every column is ticked again, so columns added later stay closed', () => {
+    const listed: PermissionsDoc = { tables: [{ table: TABLE, role: 'user', select: { filter: {}, columns: ['id', 'note'] } }] };
+    const result = setColumnChoice(listed, TABLE, 'user', 'select', all, all);
+    expect(result.ok && rule(result.doc)?.select).toEqual({ filter: {}, columns: all });
   });
 
   it('refuses an empty choice instead of writing a rule that opens nothing', () => {

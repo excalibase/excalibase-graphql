@@ -35,9 +35,16 @@ describe('the table screen', () => {
     await user.click(await read.findByRole('checkbox', { name: 'internal_note' }));
 
     expect(await screen.findByText('1 unsaved change')).toBeVisible();
-    expect(read.getByText('Columns: all')).toBeVisible();
+    expect(read.getByText('Columns: id, customer_id, internal_note')).toBeVisible();
     await user.click(read.getByRole('checkbox', { name: 'id' }));
     expect(read.getByText('Columns: customer_id, internal_note')).toBeVisible();
+  });
+
+  it('says a rule that opens every column by * also opens the ones added later', async () => {
+    const star = { tables: [{ table: 'public.orders', role: 'user', select: { filter: {}, columns: '*' } }] };
+    await openConsole('#/permissions', withTree(star));
+
+    expect((await operation('Read')).getByText('Columns: all, including columns added later')).toBeVisible();
   });
 
   it('keeps the last open column and says why', async () => {
@@ -114,12 +121,44 @@ describe('the table screen', () => {
     expect(screen.getByRole('button', { name: 'Advanced' })).toHaveAttribute('aria-expanded', 'true');
   });
 
-  it('turns every template off on a source that cannot be saved to', async () => {
+  it('turns every template and column box off on a source that cannot be saved to, once it has said so', async () => {
     await openConsole('#/permissions', withTree(TREE, { 'GET /metadata': { body: { ...META, writable: false } } }));
 
-    for (const button of await screen.findAllByRole('button', { name: /^Use / })) {
+    expect(await screen.findByText(/Read-only source: nothing here can be saved/)).toBeVisible();
+    for (const button of screen.getAllByRole('button', { name: /^Use / })) {
       expect(button).toBeDisabled();
     }
+    expect((await operation('Read')).getByRole('checkbox', { name: 'id' })).toBeDisabled();
+  });
+
+  it('forgets the owner column picked on one table when another table opens', async () => {
+    const { user } = await openConsole('#/permissions', withTree());
+    await user.selectOptions(await screen.findByLabelText('Owner column'), 'id');
+
+    window.location.hash = '#/permissions/table%2Fpublic.customers%2Fuser';
+
+    expect(await screen.findByRole('heading', { name: 'Who can do what with customers' })).toBeVisible();
+    expect(screen.getByLabelText('Owner column')).toHaveValue('');
+  });
+
+  it('keeps the pickers and says so when the table is not served', async () => {
+    await openConsole('#/permissions/table%2Fpublic.ghosts%2Fuser', withTree());
+
+    expect(await screen.findByText('No table named ghosts')).toBeVisible();
+    expect(screen.getByLabelText('Table')).toBeVisible();
+    expect(screen.getByLabelText('Role')).toBeVisible();
+  });
+
+  it('keeps a listed column set a list on a JSON draft, and a rules file in its own words', async () => {
+    const file = { orders: { user: { select: { where: {}, columns: ['id', 'customer_id', 'internal_note'] }, insert: true } } };
+    const { user } = await openConsole('#/permissions', withTree({ ...file }, { 'GET /metadata': { body: { ...META, document: JSON.stringify(file) } } }));
+    const read = await operation('Read');
+
+    await user.click(await read.findByRole('checkbox', { name: 'internal_note' }));
+    await user.click(read.getByRole('checkbox', { name: 'internal_note' }));
+
+    expect(await screen.findByText(/unsaved change/)).toBeVisible();
+    expect(read.getByText('Columns: id, customer_id, internal_note')).toBeVisible();
   });
 
   it('writes the template into the draft in the owner variable the engine fills', async () => {

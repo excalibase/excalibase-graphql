@@ -4,7 +4,7 @@ import { Empty, Loading } from '../../components/ui';
 import { OPERATIONS, ruleOf, tableKeysOf, type Operation, type PermissionsDoc } from '../../lib/docmodel';
 import { listRoles } from '../../lib/roles';
 import type { ColumnInfo } from '../../lib/ruleBuilder';
-import { applyTemplate, columnChoice, ownerColumnGuess, saysRows, setColumnChoice, TEMPLATES, type TemplateId } from '../../lib/tableAccess';
+import { applyTemplate, columnChoice, opensAllColumns, ownerColumnGuess, saysRows, setColumnChoice, TEMPLATES, type TemplateId } from '../../lib/tableAccess';
 import { navigate } from '../../router';
 import { keyOf, useSchema } from '../../schema';
 import { useWorkbench } from '../../workbench';
@@ -53,7 +53,7 @@ function ActionCard({ operation, role, tableKey, doc, columns, writable, onProbl
   const held = ruleOf(doc, tableKey, role)?.[operation] as Held;
   const all = columns.map((column) => column.name);
   const chosen = columnChoice(held, all);
-  const allChosen = chosen.length === all.length;
+  const legend = opensAllColumns(held) && chosen.length === all.length ? 'all, including columns added later' : chosen.join(', ');
 
   function toggle(name: string) {
     const next = chosen.includes(name) ? chosen.filter((entry) => entry !== name) : [...chosen, name];
@@ -66,7 +66,7 @@ function ActionCard({ operation, role, tableKey, doc, columns, writable, onProbl
       <p>{sentenceOf(role, operation, held, columns)}</p>
       {held !== undefined && HAS_COLUMNS.includes(operation) ? (
         <fieldset className="columns">
-          <legend className="hint">{`Columns: ${allChosen ? 'all' : chosen.join(', ')}`}</legend>
+          <legend className="hint">{`Columns: ${legend}`}</legend>
           {all.map((name) => (
             <label key={name} className="check">
               <input type="checkbox" checked={chosen.includes(name)} disabled={!writable} onChange={() => toggle(name)} />
@@ -91,7 +91,8 @@ function Templates({ role, tableKey, columns, writable, onProblem }: TemplatesPr
   const workbench = useWorkbench();
   const owners = columns.filter((column) => column.operators.includes('_eq'));
   const [chosenOwner, setOwner] = useState<string | null>(null);
-  const owner = chosenOwner ?? ownerColumnGuess(columns);
+  const picked = chosenOwner === '' || owners.some((column) => column.name === chosenOwner);
+  const owner = chosenOwner !== null && picked ? chosenOwner : ownerColumnGuess(columns);
   const apply = (id: TemplateId) => onProblem(workbench.applyEdit((current) => applyTemplate(current, tableKey, role, id, owner)));
   return (
     <section className="card" aria-label="Templates">
@@ -133,7 +134,7 @@ export function TableView({ arg }: { arg: string }) {
 
 function TableBody({ arg, doc, tables }: { arg: string; doc: PermissionsDoc; tables: SchemaTable[] }) {
   const workbench = useWorkbench();
-  const [problem, setProblem] = useState<string | null>(null);
+  const [shownProblem, setShownProblem] = useState<{ text: string; scope: string } | null>(null);
   const keys = tableKeysOf(tables, doc);
   const roles = listRoles(doc, workbench.addedRoles);
   // Fixed when the screen opens, so the table and role stay put when an edit empties what they were picked from.
@@ -144,24 +145,21 @@ function TableBody({ arg, doc, tables }: { arg: string; doc: PermissionsDoc; tab
   const target = tableTargetOf(arg, defaults);
   const table = tables.find((entry) => keyOf(entry) === target.table);
   const listed = roles.includes(target.role) ? roles : [...roles, target.role];
+  const scope = `${target.table}/${target.role}`;
+  const problem = shownProblem?.scope === scope ? shownProblem.text : null;
+  const onProblem = (text: string | null) => setShownProblem(text === null ? null : { text, scope });
   const go = (next: Partial<typeof target>) => navigate(PAGE, `${PREFIX}/${next.table ?? target.table}/${next.role ?? target.role}`);
-  if (!table) {
-    return (
-      <Empty title="That table is not here">
-        <p>The engine found no table to set permissions on.</p>
-      </Empty>
-    );
-  }
-  const columns = columnsOf(table);
   const writable = workbench.meta?.writable === true;
   return (
     <section aria-label="Table access" className="content">
       <div>
         <h1>{`Who can do what with ${shown(target.table)}`}</h1>
         <p className="muted">Row rules and columns only. Everything here is a change to the draft until you save and apply it.</p>
+        {writable ? null : <p className="notice warn">Read-only source: nothing here can be saved.</p>}
       </div>
       <div className="row">
         <Picker id="table-pick" label="Table" value={target.table} onChange={(value) => go({ table: value })}>
+          {keys.includes(target.table) ? null : <option value={target.table}>{shown(target.table)}</option>}
           {keys.map((key) => (
             <option key={key} value={key}>
               {shown(key)}
@@ -176,15 +174,40 @@ function TableBody({ arg, doc, tables }: { arg: string; doc: PermissionsDoc; tab
           ))}
         </Picker>
       </div>
+      {table ? (
+        <TableActions key={scope} doc={doc} table={table} role={target.role} writable={writable} problem={problem} onProblem={onProblem} />
+      ) : (
+        <Empty title={`No table named ${shown(target.table)}`}>
+          <p>The engine does not serve it. Pick another table above.</p>
+        </Empty>
+      )}
+    </section>
+  );
+}
+
+interface ActionsProps {
+  doc: PermissionsDoc;
+  table: SchemaTable;
+  role: string;
+  writable: boolean;
+  problem: string | null;
+  onProblem: (problem: string | null) => void;
+}
+
+function TableActions({ doc, table, role, writable, problem, onProblem }: ActionsProps) {
+  const columns = columnsOf(table);
+  const tableKey = keyOf(table);
+  return (
+    <>
       {problem ? (
         <div role="alert" className="notice bad">
           <p>{problem}</p>
         </div>
       ) : null}
-      <Templates role={target.role} tableKey={target.table} columns={columns} writable={writable} onProblem={setProblem} />
+      <Templates role={role} tableKey={tableKey} columns={columns} writable={writable} onProblem={onProblem} />
       {OPERATIONS.map((operation) => (
-        <ActionCard key={operation} operation={operation} role={target.role} tableKey={target.table} doc={doc} columns={columns} writable={writable} onProblem={setProblem} />
+        <ActionCard key={operation} operation={operation} role={role} tableKey={tableKey} doc={doc} columns={columns} writable={writable} onProblem={onProblem} />
       ))}
-    </section>
+    </>
   );
 }
