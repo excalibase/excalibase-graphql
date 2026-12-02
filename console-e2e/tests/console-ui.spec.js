@@ -110,6 +110,25 @@ test("the menu lists the pages of the design, marks the open one, and lists the 
   }
 });
 
+test("a table's screen: one template gives anon own rows only, and the engine serves that rule", async ({ page, request }) => {
+  await putDocument(request, COMMENTED);
+  await signIn(page, "#/permissions/table%2Fpublic.todos%2Fanon");
+  await expect(page.getByRole("heading", { name: "Who can do what with todos" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Read" })).toContainText("anon cannot read rows");
+  await expect(page.getByRole("link", { name: "YAML" })).toHaveCount(0);
+
+  await expect(page.getByLabel("Owner column")).toHaveValue("owner_id");
+  await page.getByRole("button", { name: "Use Own rows only" }).click();
+  await expect(page.getByRole("region", { name: "Read" })).toContainText("anon can read rows where owner_id is the signed-in user");
+  await saveButton(page).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save and apply" }).click();
+
+  await expect(page.getByText(/Saved\. The engine now uses version/)).toBeVisible();
+  const rule = (await served(request)).tables.find((entry) => entry.table === "public.todos" && entry.role === "anon");
+  expect(rule.select.filter).toEqual({ owner_id: { _eq: "X-Excalibase-User-Id" } });
+  expect(rule.delete.filter).toEqual({ owner_id: { _eq: "X-Excalibase-User-Id" } });
+});
+
 test("a role's grid: click a cell, count the change, confirm the wider access, and the engine serves it", async ({ page, request }) => {
   await putDocument(request, COMMENTED);
   await signIn(page, "#/permissions/%40anon");

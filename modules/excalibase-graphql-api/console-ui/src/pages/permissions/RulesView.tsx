@@ -30,7 +30,7 @@ export const argOf = (target: RuleTarget): string => `${PREFIX}/${target.table}/
 export const rulesHref = (target: RuleTarget): string => hrefOf(PAGE, argOf(target));
 const partValue = (entry: { operation: Operation; part: RulePart }): string => `${entry.operation}.${entry.part}`;
 
-function Picker({ id, label, value, children, onChange }: { id: string; label: string; value: string; children: ReactNode; onChange: (value: string) => void }) {
+export function Picker({ id, label, value, children, onChange }: { id: string; label: string; value: string; children: ReactNode; onChange: (value: string) => void }) {
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
