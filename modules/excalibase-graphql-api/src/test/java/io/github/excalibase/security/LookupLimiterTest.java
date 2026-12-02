@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -41,7 +42,7 @@ class LookupLimiterTest {
         for (String malformed : new String[] {"a b", "x'y", "../etc", "a".repeat(65), "a;b", "é"}) {
             assertThatThrownBy(() -> projects.require(malformed)).isInstanceOf(UnknownProjectException.class);
         }
-        verify(manager, never()).getDataSource(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        verify(manager, never()).getDatabase(any(), any());
     }
 
     @Test
@@ -52,7 +53,7 @@ class LookupLimiterTest {
         projects.require("proj-1");
         projects.require("proj-2");
         assertThatThrownBy(() -> projects.require("proj-3")).isInstanceOf(ProjectLookupThrottledException.class);
-        verify(manager, never()).getDataSource(null, "proj-3");
+        verify(manager, never()).getDatabase(null, "proj-3");
     }
 
     @Test
@@ -64,6 +65,6 @@ class LookupLimiterTest {
         projects.require("proj-2");
 
         projects.require("proj-hot");
-        verify(manager).getDataSource(null, "proj-hot");
+        verify(manager).getDatabase(null, "proj-hot");
     }
 }
