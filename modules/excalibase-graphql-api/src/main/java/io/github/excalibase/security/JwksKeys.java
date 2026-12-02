@@ -82,8 +82,11 @@ public final class JwksKeys {
         if (keyId != null && snapshot.get().keys().stream().noneMatch(key -> keyId.equals(key.keyId()))) {
             refresh();
         }
-        if (maxStaleMillis > 0 && clock.getAsLong() - snapshot.get().fetchedAtMillis() >= maxStaleMillis) {
-            return List.of();
+        if (isPastMaxStale()) {
+            awaitRefreshInProgress();
+            if (isPastMaxStale()) {
+                return List.of();
+            }
         }
         List<Key> keys = snapshot.get().keys();
         if (keyId == null) {
@@ -91,6 +94,20 @@ public final class JwksKeys {
         }
         List<Key> named = keys.stream().filter(key -> keyId.equals(key.keyId())).toList();
         return named.isEmpty() ? keys : named;
+    }
+
+    private boolean isPastMaxStale() {
+        return maxStaleMillis > 0 && clock.getAsLong() - snapshot.get().fetchedAtMillis() >= maxStaleMillis;
+    }
+
+    /**
+     * A request that finds the keys past the bound while another thread is already fetching waits for that fetch
+     * (bounded by the fetch timeouts) instead of being refused: a quiet pod's first burst after an idle spell must
+     * not fail on a healthy auth service.
+     */
+    private void awaitRefreshInProgress() {
+        refreshing.lock();
+        refreshing.unlock();
     }
 
     private void refresh() {

@@ -54,6 +54,10 @@ describe('the catalog of keys', () => {
     expect([...used].filter((key) => !known.has(key) && !backlog.includes(key))).toEqual([]);
   });
 
+  test('the backlog does not grow', () => {
+    expect(backlog.length).toBeLessThanOrEqual(77);
+  });
+
   maybe('the backlog lists only keys that are still missing from the catalog and still read', () => {
     const known = new Set(catalog.entries.flatMap((entry) => [entry.property, ...entry.envForms]));
     const yamlEnv = [...fs.readFileSync(yaml, 'utf8').matchAll(/\$\{([A-Z][A-Z0-9_]*)[:}]/g)].map((match) => match[1]);

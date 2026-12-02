@@ -28,6 +28,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -104,9 +106,9 @@ class JwtServiceKeyRotationTest {
 
         published.set(jwks(newKey));
 
+        ThrowingCallable verifyOldKey = () -> service.verify(fromOldKey);
         await().atMost(5, TimeUnit.SECONDS).pollInterval(100, TimeUnit.MILLISECONDS)
-                .untilAsserted(() -> assertThatThrownBy(() -> service.verify(fromOldKey))
-                        .isInstanceOf(JwtVerificationException.class));
+                .untilAsserted(() -> assertThatThrownBy(verifyOldKey).isInstanceOf(JwtVerificationException.class));
     }
 
     @Test

@@ -475,6 +475,7 @@
     {
       "property": "app.security.auth.jwks-ttl-minutes",
       "default": "",
+      "retired": "never read; refused at boot, use jwks-ttl-seconds",
       "envForms": [
         "APP_SECURITY_AUTH_JWKS_TTL_MINUTES"
       ],

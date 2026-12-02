@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -105,9 +107,9 @@ class JwksTtlConfigTest {
 
         await().during(Duration.ofSeconds(5)).atMost(8, TimeUnit.SECONDS)
                 .untilAsserted(() -> assertThat(service.verify(fromOldKey).userId()).isEqualTo(USER_ID));
+        ThrowingCallable verifyOldKey = () -> service.verify(fromOldKey);
         await().atMost(15, TimeUnit.SECONDS).pollInterval(250, TimeUnit.MILLISECONDS)
-                .untilAsserted(() -> assertThatThrownBy(() -> service.verify(fromOldKey))
-                        .isInstanceOf(JwtVerificationException.class));
+                .untilAsserted(() -> assertThatThrownBy(verifyOldKey).isInstanceOf(JwtVerificationException.class));
     }
 
     @Test
