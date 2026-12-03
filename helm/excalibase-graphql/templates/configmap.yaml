@@ -71,8 +71,8 @@ data:
   {{- if .Values.app.security.auth.jwksUrl }}
   APP_SECURITY_AUTH_JWKS_URL: {{ .Values.app.security.auth.jwksUrl | quote }}
   {{- end }}
-  {{- if .Values.app.security.auth.jwksTtlMinutes }}
-  APP_SECURITY_AUTH_JWKS_TTL_MINUTES: {{ .Values.app.security.auth.jwksTtlMinutes | quote }}
+  {{- if .Values.app.security.auth.jwksTtlSeconds }}
+  APP_SECURITY_AUTH_JWKS_TTL_SECONDS: {{ .Values.app.security.auth.jwksTtlSeconds | quote }}
   {{- end }}
   {{- if .Values.app.security.auth.hmacSecret }}
   APP_SECURITY_AUTH_HMAC_SECRET: {{ .Values.app.security.auth.hmacSecret | quote }}

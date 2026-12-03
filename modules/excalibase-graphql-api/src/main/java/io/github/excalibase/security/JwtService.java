@@ -16,6 +16,7 @@ import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.function.LongSupplier;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -37,6 +38,8 @@ public class JwtService {
     private static final Logger log = LoggerFactory.getLogger(JwtService.class);
     /** A failed fetch, and a token naming a key we do not hold, wait this long before reaching the auth service again. */
     private static final Duration JWKS_MIN_RETRY = Duration.ofSeconds(10);
+    /** Held keys are trusted this long without a successful fetch; past it every token is refused (EXC-17). */
+    static final Duration KEYS_MAX_STALE = Duration.ofMinutes(5);
 
     // JWKS mode
     private final String jwksUrl;
@@ -74,12 +77,33 @@ public class JwtService {
 
     /** JWKS mode — fetches EC public keys from the given URL, caches with TTL. */
     public JwtService(String jwksUrl, int ttlMinutes) {
+        this(jwksUrl, Duration.ofMinutes(ttlMinutes));
+    }
+
+    /**
+     * JWKS mode with a TTL in any unit. The TTL is how long a retired signing key can still be trusted after the
+     * auth service stops publishing it (EXC-17), so it is seconds, not the schema cache's 30 minutes.
+     */
+    public JwtService(String jwksUrl, Duration ttl) {
+        this(jwksUrl, ttl, JWKS_MIN_RETRY);
+    }
+
+    /**
+     * As above, with the gap between two fetches. A retired key is trusted for at most the larger of the TTL and
+     * this gap, which is why the production TTL (30 s) already exceeds the default gap (10 s).
+     */
+    public JwtService(String jwksUrl, Duration ttl, Duration minRetry) {
+        this(jwksUrl, ttl, minRetry, JwksKeys::monotonicMillis);
+    }
+
+    /** As above, with the clock the key cache reads, so a test can age the keys past {@link #KEYS_MAX_STALE}. */
+    JwtService(String jwksUrl, Duration ttl, Duration minRetry, LongSupplier millisClock) {
         this.jwksUrl = jwksUrl;
         this.hmacSecret = null;
 
         try {
-            this.keys = new JwksKeys(() -> JwksKeys.fetchEcKeys(jwksUrl), Duration.ofMinutes(ttlMinutes), JWKS_MIN_RETRY,
-                    System::currentTimeMillis, JwksKeys.fetchEcKeys(jwksUrl));
+            this.keys = new JwksKeys(() -> JwksKeys.fetchEcKeys(jwksUrl), ttl, minRetry,
+                    millisClock, JwksKeys.fetchEcKeys(jwksUrl), KEYS_MAX_STALE);
             log.info("jwt_keys_loaded jwks_url={}", jwksUrl);
         } catch (Exception e) {
             throw new IllegalStateException("Cannot start with jwt-enabled=true — failed to load JWKS from: " + jwksUrl, e);
@@ -125,7 +149,7 @@ public class JwtService {
     public JwtService(ECPublicKey publicKey) {
         this.jwksUrl = "test";
         this.keys = new JwksKeys(() -> List.of(new JwksKeys.Key(null, publicKey)), Duration.ofHours(24),
-                JWKS_MIN_RETRY, System::currentTimeMillis, List.of(new JwksKeys.Key(null, publicKey)));
+                JWKS_MIN_RETRY, JwksKeys::monotonicMillis, List.of(new JwksKeys.Key(null, publicKey)));
         this.hmacSecret = null;
     }
 

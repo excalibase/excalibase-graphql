@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SecurityPropertiesAudTest {
 
     private SecurityProperties.Auth auth(Boolean requireAud) {
-        return new SecurityProperties.Auth("https://jwks.test", null, null, null, requireAud, null);
+        return new SecurityProperties.Auth("https://jwks.test", null, null, requireAud, null);
     }
 
     @Test

@@ -46,7 +46,10 @@ final class JwtKeyLoader {
 
     private static final int TIMEOUT_MILLIS = 3_000;
     private static final int SIZE_LIMIT_BYTES = 64 * 1024;
-    private static final Duration KEY_TTL = Duration.ofMinutes(15);
+    /** Short, so a key the provider retires is dropped within seconds; a fetch costs one small GET per pod. */
+    private static final Duration KEY_TTL = Duration.ofSeconds(30);
+    /** Keys that could not be refreshed for this long are not trusted: every token is refused until they can be. */
+    private static final Duration KEYS_MAX_STALE = Duration.ofMinutes(5);
     /** A failed fetch, and a token naming a key we do not hold, wait this long before reaching the provider again. */
     private static final Duration MIN_RETRY = Duration.ofSeconds(10);
     private static final int MIN_RSA_BITS = 2048;
@@ -69,7 +72,7 @@ final class JwtKeyLoader {
         URI jwks = settings.jwksUrl() != null ? URI.create(settings.jwksUrl()) : discover(settings.issuer());
         JwksKeys.Fetcher fetcher = () -> fetch(jwks);
         try {
-            return new JwksKeys(fetcher, KEY_TTL, MIN_RETRY, clock, fetcher.fetch());
+            return new JwksKeys(fetcher, KEY_TTL, MIN_RETRY, clock, fetcher.fetch(), KEYS_MAX_STALE);
         } catch (Exception e) {
             throw new IllegalStateException("cannot load the signing keys from the jwt settings: " + e, e);
         }

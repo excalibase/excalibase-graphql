@@ -138,8 +138,8 @@ app:
     auth:
       # Mode 1 — JWKS endpoint (excalibase-auth ES256, Auth0, Keycloak, any OIDC provider)
       jwksUrl: ""
-      # JWKS key cache TTL in minutes (default: 60)
-      jwksTtlMinutes: 60
+      # JWKS key cache TTL in seconds (default: 30; a retired key is trusted for about this long)
+      jwksTtlSeconds: 30
       # Mode 2 — Shared HMAC secret for HS256 (standalone, no auth service)
       # Must be at least 32 characters. Use existingSecret in production.
       hmacSecret: ""
