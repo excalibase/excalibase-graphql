@@ -46,6 +46,14 @@ public interface AccessPlans {
     Optional<RealtimeAccess> realtime(String orgSlug, String projectId, Principal principal, String subscriptionKey);
 
     /**
+     * True when the database is a document database: a subscription names its collection exactly as declared, where a
+     * SQL table is named by the snake_case of its GraphQL field.
+     */
+    default boolean documentMode() {
+        return false;
+    }
+
+    /**
      * @param table the table key changes are judged against
      * @param view  the role's view of the schema, whose column types shape what is delivered
      */

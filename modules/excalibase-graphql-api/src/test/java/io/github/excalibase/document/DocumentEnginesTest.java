@@ -60,7 +60,7 @@ class DocumentEnginesTest {
 
     private static DocumentEngines engines(PermissionProvider permissions, String projectId, String collectionsFile) {
         return new DocumentEngines("mongodb", "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100", "app",
-                collectionsFile, 1000, 30, projectId, permissions);
+                collectionsFile, 1000, 30, projectId, permissions, "");
     }
 
     private static Principal user() {
@@ -134,7 +134,7 @@ class DocumentEnginesTest {
     void healthFollowsTheDatabaseTheEngineReaches() {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held))) {
+                PROJECT, serving(held), "")) {
             CountingProvider.HEALTHY.set(true);
             assertThat(engines.healthy()).isTrue();
             CountingProvider.HEALTHY.set(false);
@@ -150,7 +150,7 @@ class DocumentEnginesTest {
         int openBefore = CountingProvider.OPEN.get();
         int builtBefore = CountingProvider.BUILT.get();
         DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held));
+                PROJECT, serving(held), "");
         engines.retireAfter(Duration.ofMillis(300));
 
         engines.execute(PROJECT, QUERY, Map.of(), user());
@@ -189,7 +189,7 @@ class DocumentEnginesTest {
     void theConsoleIsToldTheCollectionsOfTheProjectItServesAndNoOthers() {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held))) {
+                PROJECT, serving(held), "")) {
             assertThat(engines.database(PROJECT)).isEqualTo("app");
             assertThatThrownBy(() -> engines.database("other")).isInstanceOf(UnknownProjectException.class);
             assertThat(engines.serves("other")).as("another project is answered 404 by the engine, never by SQL").isTrue();
@@ -206,7 +206,7 @@ class DocumentEnginesTest {
     void aRestCallRunsAsTheRequestsOwnCallerOnTheEngineOfTheCurrentDocument() {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held))) {
+                PROJECT, serving(held), "")) {
             DocumentRestResponse answer = engines.handle(PROJECT, listOrders(), new Principal("service", true, null, Map.of()));
 
             assertThat(answer.status()).isEqualTo(200);
@@ -222,7 +222,7 @@ class DocumentEnginesTest {
     void aRestCallForAnotherProjectIsA404AndRunsNothing() {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held))) {
+                PROJECT, serving(held), "")) {
             CountingProvider.LAST_REST.set(null);
 
             DocumentRestResponse answer = engines.handle("other", listOrders(), user());
@@ -237,7 +237,7 @@ class DocumentEnginesTest {
     void aRestCallWhilePermissionsCannotBeEnforcedIsA503AndRunsNothing() {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         try (DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held))) {
+                PROJECT, serving(held), "")) {
             engines.handle(PROJECT, listOrders(), user());
             CountingProvider.LAST_REST.set(null);
             PermissionProvider failing = new PermissionProvider() {
@@ -247,7 +247,7 @@ class DocumentEnginesTest {
                 @Override public void evict(String projectId) { /* nothing is cached */ }
             };
             try (DocumentEngines broken = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                    PROJECT, failing)) {
+                    PROJECT, failing, "")) {
                 DocumentRestResponse answer = broken.handle(PROJECT, listOrders(), user());
 
                 assertThat(answer.status()).isEqualTo(503);
