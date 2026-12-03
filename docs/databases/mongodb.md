@@ -304,5 +304,9 @@ not serve its data yet. Until it does, a document project is known (no `404`) an
 - `tls: required` and a CA in `sslrootcert` are always required: the server is checked against that CA alone, whatever
   `app.tenant-db.sslmode` says.
 - `collections` is required and non-empty, in the shape of the collections file (as a list, or as text holding one).
+- Each project gets its own engine, keyed by its exact id, built only from its own record and its own permission
+  document: the login goes to the driver as a credential (never inside a URI), over TLS with host-name checking, with a
+  pool of 4 connections and the record's database as the auth source. A changed record or permission version builds a
+  new engine; the old one closes after a grace period, or at once when the project is suspended.
 - Host and database are checked as for SQL records. A record that carries `permissions`, `policies`, `columnPolicies`,
   `openCollections` or `uri` is refused: rules come only from the project's permission document.

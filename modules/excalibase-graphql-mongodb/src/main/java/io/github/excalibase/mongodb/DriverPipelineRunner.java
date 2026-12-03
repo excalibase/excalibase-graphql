@@ -1,6 +1,5 @@
 package io.github.excalibase.mongodb;
 
-import com.mongodb.ConnectionString;
 import com.mongodb.ErrorCategory;
 import com.mongodb.MongoBulkWriteException;
 import com.mongodb.MongoClientSettings;
@@ -10,19 +9,12 @@ import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.FindOneAndDeleteOptions;
 import com.mongodb.client.model.UpdateOptions;
-import org.bson.BsonType;
 import org.bson.Document;
-import org.bson.codecs.BsonTypeClassMap;
-import org.bson.codecs.DocumentCodec;
-import org.bson.codecs.configuration.CodecRegistries;
-import org.bson.codecs.configuration.CodecRegistry;
-import org.bson.UuidRepresentation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.SSLContext;
 
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -33,36 +25,22 @@ import java.util.concurrent.TimeUnit;
 final class DriverPipelineRunner implements PipelineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DriverPipelineRunner.class);
-    private static final long DEFAULT_SELECTION_MILLIS = 5_000;
 
     private final MongoClient client;
     private final String database;
     private final long maxTimeMillis;
 
-    /** @param sslContext trust for a server whose CA is not in the JVM's store, or null for the default */
-    DriverPipelineRunner(String uri, String database, long maxTimeMillis, SSLContext sslContext) {
-        ConnectionString connection = new ConnectionString(uri);
-        MongoClientSettings.Builder settings = MongoClientSettings.builder()
-                .applyConnectionString(connection)
-                .uuidRepresentation(UuidRepresentation.STANDARD)
-                .codecRegistry(withInstantDates());
-        if (connection.getServerSelectionTimeout() == null) {
-            settings.applyToClusterSettings(cluster ->
-                    cluster.serverSelectionTimeout(Math.max(maxTimeMillis, DEFAULT_SELECTION_MILLIS), TimeUnit.MILLISECONDS));
-        }
-        if (sslContext != null) {
-            settings.applyToSslSettings(ssl -> ssl.enabled(true).context(sslContext));
-        }
-        this.client = MongoClients.create(settings.build());
+    /** @param settings the client's settings, from {@link MongoConnection#settings} */
+    DriverPipelineRunner(MongoClientSettings settings, String database, long maxTimeMillis) {
+        this.client = MongoClients.create(settings);
         this.database = database;
         this.maxTimeMillis = maxTimeMillis;
     }
 
-    /** Dates come back as {@link Instant}, so no code here needs the legacy date class. */
-    private static CodecRegistry withInstantDates() {
-        CodecRegistry defaults = MongoClientSettings.getDefaultCodecRegistry();
-        DocumentCodec documents = new DocumentCodec(defaults, new BsonTypeClassMap(Map.of(BsonType.DATE_TIME, Instant.class)));
-        return CodecRegistries.fromRegistries(CodecRegistries.fromCodecs(documents), defaults);
+    /** @param sslContext trust for a server whose CA is not in the JVM's store, or null for the default */
+    DriverPipelineRunner(String uri, String database, long maxTimeMillis, SSLContext sslContext) {
+        this(MongoConnection.settings(sslContext == null ? Map.of("uri", uri) : Map.of("uri", uri, "sslContext", sslContext),
+                maxTimeMillis), database, maxTimeMillis);
     }
 
     @Override

@@ -129,7 +129,7 @@ public final class TenantTlsFiles implements AutoCloseable {
   }
 
   @SuppressWarnings("unchecked")
-  static Collection<X509Certificate> parseCertificates(String pem, String field) {
+  public static Collection<X509Certificate> parseCertificates(String pem, String field) {
     try {
       Collection<X509Certificate> certificates = (Collection<X509Certificate>) CertificateFactory
           .getInstance("X.509")
