@@ -102,6 +102,8 @@ public class KnownProjectFilter implements Ordered {
             log.error("project_lookup_failed project={}", projectId, e);
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable");
         }
+        // The one project id the handlers route by: exactly the segment checked here, never one they parse again.
+        request.getAttributes().put(SecurityConstants.PROJECT_ATTR, projectId);
         if (markKnownProjects) {
             request.getAttributes().put(KNOWN_PROJECT_ATTR, projectId);
         }

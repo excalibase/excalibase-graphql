@@ -57,8 +57,9 @@ public class EngineAvailabilityGuard {
         }
         if (multiTenant && QueryEngineFactory.serves(databaseType)) {
             throw new IllegalStateException("Refusing to start with APP_DATABASE_TYPE=" + databaseType + " in multi-tenant mode "
-                    + "(app.security.multi-tenant.provisioning-url): a document database serves one project, "
-                    + "per-project document databases are not supported yet");
+                    + "(app.security.multi-tenant.provisioning-url): that setting serves one project. In multi-tenant mode a "
+                    + "project is served from a document database when its own vault record says so (engine: mongodb or "
+                    + "engine: documentdb); leave APP_DATABASE_TYPE unset");
         }
         if (multiTenant) {
             return;

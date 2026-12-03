@@ -60,11 +60,13 @@ class EngineAvailabilityGuardTest {
     }
 
     @Test
-    void aDocumentDatabaseIsRefusedInMultiTenantModeUntilProjectsCanBringTheirOwn() {
+    void aOneProjectDocumentDatabaseIsRefusedInMultiTenantMode_pointingAtTheProjectsOwnRecord() {
         EngineAvailabilityGuard guard = new EngineAvailabilityGuard("mongodb", "", "http://provisioning");
 
         assertThatThrownBy(() -> guard.check(POSTGRES_ONLY))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("multi-tenant");
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("multi-tenant")
+                .hasMessageContaining("vault record").hasMessageContaining("engine: mongodb")
+                .hasMessageNotContaining("not supported yet");
     }
 
     @Test

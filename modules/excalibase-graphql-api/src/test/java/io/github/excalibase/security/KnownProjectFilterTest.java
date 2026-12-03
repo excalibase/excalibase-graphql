@@ -56,6 +56,19 @@ class KnownProjectFilterTest {
     }
 
     @Test
+    @DisplayName("the checked project is set on the request, for the handlers to route by; a refused one never is")
+    void theCheckedProject_isSetOnTheRequest_andARefusedOneIsNot() {
+        MutableHttpRequest<?> served = HttpRequest.POST("/" + PROJECT + "/api/v1/orders", "");
+        MutableHttpRequest<?> refused = HttpRequest.POST("/other/api/v1/orders", "");
+
+        new KnownProjectFilter(KnownProjects.pinned(PROJECT), false).filter(served);
+        new KnownProjectFilter(KnownProjects.pinned(PROJECT), false).filter(refused);
+
+        assertThat(served.getAttribute(SecurityConstants.PROJECT_ATTR, String.class)).contains(PROJECT);
+        assertThat(refused.getAttribute(SecurityConstants.PROJECT_ATTR)).isEmpty();
+    }
+
+    @Test
     @DisplayName("the lookup is counted under the client's address, not only the shared allowance")
     void theClientAddress_reachesTheProjectCheck() {
         KnownProjects projects = mock(KnownProjects.class);

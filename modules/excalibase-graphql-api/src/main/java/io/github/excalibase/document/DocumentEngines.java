@@ -10,7 +10,6 @@ import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.security.PermissionErrors;
 import io.github.excalibase.spi.DocumentCollection;
-import io.github.excalibase.spi.DocumentRestGateway;
 import io.github.excalibase.spi.DocumentRestRequest;
 import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.spi.QueryEngine;
@@ -25,9 +24,15 @@ import jakarta.inject.Inject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -41,10 +46,11 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 @Context
 @Requires(property = "app.database-type", pattern = "(?i)mongodb|documentdb")
-public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
+public class DocumentEngines implements DocumentGateway, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentEngines.class);
     private static final String REFUSED_LOG = "document_permissions_refused: {}";
+    private static final Duration RETIRE_GRACE = Duration.ofSeconds(90);
     private static final String NOT_ENFORCEABLE = "The permission document cannot be enforced";
 
     private record Built(long version, QueryEngine engine) {
@@ -65,6 +71,13 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
     private final String projectId;
     private final String database;
     private final AtomicReference<Built> current = new AtomicReference<>();
+    private volatile Duration grace = RETIRE_GRACE;
+    private final Set<QueryEngine> retiring = ConcurrentHashMap.newKeySet();
+    private final ScheduledExecutorService closer = Executors.newSingleThreadScheduledExecutor(task -> {
+        Thread thread = new Thread(task, "document-engine-closer");
+        thread.setDaemon(true);
+        return thread;
+    });
 
     @Inject
     public DocumentEngines(@Value("${app.database-type}") String databaseType,
@@ -101,6 +114,11 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         this.connection = Map.copyOf(settings);
     }
 
+    /** How long a replaced engine keeps serving the requests already running on it; a test shortens it. */
+    void retireAfter(Duration grace) {
+        this.grace = grace;
+    }
+
     /** Builds the engine for the document now served, so an invalid document stops the start rather than the first request. */
     @PostConstruct
     void start() {
@@ -119,6 +137,7 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
      * @throws UnknownProjectException {@code project} is not the project this deployment serves
      * @throws PermissionsUnavailableException the document cannot be read, or holds a rule that cannot be enforced
      */
+    @Override
     public Map<String, Object> execute(String project, String query, Map<String, Object> variables, Principal principal) {
         if (!projectId.equals(project)) {
             throw new UnknownProjectException(String.valueOf(project));
@@ -149,8 +168,18 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
         return answer(project, principal, (engine, caller) -> new DocumentRestResponse(200, engine.openApi(caller)));
     }
 
+    /** One project's deployment answers every call: another project's with 404, never by SQL. */
     @Override
-    public String database() {
+    public boolean serves(String project) {
+        return true;
+    }
+
+    /** @throws UnknownProjectException {@code project} is not the project this deployment serves */
+    @Override
+    public String database(String project) {
+        if (!projectId.equals(project)) {
+            throw new UnknownProjectException(String.valueOf(project));
+        }
         return database;
     }
 
@@ -245,16 +274,30 @@ public class DocumentEngines implements DocumentRestGateway, AutoCloseable {
             Built built = new Built(document.version(), QueryEngineFactory.create(databaseType, settings));
             current.set(built);
             if (held != null) {
-                held.engine().close();
+                retire(held.engine());
             }
             log.info("document_engine_built type={} permissions_version={}", databaseType, document.version());
             return built;
         }
     }
 
+    /** A replaced engine may be serving a request right now: it is closed after the grace period, not under it. */
+    private void retire(QueryEngine replaced) {
+        retiring.add(replaced);
+        closer.schedule(() -> closeRetired(replaced), grace.toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private void closeRetired(QueryEngine replaced) {
+        if (retiring.remove(replaced)) {
+            replaced.close();
+        }
+    }
+
     @PreDestroy
     @Override
     public void close() {
+        closer.shutdownNow();
+        List.copyOf(retiring).forEach(this::closeRetired);
         Built held = current.getAndSet(null);
         if (held != null) {
             held.engine().close();

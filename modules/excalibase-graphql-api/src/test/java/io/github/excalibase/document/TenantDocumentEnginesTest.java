@@ -128,6 +128,17 @@ class TenantDocumentEnginesTest {
     }
 
     @Test
+    void servingOneProject_neverDisturbsAnothersEngine() {
+        QueryEngine engineA = engines.engineFor(PROJECT_A);
+        engines.engineFor(PROJECT_B);
+        engines.engineFor(PROJECT_B);
+
+        assertThat(engines.engineFor(PROJECT_A)).as("A keeps its own engine whatever B does").isSameAs(engineA);
+        assertThat(built).as("one build per project").hasSize(2);
+        verify(engineA, never()).close();
+    }
+
+    @Test
     void theSettings_areAnAllowlist_withNoUriAndNoHandWrittenRules() {
         Map<String, Object> settings = builtFor(engines.engineFor(PROJECT_A)).settings();
 
@@ -265,10 +276,10 @@ class TenantDocumentEnginesTest {
 
     @Test
     void aSuspensionWhileTheBuiltEngineIsPublished_closesIt() {
-        TenantDatabase vaultRecord = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
-        when(databases.getDatabase(null, PROJECT_A)).thenReturn(vaultRecord).thenAnswer(invocation -> {
-            releases.accept(new DocumentRelease(PROJECT_A, vaultRecord.document(), true));
-            return vaultRecord;
+        TenantDatabase tenantRecord = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(tenantRecord).thenAnswer(invocation -> {
+            releases.accept(new DocumentRelease(PROJECT_A, tenantRecord.document(), true));
+            return tenantRecord;
         });
 
         QueryEngine served = engines.engineFor(PROJECT_A);
@@ -278,9 +289,9 @@ class TenantDocumentEnginesTest {
 
     @Test
     void aProjectGoneWhileBuilding_neverLeavesTheClosedEngineToBeServed() {
-        TenantDatabase vaultRecord = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
-        when(databases.getDatabase(null, PROJECT_A)).thenReturn(vaultRecord)
-                .thenThrow(new UnknownProjectException(PROJECT_A)).thenReturn(vaultRecord);
+        TenantDatabase tenantRecord = database(PROJECT_A, HOST_A, COLLECTIONS_A, "pw-a");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(tenantRecord)
+                .thenThrow(new UnknownProjectException(PROJECT_A)).thenReturn(tenantRecord);
         assertThatThrownBy(() -> engines.engineFor(PROJECT_A)).isInstanceOf(UnknownProjectException.class);
         QueryEngine discarded = built.getFirst().engine();
 
@@ -341,5 +352,24 @@ class TenantDocumentEnginesTest {
         verify(permissions, never()).permissionsFor(anyString());
         assertThat(built).isEmpty();
         verify(databases, never()).getDataSource(any(), any());
+    }
+
+    @Test
+    void aDecidedRecordOfAnotherProject_isRefused_andBuildsNoEngine() {
+        TenantDatabase ofB = database(PROJECT_B, HOST_B, COLLECTIONS_B, "pw-b");
+
+        assertThatThrownBy(() -> engines.engineFor(PROJECT_A, ofB)).isInstanceOf(UnknownProjectException.class);
+        assertThat(built).isEmpty();
+    }
+
+    @Test
+    void aStaleDecidedRecord_buildsAtMostOneEngine_thenIsA503() {
+        TenantDatabase decided = database(PROJECT_A, HOST_A, COLLECTIONS_A, "decided");
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(database(PROJECT_A, HOST_A, COLLECTIONS_A, "newer"));
+
+        assertThatThrownBy(() -> engines.engineFor(PROJECT_A, decided))
+                .isInstanceOf(TenantDatabaseUnreachableException.class);
+        assertThat(built).hasSize(1);
+        verify(built.getFirst().engine()).close();
     }
 }

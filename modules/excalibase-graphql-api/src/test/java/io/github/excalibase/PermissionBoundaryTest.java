@@ -37,6 +37,7 @@ class PermissionBoundaryTest {
             // may name them, and no controller does (the second test below).
             "/io/github/excalibase/document/DocumentEngines.java",
             "/io/github/excalibase/document/TenantDocumentEngines.java",
+            "/io/github/excalibase/document/TenantDocumentGateway.java",
             "/io/github/excalibase/mongodb/PermissionTranslator.java",
             "/io/github/excalibase/mongodb/MongoQueryEngineProvider.java");
 

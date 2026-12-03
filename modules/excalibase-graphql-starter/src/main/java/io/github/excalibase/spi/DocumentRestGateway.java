@@ -11,13 +11,19 @@ import java.util.List;
  */
 public interface DocumentRestGateway {
 
+    /**
+     * Whether this gateway answers {@code project}'s calls; false sends them to SQL. Asked for the project the request's
+     * filters checked, never one read from the path by the caller.
+     */
+    boolean serves(String project);
+
     DocumentRestResponse handle(String project, DocumentRestRequest request, Principal principal);
 
     /** The OpenAPI document of the collections {@code principal} may reach, answered like {@link #handle}. */
     DocumentRestResponse openApi(String project, Principal principal);
 
-    /** The database the collections live in: the schema part of the keys a permission document names them by. */
-    String database();
+    /** The database {@code project}'s collections live in: the schema part of the keys a permission document names them by. */
+    String database(String project);
 
     /**
      * The collections the project serves, for the console.

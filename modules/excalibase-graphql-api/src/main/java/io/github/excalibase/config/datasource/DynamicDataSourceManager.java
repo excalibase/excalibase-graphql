@@ -196,6 +196,11 @@ public class DynamicDataSourceManager {
     unavailableListener.set(listener);
   }
 
+  /** How long a replaced pool or engine keeps serving the requests already running on it before it is closed. */
+  public Duration retireGrace() {
+    return retireGrace;
+  }
+
   /** Called whenever a document project's record leaves the cache, for any reason; any number of listeners. */
   public void onDocumentReleased(Consumer<DocumentRelease> listener) {
     documentListeners.add(listener);

@@ -7,7 +7,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import com.mongodb.MongoCredential;
 import com.mongodb.MongoException;
+import com.mongodb.MongoSecurityException;
+import com.mongodb.MongoSocketOpenException;
+import com.mongodb.MongoTimeoutException;
+import com.mongodb.ServerAddress;
+import io.github.excalibase.spi.DocumentRestRequest;
+import io.github.excalibase.spi.DocumentRestResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -70,6 +77,69 @@ class EngineErrorsTest {
         Map<String, Object> response = engine(failing).execute("{ orders { id } }", Map.of(), Fixtures.caller("u"));
 
         assertThat(response.toString()).contains("Internal server error").doesNotContain("10.1.2.3").doesNotContain("admin");
+    }
+
+    private static PipelineRunner throwing(RuntimeException failure) {
+        return new PipelineRunner() {
+            @Override public List<Document> run(String collection, List<Document> pipeline) {
+                throw failure;
+            }
+            @Override public void insertOne(String collection, Document document) {
+                throw failure;
+            }
+            @Override public void insertMany(String collection, List<Document> documents) {
+                throw failure;
+            }
+            @Override public long updateOne(String collection, Document filter, Document set) {
+                throw failure;
+            }
+            @Override public Optional<Document> deleteOne(String collection, Document filter) {
+                throw failure;
+            }
+            @Override public void close() {
+                // nothing is held
+            }
+        };
+    }
+
+    private static List<RuntimeException> unreachable() {
+        return List.of(
+                new MongoTimeoutException("Timed out while waiting for a server, cluster: gw.ns-b.svc:10260"),
+                new MongoSocketOpenException("Exception opening socket", new ServerAddress("gw.ns-b.svc", 10260)),
+                new MongoSecurityException(MongoCredential.createScramSha256Credential("engine_b", "db_b", "pw".toCharArray()),
+                        "Exception authenticating engine_b"),
+                new IllegalStateException("state should be: open"));
+    }
+
+    @Test
+    void aDatabaseOutOfReach_isTheProjectUnavailable_inFixedWords() {
+        for (RuntimeException failure : unreachable()) {
+            Map<String, Object> response = engine(throwing(failure)).execute("{ orders { id } }", Map.of(), Fixtures.caller("u"));
+
+            assertThat(response.toString()).as(failure.getClass().getSimpleName()).contains("project_unavailable")
+                    .contains("Project unavailable").doesNotContain("gw.ns-b").doesNotContain("engine_b")
+                    .doesNotContain("10260");
+        }
+    }
+
+    @Test
+    void aDatabaseOutOfReach_isA503OnRest_inFixedWords() {
+        for (RuntimeException failure : unreachable()) {
+            DocumentRestResponse read = engine(throwing(failure)).rest(
+                    new DocumentRestRequest(DocumentRestRequest.Method.GET, "orders", Map.of(), null, false), Fixtures.caller("u"));
+
+            assertThat(read.status()).as(failure.getClass().getSimpleName()).isEqualTo(503);
+            assertThat(String.valueOf(read.body())).contains("project_unavailable").doesNotContain("gw.ns-b")
+                    .doesNotContain("engine_b");
+        }
+    }
+
+    @Test
+    void anyOtherDriverFailure_staysAnInternalError_notAnOutage() {
+        DocumentRestResponse read = engine(throwing(new MongoException("duplicate thing"))).rest(
+                new DocumentRestRequest(DocumentRestRequest.Method.GET, "orders", Map.of(), null, false), Fixtures.caller("u"));
+
+        assertThat(read.status()).isEqualTo(500);
     }
 
     @Test

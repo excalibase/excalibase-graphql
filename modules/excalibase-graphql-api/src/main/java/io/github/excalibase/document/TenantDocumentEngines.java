@@ -121,11 +121,19 @@ public final class TenantDocumentEngines implements AutoCloseable {
      * @throws TenantDatabaseUnreachableException its engine cannot be built; the message names no host
      */
     public QueryEngine engineFor(String projectId) {
+        return engineFor(projectId, null);
+    }
+
+    /**
+     * As {@link #engineFor(String)}, from {@code decided}, the record the request was decided on, when there is one: the
+     * project is not looked up again, and an engine is built only while that record is still the project's own.
+     */
+    public QueryEngine engineFor(String projectId, TenantDatabase decided) {
         if (projectId == null || !KnownProjects.PROJECT_ID.matcher(projectId).matches()) {
             throw new UnknownProjectException(String.valueOf(projectId));
         }
         for (int attempt = 0; attempt < BUILD_ATTEMPTS; attempt++) {
-            TenantDatabase database = documentDatabase(projectId);
+            TenantDatabase database = decided == null ? documentDatabase(projectId) : decidedDocument(projectId, decided);
             PermissionSet document = permissionsOf(projectId);
             Entry held = current.get(projectId);
             if (held != null && held.builtFrom(database, document)) {
@@ -135,9 +143,12 @@ public final class TenantDocumentEngines implements AutoCloseable {
             if (made != null) {
                 return made.engine;
             }
+            if (decided != null) {
+                break; // the decided record is fixed: building again from it can only be discarded again
+            }
         }
         throw new TenantDatabaseUnreachableException(projectId,
-                new IllegalStateException("the record changed on every build"));
+                new IllegalStateException("the record changed while it was built"));
     }
 
     private TenantDatabase documentDatabase(String projectId) {
@@ -146,6 +157,16 @@ public final class TenantDocumentEngines implements AutoCloseable {
             throw new SurfaceNotServedException("Documents are not served for a " + database.engine().type() + " database");
         }
         return database;
+    }
+
+    private static TenantDatabase decidedDocument(String projectId, TenantDatabase decided) {
+        if (!decided.isDocument()) {
+            throw new SurfaceNotServedException("Documents are not served for a " + decided.engine().type() + " database");
+        }
+        if (!projectId.equals(decided.projectId())) {
+            throw new UnknownProjectException(projectId);
+        }
+        return decided;
     }
 
     private PermissionSet permissionsOf(String projectId) {

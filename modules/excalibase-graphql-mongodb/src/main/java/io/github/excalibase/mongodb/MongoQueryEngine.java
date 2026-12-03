@@ -314,6 +314,12 @@ final class MongoQueryEngine implements QueryEngine {
                 DataFetcherExceptionHandlerParameters parameters) {
             Throwable cause = parameters.getException();
             String message = "Internal server error";
+            if (Outage.is(cause)) {
+                log.warn("MongoDB out of reach: {}", cause.getClass().getSimpleName());
+                var unavailable = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())
+                        .message(Outage.MESSAGE).extensions(Map.of("code", Outage.CODE)).build();
+                return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(unavailable).build());
+            }
             if (cause instanceof RequestException) {
                 message = cause.getMessage();
             } else if (cause instanceof IllegalArgumentException && String.valueOf(cause.getMessage()).startsWith("Unknown variable")) {

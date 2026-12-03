@@ -7,6 +7,7 @@ import io.github.excalibase.cdc.NatsCDCService;
 import io.github.excalibase.compiler.SqlCompiler;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import io.github.excalibase.config.datasource.TenantContext;
+import io.github.excalibase.config.datasource.RequestDatabase;
 import io.github.excalibase.config.datasource.TenantDatabase;
 import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.ProbeRunner;
@@ -19,6 +20,7 @@ import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.permissions.RolePermissions;
 import io.github.excalibase.rls.ProjectCacheEvictor;
 import io.github.excalibase.security.Principal;
+import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.spi.MutationExecutor;
 import io.github.excalibase.spi.QueryEngineFactory;
 import io.github.excalibase.spi.SchemaLoader;
@@ -469,7 +471,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     @Override
     public AccessPlan planFor(Principal principal, MutablePropagatedContext request) {
-        if (documentMode()) {
+        if (documentMode() || decidedAsDocuments(request)) {
             return null; // the document engine enforces permissions itself, on every request
         }
         EngineState state = resolveEngineState(principal);
@@ -479,12 +481,15 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         return state == null ? null : state.plan();
     }
 
+    private static boolean decidedAsDocuments(MutablePropagatedContext request) {
+        return RequestDatabase.decided(request.getContext(), String.valueOf(TenantContext.getTenantId()))
+                .map(TenantDatabase::isDocument).orElse(false);
+    }
+
     @Override
     public AccessPlan planForDraft(Principal principal, DocumentValidation.Draft draft, MutablePropagatedContext request) {
-        if (documentMode()) {
-            throw new SurfaceNotServedException("Testing a draft is not served for " + databaseType + NOT_SERVED_SUFFIX);
-        }
         String projectId = TenantContext.getTenantId();
+        refuseDocumentProject(TenantContext.getOrgSlug(), projectId, "Testing a draft");
         // The draft engine is never cached; the shared reflection is cached by TTLCache, which drops a value whose key was cleared while it was built.
         Reflection reflection = reflections.computeIfAbsent(projectId, key -> reflect(TenantContext.getOrgSlug(), projectId));
         EngineState state = build(reflection, projectId, principal.role(), draft.permissions());
@@ -495,9 +500,10 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     @Override
     public Optional<RealtimeAccess> realtime(String orgSlug, String projectId, Principal principal,
                                              String subscriptionKey) {
-        if (documentMode) {
+        if (documentMode()) {
             return documentRealtime(projectId, principal, subscriptionKey);
         }
+        refuseDocumentProject(orgSlug, projectId, "Realtime");
         EngineState state = resolveEngineState(orgSlug, projectId, principal);
         if (state == null) {
             return Optional.empty();
@@ -524,7 +530,13 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         if (documents == null || !DOCUMENTDB.equalsIgnoreCase(databaseType)) {
             throw new SurfaceNotServedException("Realtime is not served for " + databaseType + NOT_SERVED_SUFFIX);
         }
-        String databasePrefix = documents.database() + ".";
+        String served;
+        try {
+            served = documents.database(projectId);
+        } catch (UnknownProjectException _) {
+            return Optional.empty();
+        }
+        String databasePrefix = served + ".";
         String collection = subscriptionKey != null && subscriptionKey.startsWith(databasePrefix)
                 ? subscriptionKey.substring(databasePrefix.length()) : subscriptionKey;
         return documents.changes(projectId, collection, principal).map(changes -> new RealtimeAccess(changes.sinkKey(),
@@ -533,6 +545,27 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     private static Map<String, String> sessionVariables(Principal principal, String projectId) {
         return principal == null ? Map.of() : principal.sessionVariables(projectId);
+    }
+
+    /**
+     * Refuses {@code surface} for a document database: the configured one, or this project's own, named by its engine.
+     * The project's kind is the one its request was decided on, else its record; nothing SQL is run to find out.
+     */
+    private void refuseDocumentProject(String orgSlug, String projectId, String surface) {
+        String engine = documentMode() ? databaseType : documentEngineOf(orgSlug, projectId);
+        if (engine != null) {
+            throw new SurfaceNotServedException(surface + " is not served for " + engine + NOT_SERVED_SUFFIX);
+        }
+    }
+
+    /** The engine of a document project, or null for a SQL one (or one with no project or no tenant routing). */
+    private String documentEngineOf(String orgSlug, String projectId) {
+        if (dataSourceManager == null || projectId == null) {
+            return null;
+        }
+        TenantDatabase database = RequestDatabase.decided(projectId)
+                .orElseGet(() -> dataSourceManager.getDatabase(orgSlug, projectId));
+        return database.isDocument() ? database.engine().type() : null;
     }
 
     /** {@code schema_table}, {@code schema.table}, or a bare table of the default schema, among the served tables. */
@@ -598,9 +631,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
      * so beats a NullPointerException from the dereference that follows.
      */
     private EngineState requireEngineState(Principal principal) {
-        if (documentMode()) {
-            throw new SurfaceNotServedException("This surface is not served for " + databaseType + NOT_SERVED_SUFFIX);
-        }
+        refuseDocumentProject(TenantContext.getOrgSlug(), TenantContext.getTenantId(), "This surface");
         EngineState state = resolveEngineState(principal);
         if (state == null) {
             throw new IllegalStateException(

@@ -2,6 +2,10 @@ package io.github.excalibase.schema;
 
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import io.github.excalibase.config.datasource.TenantContext;
+import io.github.excalibase.config.datasource.TenantDatabase;
+import io.github.excalibase.service.DatabaseEngine;
+
+import javax.sql.DataSource;
 import io.github.excalibase.security.JwtClaims;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.spi.SqlEngineFactory;
@@ -15,6 +19,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * With tenant routing wired, a project is served from its own database and
@@ -66,7 +71,9 @@ class GraphqlSchemaManagerRoutingTest {
     @Test
     @DisplayName("the default schema is the path project's own, not the unscoped database's")
     void defaultSchema_isThePathProjects() {
-        RecordingManager manager = new RecordingManager(mock(DynamicDataSourceManager.class));
+        DynamicDataSourceManager databases = mock(DynamicDataSourceManager.class);
+        when(databases.getDatabase(null, "proj-a")).thenReturn(new TenantDatabase(mock(DataSource.class), DatabaseEngine.POSTGRES));
+        RecordingManager manager = new RecordingManager(databases);
         TenantContext.setTenantId("proj-a");
 
         assertThat(manager.resolveDefaultSchema(null)).isEqualTo("schema_of_proj-a");
