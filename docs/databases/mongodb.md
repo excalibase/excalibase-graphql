@@ -272,7 +272,8 @@ semantics, the cases never delivered and the setup are in [Subscriptions](../fea
 
 - The database name must not be a reserved schema name (`auth`, `excalibase`, `excalibase_meta`, or one in
   `app.reserved-schemas`): the engine refuses to start with one.
-- Realtime is served with `app.database-type=documentdb` only. A real MongoDB server (`mongodb`) has no change source
+- Realtime is served with `app.database-type=documentdb` only, as a single-project engine (a multi-tenant DocumentDB
+  project answers `surface_not_served`). A real MongoDB server (`mongodb`) has no change source
   here, so its subscriptions are refused with `surface_not_served`.
 
 ## Known limits
@@ -288,7 +289,7 @@ semantics, the cases never delivered and the setup are in [Subscriptions](../fea
 - `/health` pings MongoDB: a wrong or unreachable URI reports the engine down. The start logs a warning instead of
   refusing, so an engine can start before its database does.
 - The native-image build has not been tried with the MongoDB driver; use the JVM image.
-- Reloading the permission document replaces the engine; a request in flight at that moment can fail once.
+- Reloading the permission document builds a new engine; the old one closes after a grace period, so a request in flight finishes.
 
 ## Multi-tenant
 
@@ -313,10 +314,7 @@ engine login, the CA and the collections), a DocumentDB project is still served 
   certificate must name `host`, whatever `app.tenant-db.sslmode` says.
 - `host` must be a DNS name (the gateway's service name), never an IP address in any form: such a record is refused.
 - `collections` is required and non-empty, in the shape of the collections file (as a list, or as text holding one).
-- Each project gets its own engine, keyed by its exact id, built only from its own record and its own permission
-  document: the login goes to the driver as a credential (never inside a URI), over TLS with host-name checking, with a
-  pool of 4 connections and the record's database as the auth source. A changed record or permission version builds a
-  new engine; the old one closes after a grace period, or at once when the project is suspended.
+- Each project gets its own engine; how it is built and retired is under "How a request is served".
 - Host and database are checked as for SQL records. A record that carries `permissions`, `policies`, `columnPolicies`,
   `openCollections` or `uri` is refused: rules come only from the project's permission document.
 - The login should be one per project with `readWrite` on its own database only. The engine reaches only the record's

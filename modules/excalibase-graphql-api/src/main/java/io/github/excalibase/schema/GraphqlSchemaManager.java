@@ -500,7 +500,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     @Override
     public Optional<RealtimeAccess> realtime(String orgSlug, String projectId, Principal principal,
                                              String subscriptionKey) {
-        if (documentMode) {
+        if (documentMode()) {
             return documentRealtime(projectId, principal, subscriptionKey);
         }
         refuseDocumentProject(orgSlug, projectId, "Realtime");
@@ -533,7 +533,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         String served;
         try {
             served = documents.database(projectId);
-        } catch (UnknownProjectException otherProject) {
+        } catch (UnknownProjectException _) {
             return Optional.empty();
         }
         String databasePrefix = served + ".";
