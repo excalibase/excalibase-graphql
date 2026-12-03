@@ -106,7 +106,7 @@ class DynamicRoutingDataSourceTest {
         PropagatedContext decided = PropagatedContext.empty()
                 .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, credentials)));
 
-        try (PropagatedContext.Scope ignored = decided.propagate()) {
+        try (PropagatedContext.Scope _ = decided.propagate()) {
             assertThatThrownBy(routing::getConnection).isInstanceOf(SurfaceNotServedException.class);
         }
         verify(nowSql, never()).getConnection();
@@ -125,7 +125,7 @@ class DynamicRoutingDataSourceTest {
         PropagatedContext decided = PropagatedContext.empty()
                 .plus(new RequestDatabase(DOC_PROJECT, TenantDatabase.ofDocument(DOC_PROJECT, credentials)));
 
-        try (PropagatedContext.Scope ignored = decided.propagate()) {
+        try (PropagatedContext.Scope _ = decided.propagate()) {
             routing.getConnection();
         }
         verify(own).getConnection();

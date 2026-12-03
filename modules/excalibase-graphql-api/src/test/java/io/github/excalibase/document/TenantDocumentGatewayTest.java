@@ -149,7 +149,7 @@ class TenantDocumentGatewayTest {
         doReturn(decided).when(databases).getDatabase(null, PROJECT_A);
         PropagatedContext request = PropagatedContext.empty().plus(new RequestDatabase(PROJECT_A, decided));
 
-        try (PropagatedContext.Scope ignored = request.propagate()) {
+        try (PropagatedContext.Scope _ = request.propagate()) {
             assertThat(gateway.serves(PROJECT_A)).isTrue();
         }
 
@@ -162,7 +162,7 @@ class TenantDocumentGatewayTest {
         doReturn(new TenantDatabase(mock(DataSource.class), DatabaseEngine.POSTGRES)).when(databases).getDatabase(null, PROJECT_A);
         PropagatedContext request = PropagatedContext.empty().plus(new RequestDatabase(PROJECT_A, decided));
 
-        try (PropagatedContext.Scope ignored = request.propagate()) {
+        try (PropagatedContext.Scope _ = request.propagate()) {
             assertThat(gateway.serves(PROJECT_A)).as("decided as documents, it stays on the document path").isTrue();
             DocumentRestResponse answer = gateway.handle(PROJECT_A, LIST, user());
             assertThat(answer.status()).isEqualTo(503);

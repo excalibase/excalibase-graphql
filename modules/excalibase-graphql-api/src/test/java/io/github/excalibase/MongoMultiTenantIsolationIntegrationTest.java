@@ -287,7 +287,9 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
 
     @AfterEach
     void restoreStanding() {
-        boolean moved = STATUS_A.getAndSet(200) != 200 | STATUS_B.getAndSet(200) != 200;
+        boolean movedA = STATUS_A.getAndSet(200) != 200;
+        boolean movedB = STATUS_B.getAndSet(200) != 200;
+        boolean moved = movedA || movedB;
         if (moved) {
             List.of(PROJECT_A, PROJECT_B).forEach(project -> {
                 databases.evictNow(project);

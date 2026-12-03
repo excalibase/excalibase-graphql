@@ -98,7 +98,7 @@ final class MongoConnection {
     private static MongoCredential credential(Map<String, Object> settings) {
         String username = text(settings, "username");
         char[] password = text(settings, "password").toCharArray();
-        Object source = settings.get(AUTH_SOURCE) != null ? settings.get(AUTH_SOURCE) : settings.get("database");
+        Object source = settings.get(settings.get(AUTH_SOURCE) != null ? AUTH_SOURCE : "database");
         if (source == null || source.toString().isBlank()) {
             throw new IllegalStateException("Setting \"authSource\" or \"database\" is required");
         }
