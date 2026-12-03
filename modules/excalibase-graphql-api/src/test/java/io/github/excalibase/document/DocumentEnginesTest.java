@@ -174,7 +174,7 @@ class DocumentEnginesTest {
         AtomicReference<PermissionSet> held = new AtomicReference<>(document(1, BoolExp.TRUE));
         int openBefore = CountingProvider.OPEN.get();
         DocumentEngines engines = new DocumentEngines(CountingProvider.TYPE, "", "app", collections.toString(), 1000, 30,
-                PROJECT, serving(held));
+                PROJECT, serving(held), "");
         engines.retireAfter(Duration.ofHours(1));
         engines.execute(PROJECT, QUERY, Map.of(), user());
         held.set(document(2, BoolExp.TRUE));

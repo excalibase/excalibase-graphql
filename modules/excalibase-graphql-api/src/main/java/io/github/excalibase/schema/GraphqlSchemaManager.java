@@ -20,6 +20,7 @@ import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.permissions.RolePermissions;
 import io.github.excalibase.rls.ProjectCacheEvictor;
 import io.github.excalibase.security.Principal;
+import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.spi.MutationExecutor;
 import io.github.excalibase.spi.QueryEngineFactory;
 import io.github.excalibase.spi.SchemaLoader;
@@ -529,7 +530,13 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         if (documents == null || !DOCUMENTDB.equalsIgnoreCase(databaseType)) {
             throw new SurfaceNotServedException("Realtime is not served for " + databaseType + NOT_SERVED_SUFFIX);
         }
-        String databasePrefix = documents.database() + ".";
+        String served;
+        try {
+            served = documents.database(projectId);
+        } catch (UnknownProjectException otherProject) {
+            return Optional.empty();
+        }
+        String databasePrefix = served + ".";
         String collection = subscriptionKey != null && subscriptionKey.startsWith(databasePrefix)
                 ? subscriptionKey.substring(databasePrefix.length()) : subscriptionKey;
         return documents.changes(projectId, collection, principal).map(changes -> new RealtimeAccess(changes.sinkKey(),
