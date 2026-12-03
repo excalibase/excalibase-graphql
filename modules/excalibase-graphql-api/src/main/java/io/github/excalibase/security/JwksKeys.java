@@ -20,9 +20,9 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
 /**
- * The verification keys of an auth service, kept fresh without ever making a request wait on it. When the keys
- * age out or a token names a key id we do not hold, one thread refetches while the rest keep verifying with what
- * they have; a fetch that fails leaves the old keys in place and is not retried for {@code minRetry}, which also
+ * The verification keys of an auth service. When the keys age out or a token names a key id we do not hold, one
+ * thread refetches while the rest keep verifying with what they have (a request waits only once the keys are
+ * past the fail-closed bound, for the fetch already in progress); a fetch that fails leaves the old keys in place and is not retried for {@code minRetry}, which also
  * bounds how often a stream of unknown key ids can reach the auth service. A rotated key is picked up by the
  * first token that names it, not when the cache runs out.
  */
@@ -42,6 +42,11 @@ public final class JwksKeys {
     }
 
     private record Snapshot(List<Key> keys, long fetchedAtMillis) {
+    }
+
+    /** The production clock: monotonic, so a step of the wall clock cannot stretch the key age or the retry gap. */
+    public static long monotonicMillis() {
+        return System.nanoTime() / 1_000_000;
     }
 
     private final Fetcher fetcher;

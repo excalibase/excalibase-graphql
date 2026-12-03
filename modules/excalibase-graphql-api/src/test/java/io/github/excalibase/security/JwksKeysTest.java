@@ -2,6 +2,7 @@ package io.github.excalibase.security;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.net.ServerSocket;
 import java.security.KeyPairGenerator;
 import java.security.interfaces.ECPublicKey;
@@ -37,7 +38,7 @@ class JwksKeysTest {
         long[] now = {0};
         JwksKeys.Key held = key("a");
         JwksKeys keys = new JwksKeys(() -> {
-            throw new java.io.IOException("auth is down");
+            throw new IOException("auth is down");
         }, TTL, MIN_RETRY, () -> now[0], List.of(held));
 
         now[0] += TTL.toMillis() + 1;
@@ -53,7 +54,7 @@ class JwksKeysTest {
         Duration maxStale = Duration.ofMinutes(5);
         JwksKeys keys = new JwksKeys(() -> {
             if (authDown[0]) {
-                throw new java.io.IOException("auth is down");
+                throw new IOException("auth is down");
             }
             return List.of(held);
         }, TTL, MIN_RETRY, () -> now[0], List.of(held), maxStale);
@@ -110,7 +111,7 @@ class JwksKeysTest {
         long[] now = {0};
         JwksKeys.Key held = key("a");
         JwksKeys keys = new JwksKeys(() -> {
-            throw new java.io.IOException("auth is down");
+            throw new IOException("auth is down");
         }, TTL, MIN_RETRY, () -> now[0], List.of(held));
 
         now[0] = Duration.ofDays(30).toMillis();
@@ -181,6 +182,16 @@ class JwksKeysTest {
 
             assertTimeoutPreemptively(Duration.ofSeconds(15), () ->
                     assertThatThrownBy(() -> new JwtService(url, 30)).isInstanceOf(IllegalStateException.class));
+        }
+    }
+
+    @Test
+    void theProductionClockNeverGoesBackward() {
+        long previous = JwksKeys.monotonicMillis();
+        for (int i = 0; i < 10_000; i++) {
+            long now = JwksKeys.monotonicMillis();
+            assertThat(now).isGreaterThanOrEqualTo(previous);
+            previous = now;
         }
     }
 }

@@ -93,7 +93,7 @@ public class JwtService {
      * this gap, which is why the production TTL (30 s) already exceeds the default gap (10 s).
      */
     public JwtService(String jwksUrl, Duration ttl, Duration minRetry) {
-        this(jwksUrl, ttl, minRetry, System::currentTimeMillis);
+        this(jwksUrl, ttl, minRetry, JwksKeys::monotonicMillis);
     }
 
     /** As above, with the clock the key cache reads, so a test can age the keys past {@link #KEYS_MAX_STALE}. */
@@ -149,7 +149,7 @@ public class JwtService {
     public JwtService(ECPublicKey publicKey) {
         this.jwksUrl = "test";
         this.keys = new JwksKeys(() -> List.of(new JwksKeys.Key(null, publicKey)), Duration.ofHours(24),
-                JWKS_MIN_RETRY, System::currentTimeMillis, List.of(new JwksKeys.Key(null, publicKey)));
+                JWKS_MIN_RETRY, JwksKeys::monotonicMillis, List.of(new JwksKeys.Key(null, publicKey)));
         this.hmacSecret = null;
     }
 

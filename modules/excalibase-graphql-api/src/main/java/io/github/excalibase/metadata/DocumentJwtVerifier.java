@@ -52,7 +52,7 @@ public final class DocumentJwtVerifier implements TokenVerifier {
      * @throws IllegalStateException the keys or the secret cannot be had right now
      */
     public static DocumentJwtVerifier create(JwtSettings settings) {
-        return create(settings, System::currentTimeMillis);
+        return create(settings, JwksKeys::monotonicMillis);
     }
 
     /** The engine's own settings: the secret is already resolved, a key set is fetched now. */
@@ -60,7 +60,7 @@ public final class DocumentJwtVerifier implements TokenVerifier {
         if (secret != null) {
             return new DocumentJwtVerifier(settings, null, secret);
         }
-        return create(settings, System::currentTimeMillis);
+        return create(settings, JwksKeys::monotonicMillis);
     }
 
     /** The clock paces key refreshes; a test moves it instead of waiting. */

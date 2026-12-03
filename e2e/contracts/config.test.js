@@ -6,6 +6,8 @@ const catalog = require('./fixtures/config-catalog.json');
 // Keys the engine reads that predate this guard running (it looked for application.yaml, which the Micronaut engine does not have).
 // The list only shrinks: add a new key to the catalog, never here.
 const backlog = require('./fixtures/config-catalog-backlog.json').keys;
+// The 77 keys the backlog held when it was frozen. Never edit this file: the backlog may only lose keys from it.
+const frozenBacklog = require('./fixtures/config-catalog-backlog-frozen.json').keys;
 
 // Five cold engines at once on a CI runner left some first requests past the 30s limit; two keep each start well inside it.
 const CONCURRENCY = Number(process.env.CONTRACT_CONFIG_CONCURRENCY || 2);
@@ -54,8 +56,9 @@ describe('the catalog of keys', () => {
     expect([...used].filter((key) => !known.has(key) && !backlog.includes(key))).toEqual([]);
   });
 
-  test('the backlog does not grow', () => {
-    expect(backlog.length).toBeLessThanOrEqual(77);
+  test('the backlog does not grow: every key in it is one of the frozen 77', () => {
+    expect(frozenBacklog).toHaveLength(77);
+    expect(backlog.filter((key) => !frozenBacklog.includes(key))).toEqual([]);
   });
 
   maybe('the backlog lists only keys that are still missing from the catalog and still read', () => {
