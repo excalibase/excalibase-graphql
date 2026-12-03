@@ -313,6 +313,10 @@ engine login, the CA and the collections), a DocumentDB project is still served 
   certificate must name `host`, whatever `app.tenant-db.sslmode` says.
 - `host` must be a DNS name (the gateway's service name), never an IP address in any form: such a record is refused.
 - `collections` is required and non-empty, in the shape of the collections file (as a list, or as text holding one).
+- Each project gets its own engine, keyed by its exact id, built only from its own record and its own permission
+  document: the login goes to the driver as a credential (never inside a URI), over TLS with host-name checking, with a
+  pool of 4 connections and the record's database as the auth source. A changed record or permission version builds a
+  new engine; the old one closes after a grace period, or at once when the project is suspended.
 - Host and database are checked as for SQL records. A record that carries `permissions`, `policies`, `columnPolicies`,
   `openCollections` or `uri` is refused: rules come only from the project's permission document.
 - The login should be one per project with `readWrite` on its own database only. The engine reaches only the record's
