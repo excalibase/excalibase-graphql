@@ -1,5 +1,7 @@
 package io.github.excalibase.security;
 
+import io.micronaut.http.HttpRequest;
+
 /**
  * The one routing rule every project-scoped surface shares: the project is the
  * single leading path segment of {@code /{projectId}/graphql} or
@@ -27,6 +29,18 @@ public final class ProjectPath {
         String rest = uri.substring(1 + projectId.length());
         return rest.equals(GRAPHQL_SUFFIX) || rest.equals(REST_PREFIX) || rest.startsWith(REST_PREFIX + "/")
                 ? projectId : null;
+    }
+
+    /**
+     * The project of a project-scoped request: the key {@link KnownProjectFilter} checked (a db- id in the path is
+     * already its internal key there), else the path's own segment. Null for a path of no project route shape.
+     */
+    public static String of(HttpRequest<?> request) {
+        String pathProject = fromUri(request.getPath());
+        if (pathProject == null) {
+            return null;
+        }
+        return request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElse(pathProject);
     }
 
     /** Whether the URI is a project's GraphQL route; {@code /{projectId}/api/v1/graphql} is REST, not this. */

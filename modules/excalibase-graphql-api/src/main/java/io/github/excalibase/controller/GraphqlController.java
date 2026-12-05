@@ -23,6 +23,7 @@ import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.security.JwtAuthFilter;
 import io.github.excalibase.security.JwtClaims;
+import io.github.excalibase.security.KnownProjectFilter;
 import io.github.excalibase.security.PermissionCheckFailedException;
 import io.github.excalibase.security.PermissionErrors;
 import io.github.excalibase.security.ProjectPausedException;
@@ -186,7 +187,9 @@ public class GraphqlController {
      */
     private static String checkedProject(String pathProject, HttpRequest<?> request) {
         String checked = request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElse(null);
-        return checked != null && checked.equals(pathProject) ? checked : null;
+        boolean namesIt = checked != null && (checked.equals(pathProject)
+                || pathProject.equals(request.getAttribute(KnownProjectFilter.SEGMENT_ATTR, String.class).orElse(null)));
+        return namesIt ? checked : null;
     }
 
     private static HttpResponse<Object> projectNotFound() {

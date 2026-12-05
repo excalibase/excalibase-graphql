@@ -7,6 +7,7 @@ import io.github.excalibase.cors.ProjectCorsConfigurationSource;
 import io.github.excalibase.security.FilterErrors;
 import io.github.excalibase.security.JwtService;
 import io.github.excalibase.security.RoleNotAllowedException;
+import io.github.excalibase.security.SecurityConstants;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.core.order.Ordered;
 import io.micronaut.http.HttpRequest;
@@ -55,6 +56,9 @@ public class WsHandshakeFilter implements Ordered {
             return null;
         }
         String pathProject = WsProjectPath.projectId(request.getPath());
+        if (pathProject != null) {
+            pathProject = request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElse(pathProject);
+        }
         if (pathProject == null) {
             // Routed by the framework though no project parses from it (a trailing slash, an encoded slash): with
             // no project there is no origin check, no authentication and no permission filter, so it is not served.

@@ -10,6 +10,7 @@ import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.schema.TenantEngineNotServedException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.ProjectPausedException;
+import io.github.excalibase.security.KnownProjectFilter;
 import io.github.excalibase.security.SecurityConstants;
 import io.github.excalibase.service.QueryExecutionService;
 import io.micronaut.http.HttpRequest;
@@ -106,6 +107,37 @@ class GraphqlControllerRoutingTest {
         assertThat(answer.code()).isEqualTo(404);
         verify(documents, never()).execute(anyString(), anyString(), anyMap(), any());
         verifyNoInteractions(schemaManager, executor);
+    }
+
+    @Test
+    void aDbIdPath_isAnsweredForTheCheckedKey_andNeverForAnotherProject() {
+        when(documents.serves(DOCUMENT_PROJECT)).thenReturn(true);
+        MutableHttpRequest<Object> request = request("db-docs", DOCUMENT_PROJECT);
+        request.setAttribute(KnownProjectFilter.SEGMENT_ATTR, "db-docs");
+
+        HttpResponse<Object> answer = controller.graphql("db-docs", Map.of("query", QUERY), request);
+
+        assertThat(answer.code()).isEqualTo(200);
+        verify(documents).execute(eq(DOCUMENT_PROJECT), eq(QUERY), anyMap(), any());
+    }
+
+    @Test
+    void aDbIdPathThatIsNotTheOneTheFilterResolved_isRefused() {
+        MutableHttpRequest<Object> request = request("db-other", DOCUMENT_PROJECT);
+        request.setAttribute(KnownProjectFilter.SEGMENT_ATTR, "db-docs");
+
+        HttpResponse<Object> answer = controller.graphql("db-other", Map.of("query", QUERY), request);
+
+        assertThat(answer.code()).isEqualTo(404);
+        verify(documents, never()).execute(anyString(), anyString(), anyMap(), any());
+    }
+
+    @Test
+    void aProjPathThatIsNotTheCheckedKey_isStillRefused() {
+        HttpResponse<Object> answer = post("proj_other", DOCUMENT_PROJECT);
+
+        assertThat(answer.code()).isEqualTo(404);
+        verify(documents, never()).execute(anyString(), anyString(), anyMap(), any());
     }
 
     @Test

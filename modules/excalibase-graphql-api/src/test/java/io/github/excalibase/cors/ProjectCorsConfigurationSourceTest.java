@@ -1,5 +1,6 @@
 package io.github.excalibase.cors;
 
+import io.github.excalibase.security.SecurityConstants;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import io.micronaut.http.HttpRequest;
@@ -177,5 +178,20 @@ class ProjectCorsConfigurationSourceTest {
 
         assertThatCode(() -> source.evict(PROJECT)).doesNotThrowAnyException();
         assertThatCode(source::evictAll).doesNotThrowAnyException();
+    }
+
+    @Test
+    @DisplayName("a db- path asks for the origins of the key the filters checked, never of the db- segment")
+    void dbPathUsesTheCheckedKey() {
+        List<String> asked = new ArrayList<>();
+        ProjectCorsConfigurationSource source = new ProjectCorsConfigurationSource(id -> {
+            asked.add(id);
+            return List.of(ORIGIN_A);
+        }, GLOBAL);
+        MutableHttpRequest<?> request = request("/db-a/graphql", ORIGIN_A);
+        request.getAttributes().put(SecurityConstants.PROJECT_ATTR, PROJECT);
+
+        assertThat(source.getCorsConfiguration(request).checkOrigin(ORIGIN_A)).isEqualTo(ORIGIN_A);
+        assertThat(asked).containsExactly(PROJECT);
     }
 }

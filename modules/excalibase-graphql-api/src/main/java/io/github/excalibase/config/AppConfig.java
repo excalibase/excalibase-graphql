@@ -34,7 +34,10 @@ import io.github.excalibase.rls.ProjectCacheEvictor;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.security.JwtService;
 import io.github.excalibase.security.ClientLookups;
+import io.github.excalibase.security.CachedDatabaseIds;
+import io.github.excalibase.security.DatabaseIds;
 import io.github.excalibase.security.KnownProjects;
+import io.github.excalibase.security.ProvisioningDatabaseKeys;
 import io.github.excalibase.security.LookupLimiter;
 import io.github.excalibase.security.TokenFileSource;
 import io.github.excalibase.security.TokenVerifier;
@@ -70,6 +73,9 @@ public class AppConfig {
     private static final Logger log = LoggerFactory.getLogger(AppConfig.class);
     /** Client addresses whose lookup allowance is held at once. */
     private static final int CLIENTS_HELD = 10_000;
+    /** How long a db- id's key is held, and how long an unknown one is remembered (a new database must be reachable soon). */
+    private static final Duration DB_ID_HIT_TTL = Duration.ofSeconds(30);
+    private static final Duration DB_ID_MISS_TTL = Duration.ofSeconds(2);
 
     static final String NO_VERIFIER = "Authentication is on by default and needs a token verifier: set "
             + "app.security.auth.jwks-url or app.security.auth.hmac-secret. To run without authentication "
@@ -367,6 +373,7 @@ public class AppConfig {
             @Nullable DynamicDataSourceManager dataSourceManager,
             UnknownProjectCache unknownProjects,
             ProjectCorsConfigurationSource corsSource,
+            DatabaseIds databaseIds,
             @Value("${app.nats.enabled:false}") boolean natsEnabled,
             @Value("${app.nats.url:nats://localhost:4222}") String natsUrl,
             @Value("${app.nats.username:}") String natsUsername,
@@ -403,6 +410,7 @@ public class AppConfig {
                     }
                     unknownProjects.clear();
                     corsSource.evictAll();
+                    databaseIds.evictAll();
                 });
         if (sweeper != null) {
             subscriber.onStop(sweeper::stop);
@@ -441,16 +449,51 @@ public class AppConfig {
         return new UnknownProjectCache(unknownMaxEntries, Duration.ofSeconds(unknownTtlSeconds), System::currentTimeMillis);
     }
 
+    /**
+     * {@code app.canonical-db-ids} (APP_CANONICAL_DB_IDS, off by default): a database's canonical {@code db-} id is
+     * accepted wherever its project id is, resolved by the platform. On without multi-tenant provisioning there is
+     * nothing to resolve it with, so the deployment refuses to start rather than serve ids it cannot vouch for.
+     */
+    @Context
+    DatabaseIds databaseIds(
+            @Value("${app.canonical-db-ids:false}") boolean enabled,
+            @Value("${app.security.multi-tenant.provisioning-url:}") String tenantProvisioningUrl,
+            TokenFileSource provisioningTokenSource,
+            LookupLimiter lookups,
+            ClientLookups perClient,
+            @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int maxEntries) {
+        if (!enabled) {
+            return DatabaseIds.off();
+        }
+        if (tenantProvisioningUrl == null || tenantProvisioningUrl.isBlank()) {
+            throw new IllegalStateException("app.canonical-db-ids resolves db- ids through provisioning: "
+                    + "set app.security.multi-tenant.provisioning-url, or leave the switch off");
+        }
+        return new CachedDatabaseIds(new ProvisioningDatabaseKeys(tenantProvisioningUrl, provisioningTokenSource),
+                lookups, perClient, DB_ID_HIT_TTL, DB_ID_MISS_TTL, maxEntries,
+                System::currentTimeMillis);
+    }
+
     @Singleton
     KnownProjects knownProjects(
             @Value("${app.project-id:}") String projectId,
             @Value("${app.security.multi-tenant.provisioning-url:}") String tenantProvisioningUrl,
             @Nullable DynamicDataSourceManager dataSourceManager,
             UnknownProjectCache unknown,
-            @Value("${app.security.multi-tenant.lookup-rate-per-second:50}") int lookupsPerSecond,
-            @Value("${app.security.multi-tenant.lookup-rate-per-client:10}") int lookupsPerClient) {
-        return KnownProjects.forDeployment(projectId, tenantProvisioningUrl, dataSourceManager, unknown,
-                LookupLimiter.perSecond(lookupsPerSecond), ClientLookups.perSecond(lookupsPerClient, CLIENTS_HELD));
+            LookupLimiter lookups,
+            ClientLookups perClient) {
+        return KnownProjects.forDeployment(projectId, tenantProvisioningUrl, dataSourceManager, unknown, lookups, perClient);
+    }
+
+    /** One allowance for every unresolved project lookup, whichever spelling asked: proj- and db- ids draw on it together. */
+    @Singleton
+    LookupLimiter lookupLimiter(@Value("${app.security.multi-tenant.lookup-rate-per-second:50}") int lookupsPerSecond) {
+        return LookupLimiter.perSecond(lookupsPerSecond);
+    }
+
+    @Singleton
+    ClientLookups clientLookups(@Value("${app.security.multi-tenant.lookup-rate-per-client:10}") int lookupsPerClient) {
+        return ClientLookups.perSecond(lookupsPerClient, CLIENTS_HELD);
     }
 
     /** {@code app.graphql.parse-cache.heap-share}: the share of the maximum heap the parsed-query cache may use. */
