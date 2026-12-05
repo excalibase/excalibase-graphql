@@ -21,6 +21,7 @@ public interface DatabaseIds {
 
     /** Forgets every held answer, so the next request asks the platform again; nothing to forget when off. */
     default void evictAll() {
+        // nothing is held by default
     }
 
     /** The switch off: db- ids are not special, they are ids like any other and fail as unknown ones do. */

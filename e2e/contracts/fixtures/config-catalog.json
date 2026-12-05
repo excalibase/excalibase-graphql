@@ -232,6 +232,14 @@
       "declaredIn": "yaml"
     },
     {
+      "property": "app.canonical-db-ids",
+      "default": "false",
+      "envForms": [
+        "APP_CANONICAL_DB_IDS"
+      ],
+      "declaredIn": "yaml"
+    },
+    {
       "property": "app.database-type",
       "default": "postgres",
       "envForms": [
