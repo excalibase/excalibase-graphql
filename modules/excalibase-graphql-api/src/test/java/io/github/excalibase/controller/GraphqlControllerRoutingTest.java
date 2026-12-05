@@ -109,6 +109,24 @@ class GraphqlControllerRoutingTest {
     }
 
     @Test
+    void aDbIdPath_isAnsweredForTheCheckedKey_andNeverForAnotherProject() {
+        when(documents.serves(DOCUMENT_PROJECT)).thenReturn(true);
+
+        HttpResponse<Object> answer = post("db-docs", DOCUMENT_PROJECT);
+
+        assertThat(answer.code()).isEqualTo(200);
+        verify(documents).execute(eq(DOCUMENT_PROJECT), eq(QUERY), anyMap(), any());
+    }
+
+    @Test
+    void aProjPathThatIsNotTheCheckedKey_isStillRefused() {
+        HttpResponse<Object> answer = post("proj_other", DOCUMENT_PROJECT);
+
+        assertThat(answer.code()).isEqualTo(404);
+        verify(documents, never()).execute(anyString(), anyString(), anyMap(), any());
+    }
+
+    @Test
     void anEngineThatCannotBeBuilt_isA503WithAFixedBody_namingNoHostAndNoOtherProject() {
         when(documents.execute(eq(DOCUMENT_PROJECT), anyString(), anyMap(), any())).thenThrow(
                 new TenantDatabaseUnreachableException(DOCUMENT_PROJECT,

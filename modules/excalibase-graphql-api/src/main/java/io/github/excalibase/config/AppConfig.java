@@ -34,7 +34,10 @@ import io.github.excalibase.rls.ProjectCacheEvictor;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.security.JwtService;
 import io.github.excalibase.security.ClientLookups;
+import io.github.excalibase.security.CachedDatabaseIds;
+import io.github.excalibase.security.DatabaseIds;
 import io.github.excalibase.security.KnownProjects;
+import io.github.excalibase.security.ProvisioningDatabaseKeys;
 import io.github.excalibase.security.LookupLimiter;
 import io.github.excalibase.security.TokenFileSource;
 import io.github.excalibase.security.TokenVerifier;
@@ -439,6 +442,34 @@ public class AppConfig {
             @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int unknownMaxEntries,
             @Value("${app.security.multi-tenant.unknown-project-cache.ttl-seconds:30}") long unknownTtlSeconds) {
         return new UnknownProjectCache(unknownMaxEntries, Duration.ofSeconds(unknownTtlSeconds), System::currentTimeMillis);
+    }
+
+    /**
+     * {@code app.canonical-db-ids} (APP_CANONICAL_DB_IDS, off by default): a database's canonical {@code db-} id is
+     * accepted wherever its project id is, resolved by the platform. On without multi-tenant provisioning there is
+     * nothing to resolve it with, so the deployment refuses to start rather than serve ids it cannot vouch for.
+     */
+    @Singleton
+    DatabaseIds databaseIds(
+            @Value("${app.canonical-db-ids:false}") boolean enabled,
+            @Value("${app.security.multi-tenant.provisioning-url:}") String tenantProvisioningUrl,
+            TokenFileSource provisioningTokenSource,
+            @Value("${app.security.multi-tenant.lookup-rate-per-second:50}") int lookupsPerSecond,
+            @Value("${app.security.multi-tenant.lookup-rate-per-client:10}") int lookupsPerClient,
+            @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int maxEntries,
+            @Value("${app.canonical-db-id-cache.hit-ttl-seconds:30}") long hitTtlSeconds,
+            @Value("${app.canonical-db-id-cache.miss-ttl-seconds:2}") long missTtlSeconds) {
+        if (!enabled) {
+            return DatabaseIds.off();
+        }
+        if (tenantProvisioningUrl == null || tenantProvisioningUrl.isBlank()) {
+            throw new IllegalStateException("app.canonical-db-ids resolves db- ids through provisioning: "
+                    + "set app.security.multi-tenant.provisioning-url, or leave the switch off");
+        }
+        return new CachedDatabaseIds(new ProvisioningDatabaseKeys(tenantProvisioningUrl, provisioningTokenSource),
+                LookupLimiter.perSecond(lookupsPerSecond), ClientLookups.perSecond(lookupsPerClient, CLIENTS_HELD),
+                Duration.ofSeconds(hitTtlSeconds), Duration.ofSeconds(missTtlSeconds), maxEntries,
+                System::currentTimeMillis);
     }
 
     @Singleton

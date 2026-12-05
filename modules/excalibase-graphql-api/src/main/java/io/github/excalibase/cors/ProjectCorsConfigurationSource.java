@@ -62,7 +62,7 @@ public final class ProjectCorsConfigurationSource {
     }
 
     public CorsRules getCorsConfiguration(HttpRequest<?> request) {
-        String projectId = ProjectPath.fromUri(request.getPath());
+        String projectId = ProjectPath.of(request);
         if (projectId == null || provider == null) {
             return platformDefault;
         }

@@ -44,18 +44,25 @@ public class KnownProjectFilter implements Ordered {
     private final KnownProjects knownProjects;
     private final boolean markKnownProjects;
     private final int managementPort;
+    private final DatabaseIds databaseIds;
 
     @Inject
     public KnownProjectFilter(KnownProjects knownProjects, @Nullable RequestMetrics requestMetrics,
-                              @Value("${endpoints.all.port:-1}") int managementPort) {
-        this(knownProjects, requestMetrics != null, managementPort);
+                              @Value("${endpoints.all.port:-1}") int managementPort, DatabaseIds databaseIds) {
+        this(knownProjects, requestMetrics != null, managementPort, databaseIds);
     }
 
     /** {@code markKnownProjects} only when request metrics are on, so the hot path is unchanged when off. */
-    public KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort) {
+    public KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort,
+                              DatabaseIds databaseIds) {
         this.knownProjects = knownProjects;
         this.markKnownProjects = markKnownProjects;
         this.managementPort = managementPort;
+        this.databaseIds = databaseIds;
+    }
+
+    public KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort) {
+        this(knownProjects, markKnownProjects, managementPort, DatabaseIds.off());
     }
 
     /** A filter with no management port: nothing is exempt from the project check. */
@@ -79,13 +86,17 @@ public class KnownProjectFilter implements Ordered {
             request.getAttributes().put(MANAGEMENT_ATTR, Boolean.TRUE);
             return null;
         }
-        String projectId = ProjectPath.leadingSegment(request.getPath());
+        String segment = ProjectPath.leadingSegment(request.getPath());
         // "actuator" is not a project: off the management port it is refused, never looked up in provisioning.
-        if (projectId == null || actuator) {
+        if (segment == null || actuator) {
             return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
         }
+        String projectId = segment;
+        String client = ClientAddress.of(request);
         try {
-            knownProjects.require(projectId, ClientAddress.of(request));
+            // A db- id is the internal key from here on: nothing downstream sees, caches or authorises by the alias.
+            projectId = databaseIds.keyOf(segment, client);
+            knownProjects.require(projectId, client);
         } catch (UnknownProjectException e) {
             return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
         } catch (ProjectLookupThrottledException e) {
@@ -98,8 +109,8 @@ public class KnownProjectFilter implements Ordered {
             return FilterErrors.write(HttpStatus.CONFLICT, "Project has no database", "project_has_no_database");
         } catch (ProjectPausedException _) {
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
-        } catch (VaultCredentialException e) {
-            log.error("project_lookup_failed project={}", projectId, e);
+        } catch (VaultCredentialException | DatabaseIdLookupException e) {
+            log.error("project_lookup_failed project={}", segment, e);
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable");
         }
         // The one project id the handlers route by: exactly the segment checked here, never one they parse again.

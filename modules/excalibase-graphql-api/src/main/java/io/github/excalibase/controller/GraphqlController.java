@@ -21,6 +21,7 @@ import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.SurfaceNotServedException;
+import io.github.excalibase.security.DatabaseIds;
 import io.github.excalibase.security.JwtAuthFilter;
 import io.github.excalibase.security.JwtClaims;
 import io.github.excalibase.security.PermissionCheckFailedException;
@@ -186,7 +187,8 @@ public class GraphqlController {
      */
     private static String checkedProject(String pathProject, HttpRequest<?> request) {
         String checked = request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class).orElse(null);
-        return checked != null && checked.equals(pathProject) ? checked : null;
+        boolean namesIt = checked != null && (checked.equals(pathProject) || DatabaseIds.isCanonical(pathProject));
+        return namesIt ? checked : null;
     }
 
     private static HttpResponse<Object> projectNotFound() {

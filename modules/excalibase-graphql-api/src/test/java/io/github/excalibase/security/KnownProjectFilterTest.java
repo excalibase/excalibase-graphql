@@ -9,6 +9,8 @@ import io.micronaut.http.HttpResponse;
 import io.micronaut.http.MutableHttpRequest;
 import java.net.InetSocketAddress;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -346,5 +348,123 @@ class KnownProjectFilterTest {
         assertThat(response.code()).isEqualTo(503);
         assertThat(body(response)).contains("\"code\":\"project_paused\"").contains("Project paused")
                 .doesNotContain("proj-x");
+    }
+
+    // ---- canonical db- ids (EXC-947) ----
+
+    private static final String DB_ID = "db-abc";
+    private static final String DB_KEY = "proj-abc";
+
+    private static KnownProjects projectsServing(String key, List<String> seen) {
+        return requested -> {
+            seen.add(requested);
+            if (!key.equals(requested)) {
+                throw new UnknownProjectException(requested);
+            }
+        };
+    }
+
+    private static HttpResponse<?> callWith(DatabaseIds ids, KnownProjects projects, MutableHttpRequest<?> request) {
+        return new KnownProjectFilter(projects, false, -1, ids).filter(request);
+    }
+
+    @Test
+    @DisplayName("a db- id is served as its internal key: the handlers and every cache see only the key")
+    void dbIdIsServedAsItsKey() {
+        List<String> seen = new ArrayList<>();
+        MutableHttpRequest<?> request = HttpRequest.POST("/" + DB_ID + "/graphql", "");
+
+        HttpResponse<?> response = callWith((id, client) -> DB_KEY, projectsServing(DB_KEY, seen), request);
+
+        assertThat(response).isNull();
+        assertThat(seen).containsExactly(DB_KEY);
+        assertThat(request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class)).contains(DB_KEY);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/db-abc/graphql", "/db-abc/api/v1/orders", "/db-abc/api/v1/realtime", "/db-abc/api/v1"})
+    @DisplayName("a db- id is accepted on GraphQL, REST and realtime paths alike")
+    void dbIdOnEverySurface(String uri) {
+        List<String> seen = new ArrayList<>();
+
+        assertThat(callWith((id, client) -> DB_KEY, projectsServing(DB_KEY, seen),
+                HttpRequest.GET(uri))).as(uri).isNull();
+        assertThat(seen).containsExactly(DB_KEY);
+    }
+
+    @Test
+    @DisplayName("a proj- id still works with the switch on, and the platform is not asked")
+    void projIdStillWorks() {
+        List<String> seen = new ArrayList<>();
+        DatabaseIds ids = (id, client) -> id;
+
+        assertThat(callWith(ids, projectsServing(DB_KEY, seen), HttpRequest.POST("/" + DB_KEY + "/graphql", ""))).isNull();
+        assertThat(seen).containsExactly(DB_KEY);
+    }
+
+    @Test
+    @DisplayName("a db- id the platform does not know is the same 404 as an unknown proj- id, and nothing else is asked")
+    void unknownDbIdIsNotFound() {
+        List<String> seen = new ArrayList<>();
+        DatabaseIds ids = (id, client) -> {
+            throw new UnknownProjectException(id);
+        };
+
+        HttpResponse<?> response = callWith(ids, projectsServing(DB_KEY, seen), HttpRequest.POST("/db-nope/graphql", ""));
+
+        assertThat(response.code()).isEqualTo(404);
+        assertThat(body(response)).contains("\"code\":\"project_not_found\"");
+        assertThat(seen).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a platform that cannot answer is a 503, never a guess at the project")
+    void lookupFailureIsUnavailable() {
+        List<String> seen = new ArrayList<>();
+        DatabaseIds ids = (id, client) -> {
+            throw new DatabaseIdLookupException("down", null);
+        };
+
+        HttpResponse<?> response = callWith(ids, projectsServing(DB_KEY, seen), HttpRequest.POST("/" + DB_ID + "/graphql", ""));
+
+        assertThat(response.code()).isEqualTo(503);
+        assertThat(body(response)).contains("\"code\":\"project_unavailable\"");
+        assertThat(seen).isEmpty();
+    }
+
+    @Test
+    @DisplayName("too many db- lookups is a 429")
+    void throttledLookupIs429() {
+        DatabaseIds ids = (id, client) -> {
+            throw new ProjectLookupThrottledException();
+        };
+
+        HttpResponse<?> response = callWith(ids, projectsServing(DB_KEY, new ArrayList<>()),
+                HttpRequest.POST("/" + DB_ID + "/graphql", ""));
+
+        assertThat(response.code()).isEqualTo(429);
+    }
+
+    @Test
+    @DisplayName("with the switch off a db- id is just an id: not resolved, and the same 404 as any unknown one")
+    void switchOffLeavesDbIdsAlone() {
+        List<String> seen = new ArrayList<>();
+        MutableHttpRequest<?> request = HttpRequest.POST("/" + DB_ID + "/graphql", "");
+
+        HttpResponse<?> response = callWith(DatabaseIds.off(), projectsServing(DB_KEY, seen), request);
+
+        assertThat(response.code()).isEqualTo(404);
+        assertThat(seen).containsExactly(DB_ID);
+    }
+
+    @Test
+    @DisplayName("a request with no project is refused whatever the switch")
+    void noProjectStillRefused() {
+        DatabaseIds ids = (id, client) -> DatabaseIds.isCanonical(id) ? DB_KEY : id;
+
+        assertThat(callWith(ids, projectsServing(DB_KEY, new ArrayList<>()), HttpRequest.GET("/")).code())
+                .isEqualTo(404);
+        assertThat(callWith(ids, projectsServing(DB_KEY, new ArrayList<>()), HttpRequest.GET("/graphql")).code())
+                .isEqualTo(404);
     }
 }

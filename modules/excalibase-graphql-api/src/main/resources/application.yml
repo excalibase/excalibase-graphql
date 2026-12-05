@@ -86,6 +86,7 @@ spring:
 
 app:
   project-id: ${APP_PROJECT_ID:}
+  canonical-db-ids: ${APP_CANONICAL_DB_IDS:false}   # a database's db- id is accepted wherever its project id is (EXC-947); needs the multi-tenant provisioning URL
   database-type: postgres
   max-rows: 30
   max-request-body: 8MB   # a request body over this is a 413 before it is read (EXC-726); APP_MAX_REQUEST_BODY

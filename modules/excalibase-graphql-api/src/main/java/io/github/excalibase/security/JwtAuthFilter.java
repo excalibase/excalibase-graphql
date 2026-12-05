@@ -71,7 +71,7 @@ public class JwtAuthFilter implements Ordered {
         if (request.getAttributes().contains(KnownProjectFilter.ADMIN_ATTR)) {
             return null;
         }
-        String pathProjectId = ProjectPath.fromUri(request.getPath());
+        String pathProjectId = ProjectPath.of(request);
         if (pathProjectId == null) {
             // Only the management port's actuator has no project; every other request names one, or is not served.
             return request.getAttributes().contains(KnownProjectFilter.MANAGEMENT_ATTR)
