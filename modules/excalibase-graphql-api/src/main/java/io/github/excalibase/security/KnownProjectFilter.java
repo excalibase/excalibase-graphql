@@ -39,6 +39,8 @@ public class KnownProjectFilter implements Ordered {
     public static final String MANAGEMENT_ATTR = "excalibase.management";
     /** Set on a request the admin guard let through on the admin port: it names no project, and later filters leave it be. */
     public static final String ADMIN_ATTR = "excalibase.admin";
+    /** The path segment as the client wrote it, set beside the key it resolved to (a db- id and its internal key). */
+    public static final String SEGMENT_ATTR = "excalibase.projectSegment";
     public static final int ORDER = -100;
 
     private final KnownProjects knownProjects;
@@ -115,6 +117,7 @@ public class KnownProjectFilter implements Ordered {
         }
         // The one project id the handlers route by: exactly the segment checked here, never one they parse again.
         request.getAttributes().put(SecurityConstants.PROJECT_ATTR, projectId);
+        request.getAttributes().put(SEGMENT_ATTR, segment);
         if (markKnownProjects) {
             request.getAttributes().put(KNOWN_PROJECT_ATTR, projectId);
         }

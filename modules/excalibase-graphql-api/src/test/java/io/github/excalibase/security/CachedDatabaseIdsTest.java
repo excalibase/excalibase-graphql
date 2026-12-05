@@ -120,9 +120,9 @@ class CachedDatabaseIdsTest {
         for (int i = 0; i < 10; i++) {
             try {
                 ids.keyOf("db-other" + i, CLIENT);
-            } catch (ProjectLookupThrottledException e) {
+            } catch (ProjectLookupThrottledException _) {
                 refused++;
-            } catch (UnknownProjectException e) {
+            } catch (UnknownProjectException _) {
                 // inside the burst the platform is asked
             }
         }
@@ -168,5 +168,46 @@ class CachedDatabaseIdsTest {
     @DisplayName("the off switch returns every id as it came")
     void offReturnsIdsUnchanged() {
         assertThat(DatabaseIds.off().keyOf(ALIAS, CLIENT)).isEqualTo(ALIAS);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"db-x#", "db-x{", "db-x%3Fy", "db-x\"y", "db-x/y", "db-x y"})
+    @DisplayName("an id that cannot be a project id is unknown, with no platform call")
+    void malformedIdsAreUnknownWithoutALookup(String id) {
+        CachedDatabaseIds ids = ids(50);
+
+        assertThatThrownBy(() -> ids.keyOf(id, CLIENT)).isInstanceOf(UnknownProjectException.class);
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
+    @DisplayName("an id over 64 characters is unknown, with no platform call")
+    void overlongIdIsUnknownWithoutALookup() {
+        CachedDatabaseIds ids = ids(50);
+        String tooLong = "db-" + "a".repeat(70);
+
+        assertThatThrownBy(() -> ids.keyOf(tooLong, CLIENT)).isInstanceOf(UnknownProjectException.class);
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
+    @DisplayName("evictAll forgets held answers and remembered unknowns")
+    void evictAllForgetsEverything() {
+        CachedDatabaseIds ids = ids(50);
+        ids.keyOf(ALIAS, CLIENT);
+        assertThatThrownBy(() -> ids.keyOf("db-nope", CLIENT)).isInstanceOf(UnknownProjectException.class);
+        platform.put("db-nope", "proj-nope");
+
+        ids.evictAll();
+
+        assertThat(ids.keyOf(ALIAS, CLIENT)).isEqualTo(KEY);
+        assertThat(ids.keyOf("db-nope", CLIENT)).isEqualTo("proj-nope");
+        assertThat(asked).containsExactly(ALIAS, "db-nope", ALIAS, "db-nope");
+    }
+
+    @Test
+    @DisplayName("the switch off has nothing to evict")
+    void offEvictsNothing() {
+        DatabaseIds.off().evictAll();
     }
 }

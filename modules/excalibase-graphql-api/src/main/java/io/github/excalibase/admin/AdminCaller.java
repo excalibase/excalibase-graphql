@@ -9,10 +9,13 @@ import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.schema.SchemaUnavailableException;
 import io.github.excalibase.schema.SurfaceNotServedException;
+import io.github.excalibase.security.DatabaseIdLookupException;
+import io.github.excalibase.security.DatabaseIds;
 import io.github.excalibase.security.FilterErrors;
 import io.github.excalibase.security.JwtClaims;
 import io.github.excalibase.security.KnownProjects;
 import io.github.excalibase.security.Principal;
+import io.github.excalibase.security.ProjectLookupThrottledException;
 import io.github.excalibase.security.ProjectPausedException;
 import io.github.excalibase.security.RequestContextElement;
 import io.github.excalibase.security.SecurityConstants;
@@ -42,23 +45,33 @@ final class AdminCaller {
     private final AccessPlans accessPlans;
     private final KnownProjects knownProjects;
     private final JwtEnabledSetting jwt;
+    private final DatabaseIds databaseIds;
     /** Names the user id a rule's {@code $user} stands for in a view as a role; never taken from a token or a session header. */
     static final String VIEW_AS_USER_HEADER = "X-Excalibase-View-As-User";
     private static final Pattern USER_ID = Pattern.compile("^[^\\p{Cntrl}]{1,128}$");
 
-    AdminCaller(AccessPlans accessPlans, KnownProjects knownProjects, JwtEnabledSetting jwt) {
+    AdminCaller(AccessPlans accessPlans, KnownProjects knownProjects, JwtEnabledSetting jwt, DatabaseIds databaseIds) {
         this.accessPlans = accessPlans;
         this.knownProjects = knownProjects;
         this.jwt = jwt;
+        this.databaseIds = databaseIds;
     }
 
     /** The refusal for a project this engine does not know, or null when it does. */
     HttpResponse<Object> refuseUnknown(String projectId) {
         try {
+            // The admin port is addressed by internal keys: a db- id that is another key's alias is not one.
+            if (!projectId.equals(databaseIds.keyOf(projectId, null))) {
+                return projectNotFound();
+            }
             knownProjects.require(projectId);
             return null;
         } catch (UnknownProjectException _) {
             return projectNotFound();
+        } catch (ProjectLookupThrottledException _) {
+            return refusal(HttpStatus.TOO_MANY_REQUESTS, "Too many project lookups", "project_lookup_throttled");
+        } catch (DatabaseIdLookupException _) {
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable");
         }
     }
 

@@ -379,6 +379,7 @@ class KnownProjectFilterTest {
         assertThat(response).isNull();
         assertThat(seen).containsExactly(DB_KEY);
         assertThat(request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class)).contains(DB_KEY);
+        assertThat(request.getAttribute(KnownProjectFilter.SEGMENT_ATTR, String.class)).contains(DB_ID);
     }
 
     @ParameterizedTest

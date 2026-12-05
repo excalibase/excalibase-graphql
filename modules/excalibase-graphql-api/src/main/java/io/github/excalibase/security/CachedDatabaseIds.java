@@ -50,6 +50,10 @@ public final class CachedDatabaseIds implements DatabaseIds {
         if (!DatabaseIds.isCanonical(segment)) {
             return segment;
         }
+        if (!KnownProjects.PROJECT_ID.matcher(segment).matches()) {
+            // Never put what is not the shape of a project id into a URL.
+            throw new UnknownProjectException(segment);
+        }
         String key = heldKey(segment);
         if (key != null) {
             return key;
@@ -71,6 +75,14 @@ public final class CachedDatabaseIds implements DatabaseIds {
             held.put(segment, new Held(resolved, clock.getAsLong() + hitTtlMillis));
         }
         return resolved;
+    }
+
+    @Override
+    public void evictAll() {
+        synchronized (held) {
+            held.clear();
+        }
+        unknown.clear();
     }
 
     private String heldKey(String alias) {

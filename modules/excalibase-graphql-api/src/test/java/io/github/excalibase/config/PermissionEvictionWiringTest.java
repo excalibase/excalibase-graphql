@@ -9,6 +9,7 @@ import io.github.excalibase.permissions.ProvisioningPermissionProvider;
 import io.github.excalibase.rls.PolicyChangeSubscriber;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.security.TokenFileSource;
+import io.github.excalibase.security.DatabaseIds;
 import io.github.excalibase.security.UnknownProjectCache;
 import io.nats.client.ConnectionListener;
 import org.junit.jupiter.api.Test;
@@ -38,6 +39,8 @@ class PermissionEvictionWiringTest {
     private static final String SUBJECT = "policies.proj-abc.changed";
     private static final String PROJECT = "proj-abc";
     private static final TokenFileSource TOKEN = new TokenFileSource(null, "svc-graphql-token");
+
+    private final DatabaseIds databaseIds = mock(DatabaseIds.class);
 
     @Test
     void permissionProvider_readsFromProvisioningWhenThePolicyUrlIsSet() {
@@ -76,7 +79,7 @@ class PermissionEvictionWiringTest {
         WsRuntime webSockets = mock(WsRuntime.class);
 
         PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(
-                permissions, schemas, webSockets, null, mock(UnknownProjectCache.class), mock(ProjectCorsConfigurationSource.class),
+                permissions, schemas, webSockets, null, mock(UnknownProjectCache.class), mock(ProjectCorsConfigurationSource.class), databaseIds,
                 false, BUS, "", "", "");
         evictFor(subscriber, SUBJECT);
 
@@ -91,7 +94,7 @@ class PermissionEvictionWiringTest {
         UnknownProjectCache unknown = mock(UnknownProjectCache.class);
         ProjectCorsConfigurationSource cors = mock(ProjectCorsConfigurationSource.class);
         PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(mock(PermissionProvider.class),
-                mock(GraphqlSchemaManager.class), mock(WsRuntime.class), dataSources, unknown, cors,
+                mock(GraphqlSchemaManager.class), mock(WsRuntime.class), dataSources, unknown, cors, databaseIds,
                 false, BUS, "", "", "");
 
         subscriber.evictFor(SUBJECT, "{\"kind\":\"suspension\"}".getBytes(StandardCharsets.UTF_8));
@@ -107,7 +110,7 @@ class PermissionEvictionWiringTest {
         DynamicDataSourceManager dataSources = mock(DynamicDataSourceManager.class);
         PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(mock(PermissionProvider.class),
                 mock(GraphqlSchemaManager.class), mock(WsRuntime.class), dataSources, mock(UnknownProjectCache.class),
-                mock(ProjectCorsConfigurationSource.class), false, BUS, "", "", "");
+                mock(ProjectCorsConfigurationSource.class), databaseIds, false, BUS, "", "", "");
 
         subscriber.evictFor(SUBJECT, "{\"kind\":\"credential\"}".getBytes(StandardCharsets.UTF_8));
 
@@ -121,7 +124,7 @@ class PermissionEvictionWiringTest {
         UnknownProjectCache unknown = mock(UnknownProjectCache.class);
         ProjectCorsConfigurationSource cors = mock(ProjectCorsConfigurationSource.class);
         PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(mock(PermissionProvider.class),
-                mock(GraphqlSchemaManager.class), mock(WsRuntime.class), dataSources, unknown, cors,
+                mock(GraphqlSchemaManager.class), mock(WsRuntime.class), dataSources, unknown, cors, databaseIds,
                 false, BUS, "", "", "");
 
         subscriber.evictFor(SUBJECT, "{\"kind\":\"permission\"}".getBytes(StandardCharsets.UTF_8));
@@ -141,7 +144,7 @@ class PermissionEvictionWiringTest {
         WsRuntime webSockets = mock(WsRuntime.class);
         when(webSockets.projectsWithSockets()).thenReturn(Set.of(PROJECT));
         PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(permissions, schemas,
-                webSockets, dataSources, unknown, cors, false, BUS, "", "", "");
+                webSockets, dataSources, unknown, cors, databaseIds, false, BUS, "", "", "");
 
         Method connectionEvent = PolicyChangeSubscriber.class
                 .getDeclaredMethod("connectionEvent", ConnectionListener.Events.class);
@@ -156,6 +159,7 @@ class PermissionEvictionWiringTest {
         verify(dataSources, never()).evict(any());
         verify(unknown).clear();
         verify(cors).evictAll();
+        verify(databaseIds).evictAll();
     }
 
     @Test
@@ -165,7 +169,7 @@ class PermissionEvictionWiringTest {
         when(webSockets.projectsWithSockets()).thenReturn(Set.of(PROJECT));
         PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(mock(PermissionProvider.class),
                 mock(GraphqlSchemaManager.class), webSockets, dataSources, mock(UnknownProjectCache.class),
-                mock(ProjectCorsConfigurationSource.class), false, BUS, "", "", "");
+                mock(ProjectCorsConfigurationSource.class), databaseIds, false, BUS, "", "", "");
         subscriber.stop();
 
         Method connectionEvent = PolicyChangeSubscriber.class
@@ -183,7 +187,7 @@ class PermissionEvictionWiringTest {
         WsRuntime webSockets = mock(WsRuntime.class);
 
         new AppConfig().policyChangeSubscriber(permissions, mock(GraphqlSchemaManager.class), webSockets, null,
-                mock(UnknownProjectCache.class), mock(ProjectCorsConfigurationSource.class), false,
+                mock(UnknownProjectCache.class), mock(ProjectCorsConfigurationSource.class), databaseIds, false,
                 BUS, "", "", "");
         ArgumentCaptor<ObjLongConsumer<String>> listener = ArgumentCaptor.forClass(ObjLongConsumer.class);
         verify(permissions).onChange(listener.capture());

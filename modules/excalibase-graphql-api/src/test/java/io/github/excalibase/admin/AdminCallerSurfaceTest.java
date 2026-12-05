@@ -1,5 +1,6 @@
 package io.github.excalibase.admin;
 
+import io.github.excalibase.security.DatabaseIds;
 import io.github.excalibase.config.JwtEnabledSetting;
 import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.schema.AccessPlans;
@@ -23,7 +24,7 @@ class AdminCallerSurfaceTest {
     private static final String HOST = "gw.internal:10260";
 
     private final AccessPlans plans = mock(AccessPlans.class);
-    private final AdminCaller caller = new AdminCaller(plans, projectId -> { }, new JwtEnabledSetting("true"));
+    private final AdminCaller caller = new AdminCaller(plans, projectId -> { }, new JwtEnabledSetting("true"), DatabaseIds.off());
     private final Principal service = caller.principalFor(PROJECT, null);
 
     @Test

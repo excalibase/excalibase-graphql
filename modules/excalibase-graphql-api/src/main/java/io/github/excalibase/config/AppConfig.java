@@ -370,6 +370,7 @@ public class AppConfig {
             @Nullable DynamicDataSourceManager dataSourceManager,
             UnknownProjectCache unknownProjects,
             ProjectCorsConfigurationSource corsSource,
+            DatabaseIds databaseIds,
             @Value("${app.nats.enabled:false}") boolean natsEnabled,
             @Value("${app.nats.url:nats://localhost:4222}") String natsUrl,
             @Value("${app.nats.username:}") String natsUsername,
@@ -406,6 +407,7 @@ public class AppConfig {
                     }
                     unknownProjects.clear();
                     corsSource.evictAll();
+                    databaseIds.evictAll();
                 });
         if (sweeper != null) {
             subscriber.onStop(sweeper::stop);
@@ -449,13 +451,13 @@ public class AppConfig {
      * accepted wherever its project id is, resolved by the platform. On without multi-tenant provisioning there is
      * nothing to resolve it with, so the deployment refuses to start rather than serve ids it cannot vouch for.
      */
-    @Singleton
+    @Context
     DatabaseIds databaseIds(
             @Value("${app.canonical-db-ids:false}") boolean enabled,
             @Value("${app.security.multi-tenant.provisioning-url:}") String tenantProvisioningUrl,
             TokenFileSource provisioningTokenSource,
-            @Value("${app.security.multi-tenant.lookup-rate-per-second:50}") int lookupsPerSecond,
-            @Value("${app.security.multi-tenant.lookup-rate-per-client:10}") int lookupsPerClient,
+            LookupLimiter lookups,
+            ClientLookups perClient,
             @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int maxEntries,
             @Value("${app.canonical-db-id-cache.hit-ttl-seconds:30}") long hitTtlSeconds,
             @Value("${app.canonical-db-id-cache.miss-ttl-seconds:2}") long missTtlSeconds) {
@@ -467,8 +469,7 @@ public class AppConfig {
                     + "set app.security.multi-tenant.provisioning-url, or leave the switch off");
         }
         return new CachedDatabaseIds(new ProvisioningDatabaseKeys(tenantProvisioningUrl, provisioningTokenSource),
-                LookupLimiter.perSecond(lookupsPerSecond), ClientLookups.perSecond(lookupsPerClient, CLIENTS_HELD),
-                Duration.ofSeconds(hitTtlSeconds), Duration.ofSeconds(missTtlSeconds), maxEntries,
+                lookups, perClient, Duration.ofSeconds(hitTtlSeconds), Duration.ofSeconds(missTtlSeconds), maxEntries,
                 System::currentTimeMillis);
     }
 
@@ -478,10 +479,20 @@ public class AppConfig {
             @Value("${app.security.multi-tenant.provisioning-url:}") String tenantProvisioningUrl,
             @Nullable DynamicDataSourceManager dataSourceManager,
             UnknownProjectCache unknown,
-            @Value("${app.security.multi-tenant.lookup-rate-per-second:50}") int lookupsPerSecond,
-            @Value("${app.security.multi-tenant.lookup-rate-per-client:10}") int lookupsPerClient) {
-        return KnownProjects.forDeployment(projectId, tenantProvisioningUrl, dataSourceManager, unknown,
-                LookupLimiter.perSecond(lookupsPerSecond), ClientLookups.perSecond(lookupsPerClient, CLIENTS_HELD));
+            LookupLimiter lookups,
+            ClientLookups perClient) {
+        return KnownProjects.forDeployment(projectId, tenantProvisioningUrl, dataSourceManager, unknown, lookups, perClient);
+    }
+
+    /** One allowance for every unresolved project lookup, whichever spelling asked: proj- and db- ids draw on it together. */
+    @Singleton
+    LookupLimiter lookupLimiter(@Value("${app.security.multi-tenant.lookup-rate-per-second:50}") int lookupsPerSecond) {
+        return LookupLimiter.perSecond(lookupsPerSecond);
+    }
+
+    @Singleton
+    ClientLookups clientLookups(@Value("${app.security.multi-tenant.lookup-rate-per-client:10}") int lookupsPerClient) {
+        return ClientLookups.perSecond(lookupsPerClient, CLIENTS_HELD);
     }
 
     /** {@code app.graphql.parse-cache.heap-share}: the share of the maximum heap the parsed-query cache may use. */

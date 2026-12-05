@@ -19,6 +19,10 @@ public interface DatabaseIds {
      */
     String keyOf(String segment, String client);
 
+    /** Forgets every held answer, so the next request asks the platform again; nothing to forget when off. */
+    default void evictAll() {
+    }
+
     /** The switch off: db- ids are not special, they are ids like any other and fail as unknown ones do. */
     static DatabaseIds off() {
         return (segment, client) -> segment;
