@@ -15,6 +15,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -72,15 +73,31 @@ class DatabaseIdsWiringTest {
         assertThatThrownBy(() -> projects.require("proj-x", "c")).isInstanceOf(ProjectLookupThrottledException.class);
     }
 
-    @Test
-    @DisplayName("on with nothing to resolve them with, the context does not start")
-    void contextRefusesToStart() {
-        Map<String, Object> properties = Map.of(
+    private static Map<String, Object> engineProperties(Map<String, Object> extra) {
+        Map<String, Object> properties = new HashMap<>(Map.of(
                 "spring.datasource.url", "jdbc:postgresql://localhost:59999/nonexistent",
                 "spring.datasource.username", "fake", "spring.datasource.password", "fake",
                 "app.project-id", "test-proj", "app.nats.enabled", "false", "micronaut.server.port", "-1",
                 "endpoints.all.port", "-1", "app.security.auth.hmac-secret", "test-hmac-secret-0123456789abcdef0123456789",
-                "app.canonical-db-ids", "true");
+                "app.canonical-db-ids", "true"));
+        properties.putAll(extra);
+        return properties;
+    }
+
+    @Test
+    @DisplayName("on with nothing to resolve them with, the context does not start")
+    void contextRefusesToStart() {
+        Map<String, Object> properties = engineProperties(Map.of());
+
+        assertThatThrownBy(() -> ApplicationContext.run(properties).close())
+                .hasStackTraceContaining("app.canonical-db-ids");
+    }
+
+    @Test
+    @DisplayName("the same with authentication off, where nothing else needs the ids: the switch itself starts eagerly")
+    void contextRefusesToStartWithAuthenticationOff() {
+        Map<String, Object> properties = engineProperties(Map.of(
+                "app.security.jwt-enabled", "false", "app.security.insecure-dev-mode", "true"));
 
         assertThatThrownBy(() -> ApplicationContext.run(properties).close())
                 .hasStackTraceContaining("app.canonical-db-ids");

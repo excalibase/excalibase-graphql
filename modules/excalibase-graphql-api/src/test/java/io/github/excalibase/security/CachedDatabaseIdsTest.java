@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /** A db- id is turned into the internal key by the platform; every other id is left exactly as it came. */
@@ -208,6 +209,6 @@ class CachedDatabaseIdsTest {
     @Test
     @DisplayName("the switch off has nothing to evict")
     void offEvictsNothing() {
-        DatabaseIds.off().evictAll();
+        assertThatCode(() -> DatabaseIds.off().evictAll()).doesNotThrowAnyException();
     }
 }
