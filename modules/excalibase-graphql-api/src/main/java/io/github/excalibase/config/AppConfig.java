@@ -73,6 +73,9 @@ public class AppConfig {
     private static final Logger log = LoggerFactory.getLogger(AppConfig.class);
     /** Client addresses whose lookup allowance is held at once. */
     private static final int CLIENTS_HELD = 10_000;
+    /** How long a db- id's key is held, and how long an unknown one is remembered (a new database must be reachable soon). */
+    private static final Duration DB_ID_HIT_TTL = Duration.ofSeconds(30);
+    private static final Duration DB_ID_MISS_TTL = Duration.ofSeconds(2);
 
     static final String NO_VERIFIER = "Authentication is on by default and needs a token verifier: set "
             + "app.security.auth.jwks-url or app.security.auth.hmac-secret. To run without authentication "
@@ -458,9 +461,7 @@ public class AppConfig {
             TokenFileSource provisioningTokenSource,
             LookupLimiter lookups,
             ClientLookups perClient,
-            @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int maxEntries,
-            @Value("${app.canonical-db-id-cache.hit-ttl-seconds:30}") long hitTtlSeconds,
-            @Value("${app.canonical-db-id-cache.miss-ttl-seconds:2}") long missTtlSeconds) {
+            @Value("${app.security.multi-tenant.unknown-project-cache.max-entries:10000}") int maxEntries) {
         if (!enabled) {
             return DatabaseIds.off();
         }
@@ -469,7 +470,7 @@ public class AppConfig {
                     + "set app.security.multi-tenant.provisioning-url, or leave the switch off");
         }
         return new CachedDatabaseIds(new ProvisioningDatabaseKeys(tenantProvisioningUrl, provisioningTokenSource),
-                lookups, perClient, Duration.ofSeconds(hitTtlSeconds), Duration.ofSeconds(missTtlSeconds), maxEntries,
+                lookups, perClient, DB_ID_HIT_TTL, DB_ID_MISS_TTL, maxEntries,
                 System::currentTimeMillis);
     }
 

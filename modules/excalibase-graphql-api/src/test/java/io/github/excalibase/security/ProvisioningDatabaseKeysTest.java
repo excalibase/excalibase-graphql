@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -70,7 +69,7 @@ class ProvisioningDatabaseKeysTest {
     void notFoundIsEmpty() {
         status = 404;
 
-        assertThat(keys().keyOf(ALIAS)).isEqualTo(Optional.empty());
+        assertThat(keys().keyOf(ALIAS)).isEmpty();
     }
 
     @Test

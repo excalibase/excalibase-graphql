@@ -34,7 +34,7 @@ class WsHandshakeCanonicalIdTest {
         assertThat(new WsHandshakeFilter(source, null).filter(upgrade)).isNull();
 
         Map<String, Object> attributes = RealtimeWsEndpoint.attributes(upgrade);
-        assertThat(attributes.get(GraphQLWebSocketHandler.SESSION_PROJECT_KEY)).isEqualTo(KEY);
+        assertThat(attributes).containsEntry(GraphQLWebSocketHandler.SESSION_PROJECT_KEY, KEY);
         assertThat(askedForOrigins).containsExactly(KEY);
     }
 }

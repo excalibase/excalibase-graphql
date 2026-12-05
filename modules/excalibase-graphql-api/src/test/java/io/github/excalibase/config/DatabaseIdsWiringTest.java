@@ -29,7 +29,7 @@ class DatabaseIdsWiringTest {
 
     private static DatabaseIds wired(boolean enabled, String provisioningUrl) {
         return new AppConfig().databaseIds(enabled, provisioningUrl, TOKEN, new LookupLimiter(50, System::nanoTime),
-                ClientLookups.perSecond(10, 100), 100, 30, 2);
+                ClientLookups.perSecond(10, 100), 100);
     }
 
     @Test
@@ -61,7 +61,7 @@ class DatabaseIdsWiringTest {
         LookupLimiter shared = new LookupLimiter(1, () -> nanos[0]);
         ClientLookups clients = new ClientLookups(100, 100, () -> nanos[0]);
         AppConfig config = new AppConfig();
-        DatabaseIds ids = config.databaseIds(true, "http://127.0.0.1:1/api", TOKEN, shared, clients, 100, 30, 2);
+        DatabaseIds ids = config.databaseIds(true, "http://127.0.0.1:1/api", TOKEN, shared, clients, 100);
         DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
         KnownProjects projects = config.knownProjects("", "http://127.0.0.1:1/api", manager,
                 new UnknownProjectCache(10, Duration.ofSeconds(30), () -> nanos[0]), shared, clients);
