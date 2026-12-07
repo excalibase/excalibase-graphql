@@ -141,7 +141,7 @@ class TenantDocumentRealtimeTest {
 
     private static CDCEvent insert(String label) {
         return new CDCEvent("INSERT", DATABASE, "orders", "{\"label\":\"" + label + "\"}", 1_767_225_600_000L,
-                CDCEvent.DOCUMENT);
+                CDCEvent.DOCUMENT_KIND);
     }
 
     /** A row change of a table whose schema and name are the database and collection a document subscriber follows. */

@@ -14,7 +14,7 @@ import static org.mockito.Mockito.mock;
 class RealtimeGateKindTest {
 
     private static final CDCEvent ROW = new CDCEvent("INSERT", "app", "orders", "{}", 1L);
-    private static final CDCEvent DOCUMENT = new CDCEvent("INSERT", "app", "orders", "{}", 1L, CDCEvent.DOCUMENT);
+    private static final CDCEvent DOCUMENT = new CDCEvent("INSERT", "app", "orders", "{}", 1L, CDCEvent.DOCUMENT_KIND);
 
     private static RealtimeGate.Delivery delivery(boolean documents) {
         return new RealtimeGate.Delivery(new RealtimeAccess("app.orders", mock(ChangeFilter.class), null, new SchemaInfo(), 1,

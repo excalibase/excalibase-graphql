@@ -150,7 +150,7 @@ class SubscriptionServiceTest {
         Disposable r = service.subscribe("proj", "app.orders").subscribe(rows::add);
         try {
             service.publish("proj", new CDCEvent("INSERT", "app", "orders", "{\"from\":\"row\"}", 1L));
-            service.publish("proj", new CDCEvent("INSERT", "app", "orders", "{\"from\":\"document\"}", 2L, CDCEvent.DOCUMENT));
+            service.publish("proj", new CDCEvent("INSERT", "app", "orders", "{\"from\":\"document\"}", 2L, CDCEvent.DOCUMENT_KIND));
             awaitTrue(() -> documents.size() == 1 && rows.size() == 1);
 
             assertThat(documents).singleElement().extracting(CDCEvent::data).asString().contains("document");
@@ -167,8 +167,8 @@ class SubscriptionServiceTest {
         List<CDCEvent> received = new ArrayList<>();
         Disposable d = service.subscribeDocuments("proj_b", "app.orders").subscribe(received::add);
         try {
-            service.publish("proj_a", new CDCEvent("INSERT", "app", "orders", "{}", 1L, CDCEvent.DOCUMENT));
-            service.publish("proj_b", new CDCEvent("INSERT", "app", "orders", "{}", 2L, CDCEvent.DOCUMENT));
+            service.publish("proj_a", new CDCEvent("INSERT", "app", "orders", "{}", 1L, CDCEvent.DOCUMENT_KIND));
+            service.publish("proj_b", new CDCEvent("INSERT", "app", "orders", "{}", 2L, CDCEvent.DOCUMENT_KIND));
             awaitTrue(() -> received.size() == 1);
 
             assertThat(received).singleElement().extracting(CDCEvent::timestamp).isEqualTo(2L);

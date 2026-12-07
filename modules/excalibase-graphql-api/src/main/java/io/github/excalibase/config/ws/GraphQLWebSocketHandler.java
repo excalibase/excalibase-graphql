@@ -262,8 +262,7 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         }
         String fieldName = extracted[1];
         // a document collection is named as declared; a SQL table by the snake_case of its field
-        boolean documents = accessPlans != null
-                && accessPlans.documentProject((String) session.getAttributes().get(SESSION_PROJECT_KEY));
+        boolean documents = documentProject(session);
         String tableName = documents ? fieldName.substring(0, fieldName.length() - CHANGES.length()) : extracted[0];
 
         long generation = runtime.permissionGeneration(session);
@@ -298,9 +297,7 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         Disposable disposable;
         try {
             SessionOutbox outbox = runtime.outbox(session);
-            Flux<CDCEvent> changes = Flux.merge(sinkKeys(delivery, tableName).stream()
-                    .map(key -> documents ? subscriptionService.subscribeDocuments(tenantId, key)
-                            : subscriptionService.subscribe(tenantId, key)).toList());
+            Flux<CDCEvent> changes = changesOf(documents, tenantId, sinkKeys(delivery, tableName));
             disposable = runtime.counted(session,
                     changes.subscribe(event -> outbox.submit(() -> forward(session, id, fieldName, delivery, event))));
         } catch (RuntimeException failure) {
@@ -314,6 +311,18 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         if (sessionSubscriptions.get(session.getId()) != sessionSubs) {
             disposable.dispose();
         }
+    }
+
+    private boolean documentProject(WsSession session) {
+        return accessPlans != null
+                && accessPlans.documentProject((String) session.getAttributes().get(SESSION_PROJECT_KEY));
+    }
+
+    /** The changes of every key, from the document sinks for a document project and the row sinks otherwise. */
+    private Flux<CDCEvent> changesOf(boolean documents, String tenantId, List<String> keys) {
+        return Flux.merge(keys.stream()
+                .map(key -> documents ? subscriptionService.subscribeDocuments(tenantId, key)
+                        : subscriptionService.subscribe(tenantId, key)).toList());
     }
 
     /**

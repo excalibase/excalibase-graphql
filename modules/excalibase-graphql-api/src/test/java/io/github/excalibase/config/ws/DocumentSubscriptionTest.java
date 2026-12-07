@@ -125,7 +125,7 @@ class DocumentSubscriptionTest {
 
     private static CDCEvent insert(String owner) {
         return new CDCEvent("INSERT", "app", "orderItems", "{\"_id\":{\"$oid\":\"65a000000000000000000001\"},\"owner\":\""
-                + owner + "\",\"secret\":\"s3cret\"}", 1_767_225_600_000L, CDCEvent.DOCUMENT);
+                + owner + "\",\"secret\":\"s3cret\"}", 1_767_225_600_000L, CDCEvent.DOCUMENT_KIND);
     }
 
     @Test
