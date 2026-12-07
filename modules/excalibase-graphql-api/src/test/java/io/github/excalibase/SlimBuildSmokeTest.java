@@ -1,5 +1,6 @@
 package io.github.excalibase;
 
+import io.github.excalibase.support.FreePort;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,7 +13,6 @@ import java.io.IOException;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.Statement;
-import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -158,7 +158,7 @@ class SlimBuildSmokeTest {
         }
 
         static EngineProcess start(Map<String, String> settings) throws IOException {
-            int port = freePort();
+            int port = FreePort.find();
             List<String> line = new ArrayList<>();
             if (command.endsWith(".jar")) {
                 line.addAll(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(), "-Xmx512m", "-jar"));
@@ -168,7 +168,7 @@ class SlimBuildSmokeTest {
             ProcessBuilder builder = new ProcessBuilder(line).redirectErrorStream(true).redirectOutput(logFile.toFile());
             builder.environment().putAll(settings);
             builder.environment().put("SERVER_PORT", String.valueOf(port));
-            builder.environment().put("MANAGEMENT_SERVER_PORT", String.valueOf(freePort()));
+            builder.environment().put("MANAGEMENT_SERVER_PORT", String.valueOf(FreePort.find()));
             return new EngineProcess(builder.start(), logFile, port);
         }
 
@@ -218,12 +218,6 @@ class SlimBuildSmokeTest {
         public void close() throws IOException {
             process.destroyForcibly();
             Files.deleteIfExists(logFile);
-        }
-
-        private static int freePort() throws IOException {
-            try (ServerSocket socket = new ServerSocket(0)) {
-                return socket.getLocalPort();
-            }
         }
     }
 }
