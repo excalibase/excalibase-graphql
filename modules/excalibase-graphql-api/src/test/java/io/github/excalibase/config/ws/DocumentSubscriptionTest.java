@@ -131,7 +131,7 @@ class DocumentSubscriptionTest {
     @Test
     void theFieldNamesTheCollectionAsDeclaredNeverItsSnakeCase() throws Exception {
         AccessPlans plans = mock(AccessPlans.class);
-        when(plans.documentMode()).thenReturn(true);
+        when(plans.documentProject(PROJECT)).thenReturn(true);
 
         subscribed(plans, PROJECT);
 

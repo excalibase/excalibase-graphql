@@ -171,7 +171,7 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
             return;
         }
 
-        String resource = resource(schema, collection);
+        String resource = resource(session, schema, collection);
 
         Map<String, Disposable> sessionSubs = sessionSubscriptions.get(session.getId());
         if (sessionSubs == null) {
@@ -206,11 +206,11 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
     }
 
     /** A document database has no default schema: a bare collection is the served database's own. */
-    private String resource(String schema, String collection) {
+    private String resource(WsSession session, String schema, String collection) {
         if (schema != null) {
             return schema + "." + collection;
         }
-        return accessPlans != null && accessPlans.documentMode() ? collection : "public." + collection;
+        return documentProject(session) ? collection : "public." + collection;
     }
 
     private boolean unauthenticated(WsSession session, String id) {
@@ -253,7 +253,7 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
         try {
             SessionOutbox outbox = runtime.outbox(session);
             // a document collection is published under database.collection, whatever form the client named it in
-            String sinkKey = documentSink(delivery) ? delivery.access().table() : resource;
+            String sinkKey = documentSink(session, delivery) ? delivery.access().table() : resource;
             return runtime.counted(session, subscriptionService.subscribe(tenantId, sinkKey)
                     .subscribe(event -> outbox.submit(() -> dispatchEvent(session, id, filter, delivery, event))));
         } catch (RuntimeException failure) {
@@ -262,8 +262,13 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
         }
     }
 
-    private boolean documentSink(RealtimeGate.Delivery delivery) {
-        return accessPlans != null && accessPlans.documentMode() && delivery.access() != null;
+    private boolean documentSink(WsSession session, RealtimeGate.Delivery delivery) {
+        return documentProject(session) && delivery.access() != null;
+    }
+
+    private boolean documentProject(WsSession session) {
+        return accessPlans != null
+                && accessPlans.documentProject((String) session.getAttributes().get(GraphQLWebSocketHandler.SESSION_PROJECT_KEY));
     }
 
     private void handleComplete(WsSession session, Map<String, Object> msg) {

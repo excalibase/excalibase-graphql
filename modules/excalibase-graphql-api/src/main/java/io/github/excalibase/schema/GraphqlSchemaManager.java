@@ -14,6 +14,7 @@ import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.permissions.compile.PermissionDialect;
 import io.github.excalibase.permissions.PermissionProvider;
 import io.github.excalibase.document.DocumentEngines;
+import io.github.excalibase.document.TenantDocumentGateway;
 import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
@@ -82,6 +83,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     private final PermissionProvider permissionProvider;
     private final boolean jwtEnabled;
     private DocumentEngines documents;
+    private TenantDocumentGateway tenantDocuments;
 
     /**
      * One role's engine on one project.
@@ -223,6 +225,24 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     @Inject
     public void serveDocuments(@Nullable DocumentEngines engines) {
         this.documents = engines;
+    }
+
+    /** Set when the engine is multi-tenant: a project whose record names a document database is judged by its own engine. */
+    @Inject
+    public void serveTenantDocuments(@Nullable TenantDocumentGateway gateway) {
+        this.tenantDocuments = gateway;
+    }
+
+    @Override
+    public boolean documentProject(String projectId) {
+        if (documentMode()) {
+            return true;
+        }
+        try {
+            return documentEngineOf(null, projectId) != null;
+        } catch (RuntimeException _) {
+            return false; // the subscription itself is then refused, in its own words
+        }
     }
 
     /** True when the configured database is a document database: it has no SQL schema, plan or compiler. */
@@ -503,7 +523,10 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         if (documentMode()) {
             return documentRealtime(projectId, principal, subscriptionKey);
         }
-        refuseDocumentProject(orgSlug, projectId, "Realtime");
+        String documentEngine = documentEngineOf(orgSlug, projectId);
+        if (documentEngine != null) {
+            return tenantDocumentRealtime(projectId, principal, subscriptionKey, documentEngine);
+        }
         EngineState state = resolveEngineState(orgSlug, projectId, principal);
         if (state == null) {
             return Optional.empty();
@@ -536,11 +559,29 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         } catch (UnknownProjectException _) {
             return Optional.empty();
         }
-        String databasePrefix = served + ".";
-        String collection = subscriptionKey != null && subscriptionKey.startsWith(databasePrefix)
+        return documents.changes(projectId, collectionOf(served, subscriptionKey), principal).map(GraphqlSchemaManager::access);
+    }
+
+    /** A project of a multi-tenant engine whose record names a document database: its own engine and its own database. */
+    private Optional<RealtimeAccess> tenantDocumentRealtime(String projectId, Principal principal,
+                                                            String subscriptionKey, String engine) {
+        if (tenantDocuments == null || !DOCUMENTDB.equalsIgnoreCase(engine)) {
+            throw new SurfaceNotServedException("Realtime is not served for " + engine + NOT_SERVED_SUFFIX);
+        }
+        String served = tenantDocuments.database(projectId);
+        return tenantDocuments.changes(projectId, collectionOf(served, subscriptionKey), principal)
+                .map(GraphqlSchemaManager::access);
+    }
+
+    private static String collectionOf(String database, String subscriptionKey) {
+        String databasePrefix = database + ".";
+        return subscriptionKey != null && subscriptionKey.startsWith(databasePrefix)
                 ? subscriptionKey.substring(databasePrefix.length()) : subscriptionKey;
-        return documents.changes(projectId, collection, principal).map(changes -> new RealtimeAccess(changes.sinkKey(),
-                changes.filter(), NO_PROBES, new SchemaInfo(), changes.permissionsVersion()));
+    }
+
+    private static RealtimeAccess access(DocumentEngines.Changes changes) {
+        return new RealtimeAccess(changes.sinkKey(), changes.filter(), NO_PROBES, new SchemaInfo(),
+                changes.permissionsVersion());
     }
 
     private static Map<String, String> sessionVariables(Principal principal, String projectId) {
