@@ -59,7 +59,16 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
                 select:
                   filter: {}
                   columns: "*"
+              - table: public.orders
+                role: owner
+                select:
+                  filter: {"owner": {"_eq": "X-Excalibase-User-Id"}}
+                  columns: ["id", "owner"]
             """;
+    private static final String OWNER = "owner";
+    private static final String AUTHORIZATION = "Authorization";
+    private static final String ANN = "ann";
+    private static final String BOB = "bob";
     private static final String VIEW_AS_USER = "X-Excalibase-View-As-User";
     private static final String DRAFT_KEY = "draftRules";
     private static final String OWN_ROWS = "{ publicOrders { id owner } }";
@@ -183,7 +192,7 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
     @DisplayName("claims and session headers a client sends are not applied")
     void clientClaimsIgnored() {
         HttpAnswer answer = run(COLUMNS, VIEW_AS, USER, "X-Excalibase-User-Id", "1", "X-Excalibase-Role", SERVICE,
-                "Authorization", "Bearer eyJhbGciOiJub25lIn0.eyJyb2xlIjoic2VydmljZSJ9.");
+                AUTHORIZATION, "Bearer eyJhbGciOiJub25lIn0.eyJyb2xlIjoic2VydmljZSJ9.");
 
         assertThat(answer.body()).doesNotContain(ANN_NOTE);
         assertThat(run(NOTES, VIEW_AS, USER, "X-Excalibase-Role", SERVICE).body()).doesNotContain(ANN_NOTE);
@@ -241,8 +250,74 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
         HttpAnswer answer = admin.get(ROLES, HEADER, SECRET);
 
         assertThat(answer.status()).isEqualTo(200);
-        assertThat(answer.json().path("roles").findValuesAsText("name")).containsExactlyInAnyOrder("anon", CLERK, USER);
+        assertThat(answer.json().path("roles").findValuesAsText("name")).containsExactlyInAnyOrder("anon", CLERK, OWNER, USER);
         assertThat(answer.body()).doesNotContain("service\"");
+    }
+
+    // --- viewing as a role and a user, on the rules the engine serves ---
+
+    @Test
+    @DisplayName("view as a role with a user id: an own-rows rule returns only that user's rows")
+    void viewAsUserSeesOwnRows() {
+        HttpAnswer ann = run(OWN_ROWS, VIEW_AS, OWNER, VIEW_AS_USER, ANN);
+        HttpAnswer bob = run(OWN_ROWS, VIEW_AS, OWNER, VIEW_AS_USER, BOB);
+
+        assertThat(ann.status()).isEqualTo(200);
+        assertThat(ann.body()).contains(ANN).doesNotContain(BOB).doesNotContain("errors");
+        assertThat(bob.body()).contains(BOB).doesNotContain(ANN).doesNotContain("errors");
+    }
+
+    @Test
+    @DisplayName("view as a role without a user id: an own-rows rule fails with the missing session variable, and no row")
+    void viewAsWithoutUserNamesTheMissingVariable() {
+        HttpAnswer answer = run(OWN_ROWS, VIEW_AS, OWNER);
+
+        assertThat(answer.body()).contains("no session variable x-excalibase-user-id")
+                .doesNotContain("\"" + ANN + "\"").doesNotContain("\"" + BOB + "\"");
+    }
+
+    @Test
+    @DisplayName("a user id without a role is refused, so it never runs as service")
+    void userWithoutRoleRefused() {
+        HttpAnswer answer = run(NOTES, VIEW_AS_USER, ANN);
+
+        assertThat(answer.status()).isEqualTo(400);
+        assertThat(answer.body()).contains("view_as_user_needs_role").doesNotContain(ANN_NOTE);
+    }
+
+    @Test
+    @DisplayName("a write as a role and a user is refused, and the audit line names both")
+    void viewAsUserIsReadOnlyAndAudited() {
+        HttpAnswer refused = run(INSERT, VIEW_AS, OWNER, VIEW_AS_USER, ANN);
+
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(run(OWNERS).body()).doesNotContain("cy");
+        assertThat(String.join("\n", auditLines())).contains("admin_data_refused", "role=owner", "user=\"ann\"")
+                .doesNotContain("hush-value-77");
+    }
+
+    @Test
+    @DisplayName("an end user's token on the public port cannot pick the user id with the view-as headers")
+    void endUserTokenCannotSetTheUser() {
+        String token = AdminTestEngine.endUserToken(BOB, OWNER);
+
+        HttpAnswer answer = http.graphql("/" + PROJECT + "/graphql", OWN_ROWS, AUTHORIZATION, "Bearer " + token,
+                VIEW_AS, OWNER, VIEW_AS_USER, ANN);
+
+        assertThat(answer.status()).isEqualTo(200);
+        assertThat(answer.body()).contains(BOB).doesNotContain(ANN);
+    }
+
+    @Test
+    @DisplayName("an end user's token on the admin port is refused, user id or not")
+    void endUserTokenRefusedOnAdminPort() {
+        String token = AdminTestEngine.endUserToken(BOB, OWNER);
+
+        HttpAnswer answer = admin.graphql(DATA, OWN_ROWS, AUTHORIZATION, "Bearer " + token, VIEW_AS, OWNER,
+                VIEW_AS_USER, ANN);
+
+        assertThat(answer.status()).isEqualTo(401);
+        assertThat(answer.body()).doesNotContain(ANN);
     }
 
     // --- testing a draft as a role ---

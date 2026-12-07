@@ -41,8 +41,8 @@ import java.util.function.Supplier;
 /**
  * The API explorer's REST endpoint, on the admin port only. It reaches {@link RestApiController}, the controller a
  * public REST request reaches, as {@code service} or read-only as a role the permission document names; who the
- * caller is comes from {@link AdminCaller}, on the server, never from a client header. Every method but GET is refused
- * while viewing as a role. The path holds only this engine's project: nothing is forwarded to another address.
+ * caller is comes from {@link AdminCaller}, on the server, from the view-as role and user headers this port alone
+ * reads. Every method but GET is refused while viewing as a role. The path holds only this engine's project: nothing is forwarded to another address.
  */
 @Controller(value = "/_admin/v1/data/{projectId}/rest", port = "${excalibase.admin.port:10001}")
 @Requires(property = "excalibase.console.enabled", pattern = AdminSettings.ON_PATTERN)
@@ -158,7 +158,8 @@ public class AdminRestController {
         }
         Principal principal;
         try {
-            principal = caller.principalFor(projectId, viewAs);
+            principal = caller.principalFor(projectId, viewAs,
+                    request.getHeaders().get(AdminCaller.VIEW_AS_USER_HEADER), null);
         } catch (AdminCaller.ViewAsRefused refused) {
             return refused.response();
         } catch (PermissionsUnavailableException _) {
@@ -169,13 +170,14 @@ public class AdminRestController {
         }
         String address = AdminPortFilter.peer(request);
         List<String> fields = List.of(write);
+        String user = AdminCaller.userOf(principal);
         if (!principal.bypass()) {
-            AdminDataAudit.refused(address, projectId, principal.role(), fields);
+            AdminDataAudit.refused(address, projectId, principal.role(), user, fields);
             return AdminCaller.viewAsReadOnly();
         }
-        AdminDataAudit.write(address, projectId, principal.role(), fields);
+        AdminDataAudit.write(address, projectId, principal.role(), user, fields);
         HttpResponse<Object> answer = caller.servedAs(projectId, principal, request, run);
-        AdminDataAudit.outcome(address, projectId, principal.role(), fields,
+        AdminDataAudit.outcome(address, projectId, principal.role(), user, fields,
                 answer.getStatus().getCode() < HttpStatus.BAD_REQUEST.getCode());
         return answer;
     }

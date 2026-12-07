@@ -1,5 +1,7 @@
 package io.github.excalibase.admin;
 
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jwt.JWTClaimsSet;
 import io.github.excalibase.support.EngineClient;
 import io.github.excalibase.support.EngineProperties;
 
@@ -7,6 +9,8 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Date;
 import java.util.Map;
 
 /** The settings of an engine with the console on: a file metadata source, token settings of its own, three ports. */
@@ -69,6 +73,12 @@ final class AdminTestEngine {
         properties.put("app.auth.audience", AuthTokens.AUDIENCE);
         properties.put("app.auth.issuer", AuthTokens.ISSUER);
         return properties;
+    }
+
+    /** A token an end user of the project holds, signed with the engine's own legacy HMAC secret. */
+    static String endUserToken(String userId, String role) {
+        return AuthTokens.sign(new JWTClaimsSet.Builder().subject(userId).audience("excalibase:" + PROJECT).claim("role", role)
+                .expirationTime(Date.from(Instant.now().plusSeconds(300))), JWSAlgorithm.HS256, AuthTokens.SECRET);
     }
 
     static EngineClient on(int port) {

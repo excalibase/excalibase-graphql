@@ -13,6 +13,7 @@ const GRAPHQL = 'POST /data/my-app/graphql';
 interface Sent {
   query: string;
   viewAs: string | undefined;
+  viewAsUser: string | undefined;
 }
 
 /** A healthy engine whose data endpoint records what it was asked and answers with the rows. */
@@ -22,7 +23,11 @@ function withData(answer: (sent: Sent) => Reply = () => ({ body: { data: { publi
     'POST /parse': { body: { valid: true, tree: TREE } },
     'GET /data/my-app/roles': { body: { roles: [{ name: 'anon' }, { name: 'user' }] } },
     [GRAPHQL]: ({ body, headers }) => {
-      const entry = { query: (JSON.parse(body ?? '{}') as { query: string }).query, viewAs: headers['X-Excalibase-View-As'] };
+      const entry = {
+        query: (JSON.parse(body ?? '{}') as { query: string }).query,
+        viewAs: headers['X-Excalibase-View-As'],
+        viewAsUser: headers['X-Excalibase-View-As-User'],
+      };
       sent.push(entry);
       return answer(entry);
     },
@@ -105,6 +110,44 @@ describe('viewing as a role', () => {
     expect(screen.queryByRole('button', { name: 'Add row' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Edit row/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Delete row/ })).toBeNull();
+  });
+
+  it('offers no user id as service: a user id only goes with a role', async () => {
+    const { routes } = withData();
+    await openConsole('#/data/public.orders', routes);
+    await screen.findByRole('table', { name: 'Rows of orders' });
+
+    expect(screen.queryByLabelText('User id')).toBeNull();
+  });
+
+  it('sends the user id typed with the role, so a rule on the signed-in user shows that user\'s rows', async () => {
+    const { routes, sent } = withData();
+    const { user } = await openConsole('#/data/public.orders', routes);
+    await screen.findByRole('table', { name: 'Rows of orders' });
+
+    await user.selectOptions(screen.getByLabelText('View as'), 'user');
+    await waitFor(() => expect(sent.at(-1)?.viewAs).toBe('user'));
+    expect(sent.at(-1)?.viewAsUser).toBeUndefined();
+    await user.type(screen.getByLabelText('User id'), '  u-7 {Enter}');
+
+    await waitFor(() => expect(sent.at(-1)?.viewAsUser).toBe('u-7'));
+    expect(sent.at(-1)?.viewAs).toBe('user');
+    expect(screen.getByRole('status')).toHaveTextContent('Viewing as user with user id u-7');
+  });
+
+  it('sends no user id once the field is cleared', async () => {
+    const { routes, sent } = withData();
+    const { user } = await openConsole('#/data/public.orders', routes);
+    await screen.findByRole('table', { name: 'Rows of orders' });
+    await user.selectOptions(screen.getByLabelText('View as'), 'user');
+    await user.type(screen.getByLabelText('User id'), 'u-7{Enter}');
+    await waitFor(() => expect(sent.at(-1)?.viewAsUser).toBe('u-7'));
+
+    await user.clear(screen.getByLabelText('User id'));
+    await user.tab();
+
+    await waitFor(() => expect(sent.at(-1)?.viewAsUser).toBeUndefined());
+    expect(sent.at(-1)?.viewAs).toBe('user');
   });
 
   it('says a role that cannot read the table sees nothing, without asking the engine', async () => {

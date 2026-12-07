@@ -12,9 +12,8 @@ import { FilterBar } from './data/FilterBar';
 import { RowDialog } from './data/RowDialog';
 import { DeleteDialog } from './data/DeleteDialog';
 import { RowsArea } from './data/RowsArea';
-import { ViewAsSelect } from './data/ViewAsSelect';
+import { SERVICE, ViewAsSelect, viewingAs } from './data/ViewAsSelect';
 import { useRowWrites } from './data/useRowWrites';
-import { SERVICE } from './data/ViewAsSelect';
 
 const PAGE_SIZE = 25;
 
@@ -43,6 +42,7 @@ function DataBrowser({ projectId, table }: BrowserProps) {
   const workbench = useDocument();
   const roles = useRequest(() => getDataRoles(projectId), [projectId]);
   const [viewAs, setViewAs] = useState(SERVICE);
+  const [userId, setUserId] = useState('');
   const [filter, setFilter] = useState<Filter | null>(null);
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<Editing>(null);
@@ -53,7 +53,10 @@ function DataBrowser({ projectId, table }: BrowserProps) {
     () => (columns ? selectQuery(table, columns, filter ? [filter] : [], { limit: PAGE_SIZE, offset }) : null),
     [table, columns?.join(','), filter, offset], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const rows = useRequest(() => (query ? runData(projectId, query, viewAs || undefined) : Promise.resolve(null)), [projectId, query, viewAs]);
+  const rows = useRequest(
+    () => (query ? runData(projectId, query, viewAs || undefined, {}, { userId }) : Promise.resolve(null)),
+    [projectId, query, viewAs, userId],
+  );
   const writes = useRowWrites(projectId, table, columns ?? [], () => {
     setEditing(null);
     rows.reload();
@@ -75,6 +78,11 @@ function DataBrowser({ projectId, table }: BrowserProps) {
     setEditing(null);
   }
 
+  function changeUserId(next: string) {
+    setUserId(next);
+    setOffset(0);
+  }
+
   function apply(next: Filter | null) {
     try {
       if (next) {
@@ -91,14 +99,14 @@ function DataBrowser({ projectId, table }: BrowserProps) {
   return (
     <>
       <PageHeader trail={['Data', table.name]}>
-        <ViewAsSelect roles={roles.data?.roles ?? []} value={viewAs} onChange={changeViewAs} />
+        <ViewAsSelect roles={roles.data?.roles ?? []} value={viewAs} onChange={changeViewAs} userId={userId} onUserIdChange={changeUserId} />
       </PageHeader>
       <div className="content">
         <h1>Data</h1>
         <h2>{table.name}</h2>
         {readOnly ? (
           <p role="status" className="notice warn">
-            Viewing as {viewAs}. Read only: you see what this role sees, and nothing here can be changed.
+            {viewingAs(viewAs, userId)} Read only: you see what this role sees, and nothing here can be changed.
           </p>
         ) : null}
         <FilterBar key={keyOf(table)} table={table} applied={filter} onApply={apply} />

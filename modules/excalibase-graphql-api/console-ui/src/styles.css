@@ -133,6 +133,8 @@ code, .mono { font-family: var(--mono); font-size: 13px; }
 .crumbs { display: flex; align-items: center; gap: 8px; color: var(--text-2); }
 .crumbs strong { color: var(--text); font-weight: 600; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.view-as-user { display: flex; align-items: center; gap: 8px; }
+.view-as-user .input { width: 12em; }
 .content { padding: 24px; display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .split { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 .split > .grow { flex: 1 1 520px; min-width: 0; }

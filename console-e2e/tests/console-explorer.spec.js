@@ -94,8 +94,52 @@ test("the REST tab lists the engine's document, tries a request as service, and 
   expect(await titlesAsService(request)).not.toContain("planted-over-rest");
 });
 
+// The example's user role reads its own todos only: alice has "write the rules", bob "read the rules".
+const ALICE = "write the rules";
+const BOB = "read the rules";
+
+test("the data browser as a role and a user id shows only that user's rows; with no id, the engine says which variable is missing", async ({ page }) => {
+  await watchViolations(page);
+  await signIn(page, "#/data/public.todos");
+  await expect(page.getByRole("table", { name: "Rows of todos" })).toBeVisible();
+
+  await page.getByLabel("View as").selectOption("user");
+  await expect(page.getByRole("alert")).toContainText("no session variable x-excalibase-user-id");
+  await page.getByLabel("User id").fill("alice");
+  await page.getByLabel("User id").press("Enter");
+
+  await expect(page.getByRole("status")).toContainText("Viewing as user with user id alice");
+  await expect(page.getByRole("cell", { name: ALICE })).toBeVisible();
+  await expect(page.getByRole("cell", { name: BOB })).toHaveCount(0);
+  expect(await page.evaluate(() => window.__violations)).toEqual([]);
+});
+
+test("the REST and GraphQL tabs run as the role and the user id typed", async ({ page }) => {
+  await signIn(page, "#/explorer/rest");
+  const operations = page.getByRole("list", { name: "REST operations" });
+  await expect(operations.getByText("List todos")).toBeVisible();
+  await page.getByLabel("View as").selectOption("user");
+  await page.getByLabel("User id").fill("alice");
+  await page.getByLabel("User id").press("Enter");
+  await expect(page.getByRole("status")).toContainText("with user id alice");
+
+  const list = operations.getByRole("listitem").filter({ hasText: "List todos" });
+  await list.getByLabel("select").fill("title");
+  await list.getByRole("button", { name: "Send" }).click();
+  await expect(list.getByText("200", { exact: true })).toBeVisible();
+  await expect(list).toContainText(ALICE);
+  await expect(list).not.toContainText(BOB);
+
+  await page.getByRole("link", { name: "GraphQL" }).click();
+  await expect(page.locator(".graphiql-container")).toBeVisible();
+  await typeQuery(page, "{ publicTodos { title } }");
+  await page.getByRole("button", { name: /Execute query/ }).click();
+  await expect(page.locator(".graphiql-response")).toContainText(ALICE);
+  await expect(page.locator(".graphiql-response")).not.toContainText(BOB);
+});
+
 test("the explorer needs the secret, and on the public port the view-as header grants nothing", async ({ request }) => {
-  const asRole = { "X-Excalibase-View-As": "user" };
+  const asRole = { "X-Excalibase-View-As": "user", "X-Excalibase-View-As-User": "alice" };
   const publicPort = `http://localhost:${ports.next.port}`;
   expect((await request.post(TODOS, { headers: asRole, data: { query: "{ publicTodos { id } }" } })).status()).toBe(401);
   expect((await request.get(ADMIN + "/data/my-app/rest/todos", { headers: asRole })).status()).toBe(401);

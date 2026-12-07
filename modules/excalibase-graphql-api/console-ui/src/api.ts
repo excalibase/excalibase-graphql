@@ -273,17 +273,26 @@ export interface GraphqlExtra {
 }
 
 const VIEW_AS = 'X-Excalibase-View-As';
+const VIEW_AS_USER = 'X-Excalibase-View-As-User';
 
-function viewAsHeaders(viewAs: string | undefined, base: Record<string, string>): Record<string, string> {
-  return viewAs ? { ...base, [VIEW_AS]: viewAs } : base;
+/** The role, and the user id a rule's signed-in user stands for; a user id goes only with a role, and only when given. */
+function viewAsHeaders(viewAs: string | undefined, base: Record<string, string>, userId?: string): Record<string, string> {
+  if (!viewAs) {
+    return base;
+  }
+  const user = userId?.trim();
+  return user ? { ...base, [VIEW_AS]: viewAs, [VIEW_AS_USER]: user } : { ...base, [VIEW_AS]: viewAs };
 }
 
 const hasErrors = (body: unknown): body is { errors: GraphqlError[] } => Array.isArray((body as { errors?: unknown } | null)?.errors);
 
-/** A read run against permissions text that is not saved: the engine reads the text itself, as it would a save, and serves the role it describes. */
-export interface DraftRun {
-  rules: string;
-  userId: string;
+/**
+ * Who a read runs as besides the role: the user id a rule's signed-in user stands for, and permissions text that is
+ * not saved, which the engine reads itself, as it would a save, to serve the role it describes.
+ */
+export interface ViewAsExtra {
+  userId?: string;
+  rules?: string;
 }
 
 /**
@@ -295,13 +304,10 @@ export async function runData(
   query: string,
   viewAs?: string,
   extra: GraphqlExtra = {},
-  draft?: DraftRun,
+  as: ViewAsExtra = {},
 ): Promise<GraphqlReply> {
-  const headers = viewAsHeaders(viewAs, { 'Content-Type': 'application/json' });
-  if (draft) {
-    headers['X-Excalibase-View-As-User'] = draft.userId;
-  }
-  const body = draft ? { query, ...extra, draftRules: draft.rules } : { query, ...extra };
+  const headers = viewAsHeaders(viewAs, { 'Content-Type': 'application/json' }, as.userId);
+  const body = as.rules === undefined ? { query, ...extra } : { query, ...extra, draftRules: as.rules };
   try {
     return await call<GraphqlReply>('POST', `/data/${encodeURIComponent(projectId)}/graphql`, JSON.stringify(body), headers);
   } catch (failure) {
@@ -327,13 +333,13 @@ export interface RestRequest {
 }
 
 /** The engine's OpenAPI document for what the viewer may reach: as service, or as the role the viewer picked. */
-export async function getRestSpec(projectId: string, viewAs?: string): Promise<unknown> {
-  return call('GET', `/data/${encodeURIComponent(projectId)}/rest`, undefined, viewAsHeaders(viewAs, { Accept: 'application/openapi+json' }));
+export async function getRestSpec(projectId: string, viewAs?: string, userId?: string): Promise<unknown> {
+  return call('GET', `/data/${encodeURIComponent(projectId)}/rest`, undefined, viewAsHeaders(viewAs, { Accept: 'application/openapi+json' }, userId));
 }
 
-/** Runs one REST request on the admin port's endpoint. The engine picks the caller from `viewAs` alone. */
-export async function runRest(projectId: string, request: RestRequest, viewAs?: string): Promise<RestReply> {
-  const headers = viewAsHeaders(viewAs, { Accept: 'application/json' });
+/** Runs one REST request on the admin port's endpoint. The engine picks the caller from `viewAs` and `userId` alone. */
+export async function runRest(projectId: string, request: RestRequest, viewAs?: string, userId?: string): Promise<RestReply> {
+  const headers = viewAsHeaders(viewAs, { Accept: 'application/json' }, userId);
   if (request.body !== undefined) {
     headers['Content-Type'] = 'application/json';
   }

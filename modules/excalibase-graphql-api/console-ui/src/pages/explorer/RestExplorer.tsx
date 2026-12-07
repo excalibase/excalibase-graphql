@@ -7,11 +7,12 @@ import { OperationCard } from './OperationCard';
 interface Props {
   projectId: string;
   viewAs: string;
+  userId: string;
 }
 
 /** The REST calls of this project, read from the engine's own OpenAPI document for the role being viewed. */
-export function RestExplorer({ projectId, viewAs }: Props) {
-  const spec = useRequest(() => getRestSpec(projectId, viewAs || undefined), [projectId, viewAs]);
+export function RestExplorer({ projectId, viewAs, userId }: Props) {
+  const spec = useRequest(() => getRestSpec(projectId, viewAs || undefined, userId), [projectId, viewAs, userId]);
   if (spec.status === 'loading' && !spec.data) {
     return <Loading label="Loading the REST document" />;
   }
@@ -25,7 +26,7 @@ export function RestExplorer({ projectId, viewAs }: Props) {
   return (
     <ul className="operations" aria-label="REST operations">
       {operations.map((operation) => (
-        <OperationCard key={`${operation.method} ${operation.path}`} projectId={projectId} viewAs={viewAs} operation={operation} />
+        <OperationCard key={`${operation.method} ${operation.path}`} projectId={projectId} viewAs={viewAs} userId={userId} operation={operation} />
       ))}
     </ul>
   );
