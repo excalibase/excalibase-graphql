@@ -48,7 +48,7 @@ final class AdminCaller {
     private final DatabaseIds databaseIds;
     /** Names the user id a rule's {@code $user} stands for in a view as a role; never taken from a token or a session header. */
     static final String VIEW_AS_USER_HEADER = "X-Excalibase-View-As-User";
-    private static final Pattern USER_ID = Pattern.compile("^[^\\p{Cntrl}]{1,128}$");
+    private static final Pattern USER_ID = Pattern.compile("^(?![\\s\\p{Z}])[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]{1,128}(?<![\\s\\p{Z}])$");
 
     AdminCaller(AccessPlans accessPlans, KnownProjects knownProjects, JwtEnabledSetting jwt, DatabaseIds databaseIds) {
         this.accessPlans = accessPlans;
@@ -85,6 +85,9 @@ final class AdminCaller {
      */
     Principal principalFor(String projectId, String viewAs, String userId, DocumentValidation.Draft draft) {
         if (viewAs == null || Principal.SERVICE.equals(viewAs)) {
+            if (userId != null && !userId.isBlank()) {
+                throw new ViewAsRefused(HttpStatus.BAD_REQUEST, "A user id goes with a role", "view_as_user_needs_role");
+            }
             return new Principal(Principal.SERVICE, true, null, Map.of());
         }
         if (!jwt.enabled()) {

@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * The trail of what the data browser wrote or tried to write: who (the admin secret's holder and the address
@@ -15,6 +16,7 @@ final class AdminDataAudit {
     private static final Logger log = LoggerFactory.getLogger(AdminDataAudit.class);
     private static final String ACTOR = "admin";
     private static final String OPERATION = "mutation";
+    private static final Pattern UNSAFE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
     private AdminDataAudit() {
     }
@@ -43,9 +45,9 @@ final class AdminDataAudit {
         }
     }
 
-    /** A value on one log line: a line break or a tab cannot start a second line. */
+    /** A value on one log line: a line break, a tab or an invisible format character cannot start or hide a line. */
     private static String clean(String value) {
-        return value == null ? "" : value.replaceAll("[\\r\\n\\t]", "_");
+        return value == null ? "" : UNSAFE.matcher(value).replaceAll("_");
     }
 
     /** The user id quoted, so a space or a quote in it cannot read as a field of its own; empty when there is none. */

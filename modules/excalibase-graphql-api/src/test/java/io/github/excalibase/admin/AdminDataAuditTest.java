@@ -73,4 +73,15 @@ class AdminDataAuditTest {
 
         assertThat(logs.events().getFirst().getFormattedMessage()).contains("role=service user= ");
     }
+
+    @Test
+    @DisplayName("a unicode line separator or a bidi override in a value is replaced too")
+    void unicodeSeparatorsAreStripped() {
+        String hostile = "x\u0085a\u2028b\u2029c\u202Ed";
+
+        AdminDataAudit.refused(hostile, hostile, hostile, hostile, List.of(hostile));
+
+        assertThat(logs.events().getFirst().getFormattedMessage())
+                .doesNotContain("\u0085", "\u2028", "\u2029", "\u202E");
+    }
 }

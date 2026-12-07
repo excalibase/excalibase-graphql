@@ -277,6 +277,15 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    @DisplayName("a user id without a role is refused, so it never runs as service")
+    void userWithoutRoleRefused() {
+        HttpAnswer answer = run(NOTES, VIEW_AS_USER, ANN);
+
+        assertThat(answer.status()).isEqualTo(400);
+        assertThat(answer.body()).contains("view_as_user_needs_role").doesNotContain(ANN_NOTE);
+    }
+
+    @Test
     @DisplayName("a write as a role and a user is refused, and the audit line names both")
     void viewAsUserIsReadOnlyAndAudited() {
         HttpAnswer refused = run(INSERT, VIEW_AS, OWNER, VIEW_AS_USER, ANN);
