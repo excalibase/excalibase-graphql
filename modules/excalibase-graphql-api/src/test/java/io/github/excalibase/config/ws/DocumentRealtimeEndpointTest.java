@@ -102,7 +102,7 @@ class DocumentRealtimeEndpointTest {
 
     private static CDCEvent insert(String owner) {
         return new CDCEvent("INSERT", "app", ORDERS, "{\"_id\":{\"$oid\":\"65a000000000000000000001\"},\"owner\":\""
-                + owner + "\",\"secret\":\"s3cret\"}", 1_767_225_600_000L);
+                + owner + "\",\"secret\":\"s3cret\"}", 1_767_225_600_000L, CDCEvent.DOCUMENT_KIND);
     }
 
     private List<String> delivered(Map<String, Object> subscribe) throws Exception {
@@ -131,7 +131,7 @@ class DocumentRealtimeEndpointTest {
     @Test
     void aCollectionUnderAnotherSchemaIsUnknown() throws Exception {
         List<String> sent = subscribed(Map.of("type", "subscribe", "id", "s1", "collection", ORDERS, "schema", "public"));
-        subscriptions.publish(PROJECT, new CDCEvent("INSERT", "public", ORDERS, "{\"owner\":\"alice\"}", 1L));
+        subscriptions.publish(PROJECT, new CDCEvent("INSERT", "public", ORDERS, "{\"owner\":\"alice\"}", 1L, CDCEvent.DOCUMENT_KIND));
 
         assertThat(sent).anyMatch(message -> message.contains("Unknown collection"))
                 .noneMatch(message -> message.contains("\"next\""));

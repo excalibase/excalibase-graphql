@@ -140,4 +140,40 @@ class SubscriptionServiceTest {
             d.dispose();
         }
     }
+
+    @Test
+    @DisplayName("a row change never reaches a document subscriber of the same database.collection, nor the other way round")
+    void rowsAndDocumentsOfTheSameNameStayApart() {
+        List<CDCEvent> documents = new ArrayList<>();
+        List<CDCEvent> rows = new ArrayList<>();
+        Disposable d = service.subscribeDocuments("proj", "app.orders").subscribe(documents::add);
+        Disposable r = service.subscribe("proj", "app.orders").subscribe(rows::add);
+        try {
+            service.publish("proj", new CDCEvent("INSERT", "app", "orders", "{\"from\":\"row\"}", 1L));
+            service.publish("proj", new CDCEvent("INSERT", "app", "orders", "{\"from\":\"document\"}", 2L, CDCEvent.DOCUMENT_KIND));
+            awaitTrue(() -> documents.size() == 1 && rows.size() == 1);
+
+            assertThat(documents).singleElement().extracting(CDCEvent::data).asString().contains("document");
+            assertThat(rows).singleElement().extracting(CDCEvent::data).asString().contains("row");
+        } finally {
+            d.dispose();
+            r.dispose();
+        }
+    }
+
+    @Test
+    @DisplayName("a document change of another tenant never reaches a document subscriber")
+    void documentsStayInTheirTenant() {
+        List<CDCEvent> received = new ArrayList<>();
+        Disposable d = service.subscribeDocuments("proj_b", "app.orders").subscribe(received::add);
+        try {
+            service.publish("proj_a", new CDCEvent("INSERT", "app", "orders", "{}", 1L, CDCEvent.DOCUMENT_KIND));
+            service.publish("proj_b", new CDCEvent("INSERT", "app", "orders", "{}", 2L, CDCEvent.DOCUMENT_KIND));
+            awaitTrue(() -> received.size() == 1);
+
+            assertThat(received).singleElement().extracting(CDCEvent::timestamp).isEqualTo(2L);
+        } finally {
+            d.dispose();
+        }
+    }
 }

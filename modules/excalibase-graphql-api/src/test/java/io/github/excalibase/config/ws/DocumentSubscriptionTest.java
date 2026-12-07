@@ -125,7 +125,7 @@ class DocumentSubscriptionTest {
 
     private static CDCEvent insert(String owner) {
         return new CDCEvent("INSERT", "app", "orderItems", "{\"_id\":{\"$oid\":\"65a000000000000000000001\"},\"owner\":\""
-                + owner + "\",\"secret\":\"s3cret\"}", 1_767_225_600_000L);
+                + owner + "\",\"secret\":\"s3cret\"}", 1_767_225_600_000L, CDCEvent.DOCUMENT_KIND);
     }
 
     @Test
@@ -158,6 +158,16 @@ class DocumentSubscriptionTest {
         assertThat(next).hasSize(1);
         assertThat(next.getFirst()).contains("\"owner\":\"alice\"").contains("65a000000000000000000001")
                 .doesNotContain("s3cret").doesNotContain("bob");
+    }
+
+    @Test
+    void aRowChangeOfATableNamedLikeTheCollectionIsNeverDelivered() throws Exception {
+        WsSession session = subscribed(manager, PROJECT);
+
+        subscriptions.publish(PROJECT, new CDCEvent("INSERT", "app", "orderItems",
+                "{\"_id\":{\"$oid\":\"65a000000000000000000002\"},\"owner\":\"alice\",\"from\":\"a-row\"}", 1L));
+
+        assertThat(sent(session)).noneMatch(message -> message.contains("\"next\""));
     }
 
     @Test

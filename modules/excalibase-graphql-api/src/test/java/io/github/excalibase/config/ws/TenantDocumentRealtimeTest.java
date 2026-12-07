@@ -140,6 +140,12 @@ class TenantDocumentRealtimeTest {
     }
 
     private static CDCEvent insert(String label) {
+        return new CDCEvent("INSERT", DATABASE, "orders", "{\"label\":\"" + label + "\"}", 1_767_225_600_000L,
+                CDCEvent.DOCUMENT_KIND);
+    }
+
+    /** A row change of a table whose schema and name are the database and collection a document subscriber follows. */
+    private static CDCEvent rowInsert(String label) {
         return new CDCEvent("INSERT", DATABASE, "orders", "{\"label\":\"" + label + "\"}", 1_767_225_600_000L);
     }
 
@@ -171,6 +177,17 @@ class TenantDocumentRealtimeTest {
         subscriptions.publish(null, insert("untenanted"));
 
         assertThat(next(b)).isEmpty();
+    }
+
+    @Test
+    void aRowChangeOfATableNamedLikeTheCollectionNeverReachesTheDocumentSubscriber() throws Exception {
+        RealtimeWebSocketHandler handler = handler(true);
+        List<String> a = subscribe(handler, PROJECT_A);
+
+        subscriptions.publish(PROJECT_A, rowInsert("a-row"));
+        subscriptions.publish(PROJECT_A, insert("a-document"));
+
+        assertThat(next(a)).hasSize(1).first().asString().contains("a-document").doesNotContain("a-row");
     }
 
     @Test
