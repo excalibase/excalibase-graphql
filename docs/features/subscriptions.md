@@ -139,6 +139,11 @@ The engine serves it with `app.database-type=documentdb`; there is no engine fla
 - A collection with a dot in its name (`fs.files`) cannot be subscribed to: a served collection's name must be
   letters, digits and underscore, starting with a letter, so such a collection cannot be declared. The watcher still
   publishes its changes, with the dot as `_` in the NATS subject, and the engine reads the tenant from either form.
+- **Rows and documents stay apart.** A project's row and document changes share its NATS subjects
+  (`cdc.<project>.<schema or database>.<table or collection>`), so the watcher marks each document change with
+  `"kind":"document"`. A document subscription receives only those, and a row subscription never does: a SQL table
+  named like a database and collection cannot reach a document subscriber. A watcher that predates the mark delivers no
+  document change at all, so the watcher must be at least the release that adds it.
 - `TRUNCATE` and dropping a collection deliver nothing, as on PostgreSQL and MySQL.
 - Cost: with FULL images, every update and delete writes the whole old document to the write-ahead log.
 

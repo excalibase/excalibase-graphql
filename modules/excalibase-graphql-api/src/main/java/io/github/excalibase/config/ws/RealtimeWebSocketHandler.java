@@ -21,6 +21,7 @@ import io.github.excalibase.config.ws.WsSession.CloseStatus;
 import io.github.excalibase.config.ws.WsSession.TextMessage;
 import jakarta.inject.Singleton;
 import reactor.core.Disposable;
+import reactor.core.publisher.Flux;
 
 import java.io.IOException;
 
@@ -253,8 +254,10 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
         try {
             SessionOutbox outbox = runtime.outbox(session);
             // a document collection is published under database.collection, whatever form the client named it in
-            String sinkKey = documentSink(session, delivery) ? delivery.access().table() : resource;
-            return runtime.counted(session, subscriptionService.subscribe(tenantId, sinkKey)
+            Flux<CDCEvent> changes = documentSink(session, delivery)
+                    ? subscriptionService.subscribeDocuments(tenantId, delivery.access().table())
+                    : subscriptionService.subscribe(tenantId, resource);
+            return runtime.counted(session, changes
                     .subscribe(event -> outbox.submit(() -> dispatchEvent(session, id, filter, delivery, event))));
         } catch (RuntimeException failure) {
             runtime.cancelReservation(session);

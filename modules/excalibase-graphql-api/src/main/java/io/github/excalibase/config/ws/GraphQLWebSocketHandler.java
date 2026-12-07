@@ -262,9 +262,9 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         }
         String fieldName = extracted[1];
         // a document collection is named as declared; a SQL table by the snake_case of its field
-        String tableName = accessPlans != null
-                && accessPlans.documentProject((String) session.getAttributes().get(SESSION_PROJECT_KEY))
-                ? fieldName.substring(0, fieldName.length() - CHANGES.length()) : extracted[0];
+        boolean documents = accessPlans != null
+                && accessPlans.documentProject((String) session.getAttributes().get(SESSION_PROJECT_KEY));
+        String tableName = documents ? fieldName.substring(0, fieldName.length() - CHANGES.length()) : extracted[0];
 
         long generation = runtime.permissionGeneration(session);
         RealtimeGate.Opening opening = RealtimeGate.open(accessPlans, session, tableName, natsEnabled);
@@ -299,7 +299,8 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         try {
             SessionOutbox outbox = runtime.outbox(session);
             Flux<CDCEvent> changes = Flux.merge(sinkKeys(delivery, tableName).stream()
-                    .map(key -> subscriptionService.subscribe(tenantId, key)).toList());
+                    .map(key -> documents ? subscriptionService.subscribeDocuments(tenantId, key)
+                            : subscriptionService.subscribe(tenantId, key)).toList());
             disposable = runtime.counted(session,
                     changes.subscribe(event -> outbox.submit(() -> forward(session, id, fieldName, delivery, event))));
         } catch (RuntimeException failure) {
