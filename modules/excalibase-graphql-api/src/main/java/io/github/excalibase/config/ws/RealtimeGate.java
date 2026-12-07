@@ -57,9 +57,12 @@ final class RealtimeGate {
             return access == null ? -1 : access.permissionsVersion();
         }
 
-        /** False for a change of another table than the one this subscription resolved to. */
+        /** False for a change of another table, or of the other kind (row or document), than this subscription follows. */
         boolean isFor(CDCEvent event) {
-            return access == null || access.table().equals(event.schema() + "." + event.table());
+            if (access == null) {
+                return !event.document();
+            }
+            return access.documents() == event.document() && access.table().equals(event.schema() + "." + event.table());
         }
 
         /** As {@link #render}, with values written the way a GraphQL query reads them. */

@@ -58,7 +58,7 @@ class PermissionChangeWiringTest {
         AccessPlans plans = mock(AccessPlans.class);
         when(plans.realtime(any(), any(), any(), any())).thenAnswer(call -> Optional.of(
                 new AccessPlans.RealtimeAccess("public.t1", mock(ChangeFilter.class), null,
-                        mock(SchemaInfo.class), version)));
+                        mock(SchemaInfo.class), version, false)));
         return plans;
     }
 

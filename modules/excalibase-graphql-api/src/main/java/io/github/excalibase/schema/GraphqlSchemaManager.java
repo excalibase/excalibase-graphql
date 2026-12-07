@@ -538,7 +538,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         Optional<RealtimeAccess> access = tableFor(state, subscriptionKey).filter(table -> !reservedSchemas.isReservedObject(table)).flatMap(table ->
                 state.plan().changes(table, sessionVariables(principal, projectId))
                         .map(filter -> new RealtimeAccess(table, filter, state.probes(), state.plan().view(),
-                                state.permissionsVersion())));
+                                state.permissionsVersion(), false)));
         // Asked only once the caller has a table they may follow, so a guess at a name costs the database nothing.
         access.ifPresent(granted -> changeStreamChecks.require(projectId, dialect, state.probes()));
         return access;
@@ -581,7 +581,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     private static RealtimeAccess access(DocumentEngines.Changes changes) {
         return new RealtimeAccess(changes.sinkKey(), changes.filter(), NO_PROBES, new SchemaInfo(),
-                changes.permissionsVersion());
+                changes.permissionsVersion(), true);
     }
 
     private static Map<String, String> sessionVariables(Principal principal, String projectId) {
