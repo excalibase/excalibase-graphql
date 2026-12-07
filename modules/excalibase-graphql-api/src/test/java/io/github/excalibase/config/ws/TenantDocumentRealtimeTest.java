@@ -58,6 +58,7 @@ class TenantDocumentRealtimeTest {
     private final SubscriptionService subscriptions = new SubscriptionService();
     private final DynamicDataSourceManager databases = mock(DynamicDataSourceManager.class);
     private final PermissionProvider permissions = mock(PermissionProvider.class);
+    private final java.util.concurrent.atomic.AtomicInteger builds = new java.util.concurrent.atomic.AtomicInteger();
     private final Map<String, AtomicLong> versions = new ConcurrentHashMap<>();
     private TenantDocumentGateway gateway;
     private GraphqlSchemaManager manager;
@@ -96,6 +97,7 @@ class TenantDocumentRealtimeTest {
                     new PermissionSet(project, versions.get(project).get(), List.of(), List.of(), List.of()));
         }
         gateway = TenantDocumentTestGateways.of(databases, permissions, (type, settings) -> {
+            builds.incrementAndGet();
             String project = String.valueOf(settings.get("username")).substring("engine_".length());
             return engineOf(project);
         });
@@ -202,5 +204,20 @@ class TenantDocumentRealtimeTest {
         subscriptions.publish(PROJECT_A, insert("x"));
 
         assertThat(a).anyMatch(message -> message.contains("realtime_unavailable")).noneMatch(message -> message.contains("\"next\""));
+    }
+
+    @Test
+    void theRealtimeAccessCarriesTheProjectsCurrentPermissionVersionAndABumpRebuildsIt() {
+        Principal user = new Principal("user", false, null, Map.of());
+        versions.get(PROJECT_A).set(7);
+        versions.get(PROJECT_B).set(41);
+
+        long a = manager.realtime(null, PROJECT_A, user, "orders").orElseThrow().permissionsVersion();
+        long b = manager.realtime(null, PROJECT_B, user, "orders").orElseThrow().permissionsVersion();
+        versions.get(PROJECT_A).set(8);
+        long aAfter = manager.realtime(null, PROJECT_A, user, "orders").orElseThrow().permissionsVersion();
+
+        assertThat(List.of(a, b, aAfter)).containsExactly(7L, 41L, 8L);
+        assertThat(builds.get()).isEqualTo(3);
     }
 }
