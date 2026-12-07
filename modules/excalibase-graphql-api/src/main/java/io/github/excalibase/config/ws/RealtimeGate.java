@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import io.github.excalibase.cdc.CDCEvent;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
@@ -62,7 +63,7 @@ final class RealtimeGate {
             if (access == null) {
                 return !event.document();
             }
-            return access.documents() == event.document() && access.table().equals(event.schema() + "." + event.table());
+            return access.documents() == event.document() && access.tableRef().equals(TableRef.of(event));
         }
 
         /** As {@link #render}, with values written the way a GraphQL query reads them. */

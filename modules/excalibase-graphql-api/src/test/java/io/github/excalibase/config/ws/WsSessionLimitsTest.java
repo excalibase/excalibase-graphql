@@ -3,6 +3,7 @@ package io.github.excalibase.config.ws;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.SubscriptionService;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.compiler.ParsedQueries;
 import io.github.excalibase.config.ws.WsSession.CloseStatus;
 import io.github.excalibase.config.ws.WsSession.TextMessage;
@@ -141,7 +142,7 @@ class WsSessionLimitsTest {
         java.util.concurrent.atomic.AtomicBoolean fail = new java.util.concurrent.atomic.AtomicBoolean(true);
         subscriptions = new SubscriptionService() {
             @Override
-            public Flux<CDCEvent> subscribe(String tenantId, String tableName) {
+            public Flux<CDCEvent> subscribe(String tenantId, TableRef tableName) {
                 if (fail.getAndSet(false)) {
                     throw new IllegalStateException("sink unavailable");
                 }
@@ -166,7 +167,7 @@ class WsSessionLimitsTest {
     private SubscriptionService closingMidSubscribe(AtomicReference<Runnable> midSubscribe) {
         return new SubscriptionService() {
             @Override
-            public Flux<CDCEvent> subscribe(String tenantId, String tableName) {
+            public Flux<CDCEvent> subscribe(String tenantId, TableRef tableName) {
                 Runnable hook = midSubscribe.getAndSet(null);
                 if (hook != null) {
                     hook.run();

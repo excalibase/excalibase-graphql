@@ -3,6 +3,7 @@ package io.github.excalibase.schema;
 import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.access.ProbeRunner;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.metadata.DocumentValidation;
 import io.github.excalibase.security.Principal;
 
@@ -67,5 +68,18 @@ public interface AccessPlans {
      * @param documents true when the subscription follows a collection's documents, false for a table's rows
      */
     record RealtimeAccess(String table, ChangeFilter filter, ProbeRunner probes, SchemaInfo view,
-                          long permissionsVersion, boolean documents) {}
+                          long permissionsVersion, boolean documents) {
+
+        /**
+         * The (schema, table) pair behind {@link #table}. The role's view knows each table's schema, which is how a
+         * dotted schema and a dotted table that join alike stay apart; with no schema on record the first dot splits.
+         */
+        public TableRef tableRef() {
+            String schema = view == null ? null : view.getTableSchema(table);
+            if (schema != null && table.startsWith(schema + ".")) {
+                return new TableRef(schema, table.substring(schema.length() + 1));
+            }
+            return TableRef.parse(table);
+        }
+    }
 }

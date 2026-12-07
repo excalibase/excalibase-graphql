@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.SubscriptionService;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
@@ -249,14 +250,19 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
         return false;
     }
 
+    /** A planned table is followed by its own pair; with no plan the client's name is all there is. */
+    private static TableRef rowSink(RealtimeGate.Delivery delivery, String resource) {
+        return delivery.access() != null ? delivery.access().tableRef() : TableRef.parse(resource);
+    }
+
     private Disposable startDelivery(WsSession session, String id, Map<String, Object> filter,
                                      RealtimeGate.Delivery delivery, String tenantId, String resource) {
         try {
             SessionOutbox outbox = runtime.outbox(session);
             // a document collection is published under database.collection, whatever form the client named it in
             Flux<CDCEvent> changes = documentSink(session, delivery)
-                    ? subscriptionService.subscribeDocuments(tenantId, delivery.access().table())
-                    : subscriptionService.subscribe(tenantId, resource);
+                    ? subscriptionService.subscribeDocuments(tenantId, delivery.access().tableRef())
+                    : subscriptionService.subscribe(tenantId, rowSink(delivery, resource));
             return runtime.counted(session, changes
                     .subscribe(event -> outbox.submit(() -> dispatchEvent(session, id, filter, delivery, event))));
         } catch (RuntimeException failure) {

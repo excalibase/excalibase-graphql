@@ -48,7 +48,7 @@ public class SubscriptionService {
      * Check if a (tenant, table) pair has active subscribers.
      */
     public boolean hasSubscribers(String tenantId, String tableName) {
-        AtomicInteger count = subscriberCounts.get(sinkKey(tenantId, ROWS, tableName));
+        AtomicInteger count = subscriberCounts.get(sinkKey(tenantId, ROWS, TableRef.parse(tableName)));
         return count != null && count.get() > 0;
     }
 
@@ -56,18 +56,33 @@ public class SubscriptionService {
      * Subscribe to the row changes of a (tenant, table) pair.
      */
     public Flux<CDCEvent> subscribe(String tenantId, String tableName) {
-        return subscribe(tenantId, ROWS, tableName);
+        return subscribe(tenantId, TableRef.parse(tableName));
+    }
+
+    /**
+     * Subscribe to the row changes of a (tenant, schema, table) triple; a name with dots in it stays its own.
+     */
+    public Flux<CDCEvent> subscribe(String tenantId, TableRef table) {
+        return subscribe(tenantId, ROWS, table);
     }
 
     /**
      * Subscribe to the document changes of a (tenant, database.collection) pair; a row change never reaches it.
      */
     public Flux<CDCEvent> subscribeDocuments(String tenantId, String collection) {
+        return subscribeDocuments(tenantId, TableRef.parse(collection));
+    }
+
+    /**
+     * Subscribe to the document changes of a (tenant, database, collection) triple.
+     */
+    public Flux<CDCEvent> subscribeDocuments(String tenantId, TableRef collection) {
         return subscribe(tenantId, DOCUMENTS, collection);
     }
 
-    private Flux<CDCEvent> subscribe(String tenantId, String kind, String tableName) {
-        String key = sinkKey(tenantId, kind, tableName);
+    private Flux<CDCEvent> subscribe(String tenantId, String kind, TableRef table) {
+        String tableName = table.schema() == null ? table.table() : table.schema() + "." + table.table();
+        String key = sinkKey(tenantId, kind, table);
         return getOrCreateSink(key).asFlux()
                 .doOnSubscribe(s -> {
                     int count = subscriberCounts
@@ -96,8 +111,7 @@ public class SubscriptionService {
         if (event.table() == null || reservedSchemas.isReserved(event.schema())) {
             return;
         }
-        String tableKey = (event.schema() != null ? event.schema() + "." : "") + event.table();
-        String key = sinkKey(tenantId, event.document() ? DOCUMENTS : ROWS, tableKey);
+        String key = sinkKey(tenantId, event.document() ? DOCUMENTS : ROWS, TableRef.of(event));
         Sinks.Many<CDCEvent> sink = tableSinks.get(key);
         if (sink != null) {
             Sinks.EmitResult result = sink.tryEmitNext(event);
@@ -113,8 +127,8 @@ public class SubscriptionService {
         }
     }
 
-    private static String sinkKey(String tenantId, String kind, String tableKey) {
-        return (tenantId != null ? tenantId : NULL_TENANT) + "|" + kind + "|" + tableKey;
+    private static String sinkKey(String tenantId, String kind, TableRef table) {
+        return (tenantId != null ? tenantId : NULL_TENANT) + "|" + kind + "|" + table.key();
     }
 
     private synchronized Sinks.Many<CDCEvent> getOrCreateSink(String key) {

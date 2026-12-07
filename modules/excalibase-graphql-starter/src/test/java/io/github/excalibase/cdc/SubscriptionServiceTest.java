@@ -176,4 +176,42 @@ class SubscriptionServiceTest {
             d.dispose();
         }
     }
+
+    @Test
+    @DisplayName("a dotted schema and a dotted table that read alike each get only their own changes")
+    void dottedNamesThatJoinAlike_neverShareASink() {
+        TableRef dottedSchema = new TableRef("a.b", "c");
+        TableRef dottedTable = new TableRef("a", "b.c");
+        List<CDCEvent> schemaSide = new ArrayList<>();
+        List<CDCEvent> tableSide = new ArrayList<>();
+        Disposable first = service.subscribe(null, dottedSchema).subscribe(schemaSide::add);
+        Disposable second = service.subscribe(null, dottedTable).subscribe(tableSide::add);
+        try {
+            service.publish(null, new CDCEvent("INSERT", "a.b", "c", "{\"id\":1}", 1L));
+            service.publish(null, new CDCEvent("INSERT", "a", "b.c", "{\"id\":2}", 2L));
+
+            awaitTrue(() -> schemaSide.size() == 1 && tableSide.size() == 1);
+            assertThat(schemaSide).extracting(CDCEvent::data).containsExactly("{\"id\":1}");
+            assertThat(tableSide).extracting(CDCEvent::data).containsExactly("{\"id\":2}");
+        } finally {
+            first.dispose();
+            second.dispose();
+        }
+    }
+
+    @Test
+    @DisplayName("a dotted document database and collection pair stay apart as well")
+    void dottedDocumentNames_neverShareASink() {
+        List<CDCEvent> received = new ArrayList<>();
+        Disposable disposable = service.subscribeDocuments(null, new TableRef("a.b", "c")).subscribe(received::add);
+        try {
+            service.publish(null, new CDCEvent("INSERT", "a", "b.c", "{}", 1L, CDCEvent.DOCUMENT_KIND));
+            service.publish(null, new CDCEvent("INSERT", "a.b", "c", "{\"id\":3}", 2L, CDCEvent.DOCUMENT_KIND));
+
+            awaitTrue(() -> !received.isEmpty());
+            assertThat(received).extracting(CDCEvent::data).containsExactly("{\"id\":3}");
+        } finally {
+            disposable.dispose();
+        }
+    }
 }
