@@ -15,6 +15,7 @@ import io.github.excalibase.security.KnownProjects;
 import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.service.VaultCredentials;
 import io.github.excalibase.spi.QueryEngine;
+import io.github.excalibase.rls.UserContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -23,6 +24,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -129,6 +131,21 @@ public final class TenantDocumentEngines implements AutoCloseable {
      * project is not looked up again, and an engine is built only while that record is still the project's own.
      */
     public QueryEngine engineFor(String projectId, TenantDatabase decided) {
+        return entryFor(projectId, decided).engine;
+    }
+
+    /**
+     * What {@code caller} may receive of the changes to {@code collection} of exactly {@code projectId}, from that
+     * project's engine: published under that project's own database name, never another project's.
+     */
+    public Optional<DocumentEngines.Changes> changes(String projectId, TenantDatabase decided, String collection,
+                                                     UserContext caller) {
+        Entry entry = entryFor(projectId, decided);
+        return entry.engine.changes(collection, caller).map(filter -> new DocumentEngines.Changes(
+                entry.database.document().database() + "." + collection, filter, entry.permissionsVersion));
+    }
+
+    private Entry entryFor(String projectId, TenantDatabase decided) {
         if (projectId == null || !KnownProjects.PROJECT_ID.matcher(projectId).matches()) {
             throw new UnknownProjectException(String.valueOf(projectId));
         }
@@ -137,11 +154,11 @@ public final class TenantDocumentEngines implements AutoCloseable {
             PermissionSet document = permissionsOf(projectId);
             Entry held = current.get(projectId);
             if (held != null && held.builtFrom(database, document)) {
-                return held.engine;
+                return held;
             }
             Entry made = buildUnderLock(projectId, database, document);
             if (made != null) {
-                return made.engine;
+                return made;
             }
             if (decided != null) {
                 break; // the decided record is fixed: building again from it can only be discarded again

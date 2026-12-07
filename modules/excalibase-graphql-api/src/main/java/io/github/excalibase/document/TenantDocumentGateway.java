@@ -31,6 +31,7 @@ import org.slf4j.LoggerFactory;
 import javax.net.ssl.SSLContext;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -137,6 +138,20 @@ public class TenantDocumentGateway implements DocumentGateway, AutoCloseable {
             throw new SurfaceNotServedException("Documents are not served for a " + database.engine().type() + " database");
         }
         return database.document().database();
+    }
+
+    /**
+     * What {@code principal} may receive of the changes to {@code collection} of this project, from its own engine.
+     * Realtime has a source only for DocumentDB (its tables, through the watcher).
+     *
+     * @throws SurfaceNotServedException the project is a SQL project, or its document engine has no change source
+     */
+    public Optional<DocumentEngines.Changes> changes(String project, String collection, Principal principal) {
+        TenantDatabase database = databaseOf(project);
+        if (!database.isDocument() || !"documentdb".equalsIgnoreCase(database.engine().type())) {
+            throw new SurfaceNotServedException("Realtime is not served for a " + database.engine().type() + " database");
+        }
+        return engines.changes(project, RequestDatabase.decided(project).orElse(null), collection, caller(principal, project));
     }
 
     @Override

@@ -54,6 +54,14 @@ public interface AccessPlans {
     }
 
     /**
+     * True when {@code projectId} is served as documents: the configured database is a document database, or in a
+     * multi-tenant engine this project's own record names one. Its subscription names its collection exactly as declared.
+     */
+    default boolean documentProject(String projectId) {
+        return documentMode();
+    }
+
+    /**
      * @param table the table key changes are judged against
      * @param view  the role's view of the schema, whose column types shape what is delivered
      */

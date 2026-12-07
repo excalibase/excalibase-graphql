@@ -262,7 +262,8 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         }
         String fieldName = extracted[1];
         // a document collection is named as declared; a SQL table by the snake_case of its field
-        String tableName = accessPlans != null && accessPlans.documentMode()
+        String tableName = accessPlans != null
+                && accessPlans.documentProject((String) session.getAttributes().get(SESSION_PROJECT_KEY))
                 ? fieldName.substring(0, fieldName.length() - CHANGES.length()) : extracted[0];
 
         long generation = runtime.permissionGeneration(session);
