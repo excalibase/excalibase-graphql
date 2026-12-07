@@ -23,12 +23,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import javax.sql.DataSource;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -58,7 +60,7 @@ class TenantDocumentRealtimeTest {
     private final SubscriptionService subscriptions = new SubscriptionService();
     private final DynamicDataSourceManager databases = mock(DynamicDataSourceManager.class);
     private final PermissionProvider permissions = mock(PermissionProvider.class);
-    private final java.util.concurrent.atomic.AtomicInteger builds = new java.util.concurrent.atomic.AtomicInteger();
+    private final AtomicInteger builds = new AtomicInteger();
     private final Map<String, AtomicLong> versions = new ConcurrentHashMap<>();
     private TenantDocumentGateway gateway;
     private GraphqlSchemaManager manager;
@@ -89,7 +91,7 @@ class TenantDocumentRealtimeTest {
         doReturn(document(PROJECT_B, DatabaseEngine.DOCUMENTDB)).when(databases).getDatabase(null, PROJECT_B);
         doReturn(document(MONGO_PROJECT, DatabaseEngine.MONGODB)).when(databases).getDatabase(null, MONGO_PROJECT);
         doReturn(new TenantDatabase(mock(DataSource.class), DatabaseEngine.POSTGRES)).when(databases).getDatabase(null, SQL_PROJECT);
-        when(databases.retireGrace()).thenReturn(java.time.Duration.ofMillis(20));
+        when(databases.retireGrace()).thenReturn(Duration.ofMillis(20));
         when(permissions.configured()).thenReturn(true);
         for (String project : List.of(PROJECT_A, PROJECT_B, MONGO_PROJECT)) {
             versions.put(project, new AtomicLong(1));
