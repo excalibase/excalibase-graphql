@@ -47,14 +47,14 @@ class AdminCallerViewAsUserTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"a\u0085b", "a b", "a b", "a‮b", "a​b", "tab\there"})
+    @ValueSource(strings = {"a\u0085b", "a\u2028b", "a\u2029b", "a\u202Eb", "a\u200Bb", "tab\there"})
     @DisplayName("a user id with a control, format or line separator character is refused")
     void invisibleCharactersRefused(String userId) {
         assertThat(refusalCode(ROLE, userId)).contains("invalid_user_id");
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {" ann", "ann ", " ann"})
+    @ValueSource(strings = {" ann", "ann ", "\u00A0ann"})
     @DisplayName("a user id with whitespace around it is refused, not trimmed")
     void surroundingWhitespaceRefused(String userId) {
         assertThat(refusalCode(ROLE, userId)).contains("invalid_user_id");
