@@ -33,12 +33,13 @@ interface Sent {
   path: string;
   body: string | undefined;
   viewAs: string | undefined;
+  viewAsUser?: string;
 }
 
 function withEngine(answers: Routes = {}): { routes: Routes; sent: Sent[] } {
   const sent: Sent[] = [];
   const record = (method: string, path: string, reply: Reply) => ({ body, headers }: { body: string | undefined; headers: Record<string, string> }) => {
-    sent.push({ method, path, body, viewAs: headers['X-Excalibase-View-As'] });
+    sent.push({ method, path, body, viewAs: headers['X-Excalibase-View-As'], viewAsUser: headers['X-Excalibase-View-As-User'] });
     return reply;
   };
   const routes = healthy({
@@ -48,7 +49,7 @@ function withEngine(answers: Routes = {}): { routes: Routes; sent: Sent[] } {
     'GET /data/my-app/rest/orders?select=id': record('GET', '/rest/orders?select=id', { body: [{ id: 1 }] }),
     'POST /data/my-app/rest/orders': record('POST', '/rest/orders', { status: 201, body: [] }),
     'POST /data/my-app/graphql': ({ body, headers }) => {
-      sent.push({ method: 'POST', path: '/graphql', body, viewAs: headers['X-Excalibase-View-As'] });
+      sent.push({ method: 'POST', path: '/graphql', body, viewAs: headers['X-Excalibase-View-As'], viewAsUser: headers['X-Excalibase-View-As-User'] });
       return { body: { data: { ok: true } } };
     },
     ...answers,
@@ -94,6 +95,21 @@ describe('the API explorer, GraphQL', () => {
     await fetcherOf()({ query: '{ ping }' });
 
     expect(sent.at(-1)?.viewAs).toBe('user');
+  });
+
+  it('runs as the role and the user id typed, and as the role alone when no id is given', async () => {
+    const { routes, sent } = withEngine();
+    const { user } = await openConsole('#/explorer', routes);
+    await screen.findByTestId('graphiql');
+
+    await user.selectOptions(await screen.findByLabelText('View as'), 'user');
+    await fetcherOf()({ query: '{ ping }' });
+    expect(sent.at(-1)).toMatchObject({ viewAs: 'user', viewAsUser: undefined });
+    await user.type(screen.getByLabelText('User id'), 'u-7{Enter}');
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('with user id u-7'));
+    await fetcherOf()({ query: '{ ping }' });
+
+    expect(sent.at(-1)).toMatchObject({ viewAs: 'user', viewAsUser: 'u-7' });
   });
 
   it('shows the engine refusal of a write under a role as a GraphQL error', async () => {
@@ -161,6 +177,22 @@ describe('the API explorer, REST', () => {
     expect(within(item).getByRole('button', { name: 'Send' })).toBeDisabled();
     expect(within(item).getByText(/read only/i)).toBeVisible();
     expect(within(screen.getByText('List orders').closest('li') as HTMLElement).getByRole('button', { name: 'Send' })).toBeEnabled();
+  });
+
+  it('reads the document and sends a try-it request as the role and the user id typed', async () => {
+    const { routes, sent } = withEngine();
+    const { user } = await openConsole('#/explorer/rest', routes);
+    await screen.findByText('List orders');
+
+    await user.selectOptions(screen.getByLabelText('View as'), 'user');
+    await user.type(screen.getByLabelText('User id'), 'u-7{Enter}');
+    await waitFor(() => expect(sent.filter((call) => call.path === '/rest').at(-1)).toMatchObject({ viewAs: 'user', viewAsUser: 'u-7' }));
+    const item = (await screen.findByText('List orders')).closest('li') as HTMLElement;
+    await user.type(within(item).getByLabelText('select'), 'id');
+    await user.click(within(item).getByRole('button', { name: 'Send' }));
+
+    await within(item).findByText('200');
+    expect(sent.at(-1)).toMatchObject({ path: '/rest/orders?select=id', viewAs: 'user', viewAsUser: 'u-7' });
   });
 
   it('refuses a path that is not a plain table or function name, without sending anything', async () => {

@@ -7,6 +7,7 @@ import { SERVICE } from '../data/ViewAsSelect';
 interface Props {
   projectId: string;
   viewAs: string;
+  userId: string;
   operation: Operation;
 }
 
@@ -22,7 +23,7 @@ function pretty(reply: RestReply): string {
 }
 
 /** One operation of the document with a try-it form. A write is not sent while viewing as a role; the engine refuses it too. */
-export function OperationCard({ projectId, viewAs, operation }: Props) {
+export function OperationCard({ projectId, viewAs, userId, operation }: Props) {
   const id = useId();
   const { expired } = useSession();
   const [values, setValues] = useState<Record<string, string>>({});
@@ -46,7 +47,7 @@ export function OperationCard({ projectId, viewAs, operation }: Props) {
     }
     setBusy(true);
     try {
-      setReply(await runRest(projectId, { method: operation.method, target, body: operation.body === null ? undefined : body }, viewAs || undefined));
+      setReply(await runRest(projectId, { method: operation.method, target, body: operation.body === null ? undefined : body }, viewAs || undefined, userId));
     } catch (failure) {
       if (failure instanceof ApiError && failure.status === 401) {
         expired();

@@ -107,6 +107,11 @@ final class AdminCaller {
         return new JwtClaims(userId, projectId, null, null, null, role, null, "authenticated", 0L, Map.of("userId", userId));
     }
 
+    /** The user id a view as a role runs with, for the audit trail; null as service or without one. */
+    static String userOf(Principal principal) {
+        return principal.claims() == null ? null : principal.claims().userId();
+    }
+
     /** What the authentication filter does for a public request: the role's plan and guards, on the request's context. */
     HttpResponse<Object> servedAs(String projectId, Principal principal, HttpRequest<?> request,
                                   Supplier<HttpResponse<Object>> run) {

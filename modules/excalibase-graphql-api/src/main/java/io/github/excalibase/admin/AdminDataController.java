@@ -97,17 +97,18 @@ public class AdminDataController {
             return AdminCaller.permissionsUnavailable();
         }
         List<String> writes = writtenFields(body);
+        String user = AdminCaller.userOf(principal);
         if (!writes.isEmpty() && !principal.bypass()) {
-            AdminDataAudit.refused(address, projectId, principal.role(), writes);
+            AdminDataAudit.refused(address, projectId, principal.role(), user, writes);
             return AdminCaller.viewAsReadOnly();
         }
         if (!writes.isEmpty()) {
-            AdminDataAudit.write(address, projectId, principal.role(), writes);
+            AdminDataAudit.write(address, projectId, principal.role(), user, writes);
         }
         HttpResponse<Object> answer = caller.servedAs(projectId, principal, request, draft,
                 () -> graphql.graphql(projectId, AdminDraft.withoutDraft(body), request));
         if (!writes.isEmpty()) {
-            AdminDataAudit.outcome(address, projectId, principal.role(), writes, succeeded(answer));
+            AdminDataAudit.outcome(address, projectId, principal.role(), user, writes, succeeded(answer));
         }
         return answer;
     }

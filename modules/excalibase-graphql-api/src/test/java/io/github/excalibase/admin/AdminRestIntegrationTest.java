@@ -45,6 +45,12 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
     private static final String SELECT_ID_AMOUNT = "?select=id,amount";
     private static final String SELECT_NOTE = "?select=secret_note";
     private static final String NEW_ROW = "hush-value-55";
+    private static final String OWNER = "owner";
+    private static final String AUTHORIZATION = "Authorization";
+    private static final String ANN = "ann";
+    private static final String BOB = "bob";
+    private static final String VIEW_AS_USER = "X-Excalibase-View-As-User";
+    private static final String SELECT_ID_OWNER = "?select=id,owner";
     private static final String DOCUMENT = """
             format: 1
             projectId: proj-admin
@@ -59,6 +65,11 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
                 select:
                   filter: {}
                   columns: "*"
+              - table: public.orders
+                role: owner
+                select:
+                  filter: {"owner": {"_eq": "X-Excalibase-User-Id"}}
+                  columns: ["id", "owner"]
               - table: public.orders
                 role: writer
                 select:
@@ -166,13 +177,74 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    @DisplayName("the user id header of a draft test means nothing to REST: the same role sees the same rows")
-    void restIgnoresTheViewAsUserHeader() {
-        HttpAnswer plain = get(ORDERS + SELECT_ID_AMOUNT, VIEW_AS, USER);
-        HttpAnswer withUser = get(ORDERS + SELECT_ID_AMOUNT, VIEW_AS, USER, "X-Excalibase-View-As-User", "ann");
+    @DisplayName("view as a role with a user id: an own-rows rule returns only that user's rows")
+    void viewAsUserSeesOwnRows() {
+        HttpAnswer ann = get(ORDERS + SELECT_ID_OWNER, VIEW_AS, OWNER, VIEW_AS_USER, ANN);
+        HttpAnswer bob = get(ORDERS + SELECT_ID_OWNER, VIEW_AS, OWNER, VIEW_AS_USER, BOB);
 
-        assertThat(withUser.status()).isEqualTo(plain.status());
-        assertThat(withUser.body()).isEqualTo(plain.body());
+        assertThat(ann.status()).isEqualTo(200);
+        assertThat(ann.body()).contains(ANN).doesNotContain(BOB);
+        assertThat(bob.status()).isEqualTo(200);
+        assertThat(bob.body()).contains(BOB).doesNotContain(ANN);
+    }
+
+    @Test
+    @DisplayName("view as a role without a user id: an own-rows rule fails with the missing session variable, and no row")
+    void viewAsWithoutUserNamesTheMissingVariable() {
+        HttpAnswer answer = get(ORDERS + SELECT_ID_OWNER, VIEW_AS, OWNER);
+
+        assertThat(answer.status()).isGreaterThanOrEqualTo(400);
+        assertThat(answer.body()).contains("no session variable x-excalibase-user-id")
+                .doesNotContain("\"" + ANN + "\"").doesNotContain("\"bob\"");
+    }
+
+    @Test
+    @DisplayName("a user id with a control character, or longer than the limit, is refused before anything runs")
+    void invalidUserIdRefused() {
+        HttpAnswer control = get(ORDERS + SELECT_ID_OWNER, VIEW_AS, OWNER, VIEW_AS_USER, "tab\there");
+        HttpAnswer tooLong = get(ORDERS + SELECT_ID_OWNER, VIEW_AS, OWNER, VIEW_AS_USER, "a".repeat(129));
+
+        assertThat(control.status()).isEqualTo(400);
+        assertThat(control.body()).contains("invalid_user_id").doesNotContain(BOB);
+        assertThat(tooLong.status()).isEqualTo(400);
+        assertThat(tooLong.body()).contains("invalid_user_id");
+    }
+
+    @Test
+    @DisplayName("a write as a role and a user is refused, and the audit line names both")
+    void viewAsUserIsReadOnlyAndAudited() {
+        String row = "{\"owner\":\"ann\",\"amount\":70,\"secret_note\":\"" + NEW_ROW + "\"}";
+
+        HttpAnswer refused = send(POST, ORDERS, row, CONTENT_TYPE, JSON, VIEW_AS, OWNER, VIEW_AS_USER, ANN);
+
+        assertThat(refused.status()).isEqualTo(403);
+        assertThat(refused.body()).contains("view_as_read_only");
+        assertThat(get(ORDERS).body()).doesNotContain(NEW_ROW);
+        assertThat(auditText()).contains("admin_data_refused", "role=owner", "user=\"ann\"").doesNotContain(NEW_ROW);
+    }
+
+    @Test
+    @DisplayName("an end user's token on the public port cannot pick the user id with the view-as headers")
+    void endUserTokenCannotSetTheUser() {
+        String token = AdminTestEngine.endUserToken(BOB, OWNER);
+
+        HttpAnswer answer = http.get("/" + PROJECT + "/api/v1/orders" + SELECT_ID_OWNER, "Accept-Profile", "public",
+                AUTHORIZATION, "Bearer " + token, VIEW_AS, OWNER, VIEW_AS_USER, ANN);
+
+        assertThat(answer.status()).isEqualTo(200);
+        assertThat(answer.body()).contains(BOB).doesNotContain(ANN);
+    }
+
+    @Test
+    @DisplayName("an end user's token on the admin port is refused, user id or not")
+    void endUserTokenRefusedOnAdminPort() {
+        String token = AdminTestEngine.endUserToken(BOB, OWNER);
+
+        HttpAnswer answer = admin.get(ORDERS + SELECT_ID_OWNER, AUTHORIZATION, "Bearer " + token, VIEW_AS, OWNER,
+                VIEW_AS_USER, ANN);
+
+        assertThat(answer.status()).isEqualTo(401);
+        assertThat(answer.body()).doesNotContain(ANN);
     }
 
     @Test
@@ -248,7 +320,7 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
     @DisplayName("claims a client sends are not applied")
     void clientClaimsIgnored() {
         HttpAnswer answer = get(ORDERS + SELECT_ID_AMOUNT, VIEW_AS, USER, ROLE_HEADER, "service",
-                "Authorization", "Bearer eyJhbGciOiJub25lIn0.eyJyb2xlIjoic2VydmljZSJ9.");
+                AUTHORIZATION, "Bearer eyJhbGciOiJub25lIn0.eyJyb2xlIjoic2VydmljZSJ9.");
 
         assertThat(answer.body()).doesNotContain(ANN_NOTE);
         assertThat(get(ORDERS + SELECT_NOTE, VIEW_AS, USER, ROLE_HEADER, "service").body())
