@@ -22,9 +22,8 @@ services:
       - ./metadata:/usr/share/nginx/html:ro
 
   engine:
-    # Needs an engine build that includes EXC-733 phase 1 (`metadata.source`). `latest` is the last release and may
-    # predate it; use `main` or the first release that includes it, via ENGINE_IMAGE.
-    image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:main}
+    # Needs an engine release from 1.9.0 on (`metadata.source`); ENGINE_IMAGE picks another.
+    image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:1.9.0}
     depends_on:
       postgres:
         condition: service_healthy

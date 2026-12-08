@@ -6,7 +6,7 @@ ARG ENGINE=all
 # EXC-881: CI builds from the mirror of Docker Hub (--build-arg HUB_MIRROR=ghcr.io/excalibase/mirror/); empty pulls Docker Hub.
 ARG HUB_MIRROR=
 
-FROM ${HUB_MIRROR}eclipse-temurin:25-jre-alpine AS runtime
+FROM ${HUB_MIRROR}eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89 AS runtime
 
 # Non-root runtime user so the pod can run under runAsNonRoot (SEC-H4). The
 # app listens on a non-privileged port and only writes to /tmp.

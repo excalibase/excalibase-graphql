@@ -1,7 +1,7 @@
 # The engine on a SQLite file: no database server. One replica only (a file has one writer).
 services:
   engine:
-    image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:main}
+    image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:1.9.0}
     ports:
       - "10000:10000"
     environment:

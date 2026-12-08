@@ -1,16 +1,10 @@
 # Known unpinned image references (EXC-332): path<TAB>reference. scripts/unpinned_images.py fails on one that is not
 # listed and on a line that no longer matches, so this list only shrinks.
-# Dockerfile bases and compose files: build and local-run inputs; the deploy/standalone examples follow :main, the trunk tag, until an engine release is named there.
-deploy/standalone/docker-compose.file.yml	${ENGINE_IMAGE:-excalibase/excalibase-graphql:main}
+# Dockerfile bases and compose files: build and local-run inputs.
 deploy/standalone/docker-compose.file.yml	postgres:16-alpine
-deploy/standalone/docker-compose.url.yml	${ENGINE_IMAGE:-excalibase/excalibase-graphql:main}
 deploy/standalone/docker-compose.url.yml	nginx:alpine
 deploy/standalone/docker-compose.url.yml	postgres:16-alpine
-deploy/standalone/kubernetes/configmap-file-source.yaml	excalibase/excalibase-graphql:main
-deploy/standalone/kubernetes/db-source.yaml	excalibase/excalibase-graphql:main
-deploy/standalone/mysql/docker-compose.yml	${ENGINE_IMAGE:-excalibase/excalibase-graphql:main}
 deploy/standalone/mysql/docker-compose.yml	mysql:8.4
-deploy/standalone/sqlite/docker-compose.yml	${ENGINE_IMAGE:-excalibase/excalibase-graphql:main}
 docker-compose.mysql.yml	${ENGINE_IMAGE:-excalibase/excalibase-graphql}
 docker-compose.mysql.yml	${HUB_MIRROR:-}mysql:8.4
 docker-compose.mysql.yml	${HUB_MIRROR:-}nats:2.10
@@ -29,9 +23,6 @@ docker-compose.yml	${HUB_MIRROR:-}nats:2.10
 docker-compose.yml	${HUB_MIRROR:-}pgvector/pgvector:pg15
 docker-compose.yml	${HUB_MIRROR:-}wiremock/wiremock:3.10.0
 docker-compose.yml	excalibase/excalibase-graphql
-Dockerfile	${HUB_MIRROR}eclipse-temurin:25-jre-alpine
-Dockerfile.native	${HUB_MIRROR}debian:bookworm-slim
-Dockerfile.native	gcr.io/distroless/base-debian12
 e2e/contracts/docker-compose.contracts.yml	${ENGINE_IMAGE:-excalibase/excalibase-graphql}
 e2e/contracts/docker-compose.contracts.yml	${HUB_MIRROR:-}nats:2.10
 e2e/contracts/docker-compose.contracts.yml	${HUB_MIRROR:-}otel/opentelemetry-collector-contrib:0.119.0
