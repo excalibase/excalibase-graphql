@@ -239,6 +239,14 @@ Calibration against SonarCloud on past PRs: the local scan found 10 of 11 SonarC
 S107, S1128, 2x S1192, S5838; #238 at `627dd76b`: S1612, S1488, S2924, 2x S5838; the miss is javabugs:S2259, a SonarCloud-only rule)
 and added two findings SonarCloud did not report on that push (S4144, and a second S1488 that SonarCloud reported in a later push of the same PR).
 
+## Pinned base images
+
+Base images in the Dockerfiles are pinned by digest, so a patched upstream image is not picked up by itself. Before a
+release, run `python3 scripts/image_digests.py --write`: it moves each pinned digest in the Dockerfiles and in the mirror list
+(`ci/mirror-images.txt`) to what its tag points to now, and nothing else. Then run the **Mirror images** workflow in excalibase/excalibase (Actions, Run workflow) with `engine_ref=<your branch>` so the mirror holds the new
+digests before the PR merges. A nightly job runs `--check` and fails when a pin is more than 14 days behind or the registry
+cannot be read; it never writes or opens a PR.
+
 ## Commit Guidelines
 
 ### Commit Message Format
