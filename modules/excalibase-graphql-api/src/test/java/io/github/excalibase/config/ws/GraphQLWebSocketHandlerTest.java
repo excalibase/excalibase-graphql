@@ -7,6 +7,7 @@ import graphql.parser.Parser;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.cdc.CDCEvent;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.cdc.SubscriptionService;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.schema.AccessPlans;
@@ -263,7 +264,7 @@ class GraphQLWebSocketHandlerTest {
         subscriptionService.publish(null, new CDCEvent(
                 "INSERT", null, "widget", "{\"id\":7}", 0L));
 
-        assertThat(subscriptionService.hasSubscribers(null, "widget")).isFalse();
+        assertThat(subscriptionService.hasSubscribers(null, new TableRef(null, "widget"))).isFalse();
         assertThat(sent).noneMatch(message -> message.contains("\"next\""));
     }
 

@@ -161,7 +161,7 @@ class WsSessionLimitsTest {
         }
         send(handler, session, subscribe("b", "t1"));
         assertThat(sent).noneMatch(message -> message.contains("Too many subscriptions"));
-        assertThat(subscriptions.hasSubscribers(null, "public.t1")).isTrue();
+        assertThat(subscriptions.hasSubscribers(null, new TableRef("public", "t1"))).isTrue();
     }
 
     private SubscriptionService closingMidSubscribe(AtomicReference<Runnable> midSubscribe) {
@@ -252,8 +252,8 @@ class WsSessionLimitsTest {
         handler.afterConnectionEstablished(session);
         send(handler, session, subscribe("a", "notes"));
         verify(session).close(new CloseStatus(4401, "connection_init_required"));
-        assertThat(subscriptions.hasSubscribers("p1", "public.notes")).isFalse();
-        assertThat(subscriptions.hasSubscribers(null, "public.notes")).isFalse();
+        assertThat(subscriptions.hasSubscribers("p1", new TableRef("public", "notes"))).isFalse();
+        assertThat(subscriptions.hasSubscribers(null, new TableRef("public", "notes"))).isFalse();
     }
 
     @Test
@@ -271,7 +271,7 @@ class WsSessionLimitsTest {
         subscriptions.publish("p1", new CDCEvent("INSERT", "public", "notes", "{\"id\":1}", 0L));
         assertThat(sent).hasSize(1);
         assertThat(sent.get(0)).contains("\"type\":\"error\"").contains("Unauthenticated");
-        assertThat(subscriptions.hasSubscribers("p1", "public.notes")).isFalse();
+        assertThat(subscriptions.hasSubscribers("p1", new TableRef("public", "notes"))).isFalse();
     }
 
     @Test
@@ -283,7 +283,7 @@ class WsSessionLimitsTest {
         handler.handleTextMessage(session, new TextMessage("{\"type\":\"subscribe\",\"id\":\"1\",\"payload\":"
                 + "{\"query\":\"subscription { notesChanges { operation } }\"}}"));
         verify(session).close(new CloseStatus(4401, "connection_init_required"));
-        assertThat(subscriptions.hasSubscribers(null, "notes")).isFalse();
+        assertThat(subscriptions.hasSubscribers(null, new TableRef(null, "notes"))).isFalse();
     }
 
     @Test
@@ -297,7 +297,7 @@ class WsSessionLimitsTest {
         handler.handleTextMessage(session, new TextMessage("{\"type\":\"subscribe\",\"id\":\"1\",\"payload\":"
                 + "{\"query\":\"subscription { notesChanges { operation } }\"}}"));
         verify(session, never()).close(any(CloseStatus.class));
-        assertThat(subscriptions.hasSubscribers(null, "notes")).isTrue();
+        assertThat(subscriptions.hasSubscribers(null, new TableRef(null, "notes"))).isTrue();
     }
 
     @Test

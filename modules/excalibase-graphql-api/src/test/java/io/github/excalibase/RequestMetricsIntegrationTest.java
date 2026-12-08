@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import io.github.excalibase.cdc.CDCEvent;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.cdc.SubscriptionService;
 import io.github.excalibase.support.EngineClient;
 import io.github.excalibase.support.EngineIntegrationTest;
@@ -125,7 +126,7 @@ class RequestMetricsIntegrationTest extends EngineIntegrationTest {
         assertThat(session.poll(Duration.ofSeconds(5))).contains("connection_ack");
         session.send("{\"type\":\"subscribe\",\"id\":\"s1\",\"payload\":"
                 + "{\"query\":\"subscription { publicProductsChanges { operation } }\"}}");
-        await().atMost(Duration.ofSeconds(5)).until(() -> subscriptionService.hasSubscribers(null, "public.products"));
+        await().atMost(Duration.ofSeconds(5)).until(() -> subscriptionService.hasSubscribers(null, new TableRef("public", "products")));
         return session;
     }
 }
