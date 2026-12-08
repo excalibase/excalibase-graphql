@@ -176,7 +176,7 @@ guard_candidates() {
     set +e
     cd "$MIRROR_ROOT"
     scanned=$(git ls-files .github scripts e2e Dockerfile Dockerfile.native 'docker-compose*.yml' |
-      grep -vE '(^|/)(docker-compose\.benchmark\.yml|mirror-images\.(txt|sh)|mirror-images-test\.sh)$|\.md$|\.sql$|/node_modules/' || true)
+      grep -vE '(^|/)(docker-compose\.benchmark\.yml|mirror-images\.(txt|sh)|mirror-images-test\.sh|unpinned_images(_test)?\.py)$|\.md$|\.sql$|/node_modules/' || true)
     java_files=$(git ls-files 'modules/*.java')
     # shellcheck disable=SC2086 # one word per file
     {

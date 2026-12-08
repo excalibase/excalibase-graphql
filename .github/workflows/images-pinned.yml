@@ -1,0 +1,21 @@
+name: Images are pinned
+
+# No path filter on purpose: an edit to any Dockerfile, chart or workflow must be checked (EXC-332).
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pinned:
+    name: No unpinned image comes back
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # An image is a digest, or an exact version for our own. The known exceptions are in
+      # scripts/unpinned-images-baseline.txt, which only shrinks.
+      - run: python3 scripts/unpinned_images_test.py
+      - run: python3 scripts/unpinned_images.py --baseline scripts/unpinned-images-baseline.txt
