@@ -156,6 +156,39 @@ class ImageDigestsTest(unittest.TestCase):
                          listing.replace(f"golang:1.27@sha256:{OLD}", f"golang:1.27@sha256:{NEW}"))
         self.assertIn("Mirror images workflow", out)
 
+    def test_write_updates_a_go_file_that_shares_the_pin(self):
+        self.put("Dockerfile", f"FROM nginx:1.29-alpine@sha256:{OLD}\n")
+        self.put("ci/mirror-images.txt", f"nginx:1.29-alpine@sha256:{OLD}\n")
+        go = f'const Nginx = "nginx:1.29-alpine@sha256:{OLD}"\n'
+        self.put("server/testimages.go", go)
+        self.put("deploy/c.yaml", f"image: ghcr.io/excalibase/mirror/nginx:1.29-alpine@sha256:{OLD}\n")
+        code, out = self.run_tool(["--write"], FakeRegistry({"nginx:1.29-alpine": NEW}))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.read("server/testimages.go"), go.replace(OLD, NEW))
+        self.assertIn(NEW, self.read("deploy/c.yaml"))
+        self.assertIn("server/testimages.go", out)
+
+    def test_write_leaves_other_images_and_longer_names_and_its_own_tests_alone(self):
+        self.put("Dockerfile", f"FROM nginx:1.29-alpine@sha256:{OLD}\n")
+        keep = (f"my-nginx:1.29-alpine@sha256:{OLD}\nfoo/nginx:1.29-alpine@sha256:{OLD}\n"
+                f"redis:7@sha256:{OLD}\nnginx:1.29-alpine-slim@sha256:{OLD}\nnginx:1.29-alpine@sha256:{OLD}0\n")
+        self.put("other.go", keep)
+        self.put("scripts/image_digests_test.py", f'"nginx:1.29-alpine@sha256:{OLD}"\n')
+        self.run_tool(["--write"], FakeRegistry({"nginx:1.29-alpine": NEW}))
+        self.assertEqual(self.read("other.go"), keep)
+        self.assertIn(OLD, self.read("scripts/image_digests_test.py"))
+        self.assertIn(NEW, self.read("Dockerfile"))
+
+    def test_write_refuses_when_the_dockerfile_and_the_list_disagree(self):
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
+        self.put("ci/mirror-images.txt", f"alpine:3.24@sha256:{MID}\n")
+        code, out = self.run_tool(["--write"], FakeRegistry({"alpine:3.24": NEW}))
+        self.assertEqual(code, 5)
+        self.assertIn("Dockerfile", out)
+        self.assertIn("mirror-images.txt", out)
+        self.assertIn(OLD, self.read("Dockerfile"))
+        self.assertIn(MID, self.read("ci/mirror-images.txt"))
+
     def test_write_ignores_the_grace_period(self):
         self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
         self.run_tool(["--write"], FakeRegistry({"alpine:3.24": NEW}))

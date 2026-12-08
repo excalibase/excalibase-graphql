@@ -10,9 +10,13 @@ the registry (anonymously) for the digest the tag points to now.
            that is rebuilt every few days is always a little ahead). The age is the date of the oldest commit that
            added this digest to the file (git log -S), so moving a line or reformatting does not reset it. Needs full
            git history (actions/checkout with fetch-depth: 0). Nothing is written.
-  --write  puts the current digest into the Dockerfiles and the mirror list together, and changes nothing else.
+  --write  puts the current digest into every tracked text file that holds exactly `repo:tag@sha256:<old>` (the
+           Dockerfiles, the mirror list, a Go test constant), with or without the mirror prefix, and prints each file.
+           It never touches the same digest under another image name or a longer name that ends the same, nor this
+           script and its tests, and refuses to start when a Dockerfile and the mirror list already disagree.
 Exit codes: 0 current, 1 behind, 2 registry unreachable or rate limited, 3 unknown tag, 4 a pin's age cannot be read
-(shallow clone, no history); none of them is ever read as current.
+(shallow clone, no history), 5 (--write) the Dockerfiles and the mirror list name different digests for one image:tag;
+none of them is ever read as current.
 """
 import argparse
 import json
@@ -35,7 +39,9 @@ ACCEPT = ", ".join([
     "application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
     "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json",
 ])
-OK, BEHIND, UNREACHABLE, UNKNOWN_TAG, NO_HISTORY = 0, 1, 2, 3, 4
+OK, BEHIND, UNREACHABLE, UNKNOWN_TAG, NO_HISTORY, DISAGREE = 0, 1, 2, 3, 4, 5
+MIRROR_HOST = "ghcr.io/excalibase/mirror/"
+OWN_FILES = re.compile(r"(?:^|/)image_digests(?:_test)?\.py$")
 
 
 class Unreachable(Exception):
@@ -194,21 +200,53 @@ def judge(registry, files, mirror, now, grace_days, root=None):
     return rows
 
 
-def write(files, rows):
-    """Replace each behind digest by the current one in every file that holds it; nothing else changes."""
-    changed = []
-    for repo, tag, old, current, _, code in rows:
-        if code not in (BEHIND, OK) or current is None:
-            continue
-        for path in files:
+def tracked_text_files(root):
+    """Paths of the tracked (and not ignored) text files under root, this script and its tests left out."""
+    done = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                          capture_output=True, text=True)
+    if done.returncode != 0:
+        raise NoHistory(f"git ls-files failed: {done.stderr.strip()}")
+    return [os.path.join(root, name) for name in done.stdout.split("\0") if name and not OWN_FILES.search(name)]
+
+
+def pin_pattern(repo, tag, digest):
+    """`repo:tag@sha256:digest` as a whole image reference: not the tail of a longer name, not followed by more hex."""
+    start = r"(?:(?<![A-Za-z0-9._/-])|(?<=" + re.escape(MIRROR_HOST) + "))"
+    return re.compile(start + re.escape(f"{repo}:{tag}@sha256:{digest}") + r"(?![0-9a-f])")
+
+
+def disagreements(files, mirror):
+    """[(dockerfile, mirror list, repo:tag)] where the list pins a digest that no Dockerfile pins for the same image."""
+    found = []
+    for path, pins in files.items():
+        for repo, tag, digest in pins:
+            if path == mirror:
+                continue
+            for other, other_pins in files.items():
+                if other == mirror and any((r, t) == (repo, tag) for r, t, _ in other_pins) \
+                        and not any((r, t, d) == (repo, tag, digest) for r, t, d in other_pins):
+                    found.append((path, other, f"{repo}:{tag}"))
+    return found
+
+
+def write(root, rows):
+    """Replace each behind digest by the current one in every tracked text file that holds it as that image; the
+    paths changed."""
+    changed = set()
+    for path in tracked_text_files(root):
+        try:
             text = Path(path).read_text(encoding="utf-8")
-            new = text
-            for digest in old:
-                new = new.replace(f"{repo}:{tag}@sha256:{digest}", f"{repo}:{tag}@sha256:{current}")
-            if new != text:
-                Path(path).write_text(new, encoding="utf-8")
-                changed.append(path)
-    return sorted(set(changed))
+        except (OSError, UnicodeDecodeError):
+            continue
+        new = text
+        for repo, tag, old, current, _, code in rows:
+            if code in (BEHIND, OK) and current is not None:
+                for digest in old:
+                    new = pin_pattern(repo, tag, digest).sub(lambda _: f"{repo}:{tag}@sha256:{current}", new)
+        if new != text:
+            Path(path).write_text(new, encoding="utf-8")
+            changed.add(path)
+    return sorted(changed)
 
 
 def report(rows):
@@ -241,12 +279,17 @@ def main(argv, registry=None, now=None):
     parser.add_argument("--list", dest="list_path")
     args = parser.parse_args(argv)
     files, mirror = collect(args.root, args.list_path)
+    clashes = disagreements(files, mirror) if args.write else []
+    for dockerfile, listing, image in clashes:
+        print(f"refusing to write: {dockerfile} and {listing} pin different digests for {image}; make them agree first")
+    if clashes:
+        return DISAGREE
     rows = judge(registry or Registry(), files, mirror, now or datetime.now(timezone.utc), args.grace_days, None if args.write else os.path.abspath(args.root))
     report(rows)
     if args.write:
-        changed = write(files, rows)
+        changed = write(args.root, rows)
         for path in changed:
-            print("updated", path)
+            print("updated", os.path.relpath(path, args.root))
         if changed:
             print("Run the Mirror images workflow before merging, so the mirror holds the new digests.")
         return next((c for c in (UNREACHABLE, UNKNOWN_TAG) if c in {r[5] for r in rows}), OK)
