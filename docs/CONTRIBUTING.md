@@ -244,7 +244,7 @@ and added two findings SonarCloud did not report on that push (S4144, and a seco
 Base images in the Dockerfiles are pinned by digest, so a patched upstream image is not picked up by itself. Before a
 release, run `python3 scripts/image_digests.py --write`: it moves each pinned digest in the Dockerfiles and in the mirror list
 (`ci/mirror-images.txt`) to what its tag points to now, and nothing else. Then run the **Mirror images** workflow in excalibase/excalibase (Actions, Run workflow) with `engine_ref=<your branch>` so the mirror holds the new
-digests before the PR merges. A nightly job runs `--check` and fails when a pin is more than 14 days behind or the registry
+digests before the PR merges. A nightly job runs `--check` and fails when a pin has been behind its tag for more than 14 days or the registry
 cannot be read; it never writes or opens a PR.
 
 ## Commit Guidelines

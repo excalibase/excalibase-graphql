@@ -6,15 +6,19 @@
 
 Reads every `image:tag@sha256:<digest>` in the Dockerfiles (FROM and COPY --from) and in the CI mirror list, and asks
 the registry (anonymously) for the digest the tag points to now.
-  --check  prints each pin that is behind and exits 1, unless the newer image is under --grace-days old (a tag that
-           moves every day would otherwise fail every night). Nothing is written.
+  --check  prints each pin that is behind and exits 1 once our pin has been in place for more than --grace-days (a tag
+           that is rebuilt every few days is always a little ahead). The age is the date of the oldest commit that
+           added this digest to the file (git log -S), so moving a line or reformatting does not reset it. Needs full
+           git history (actions/checkout with fetch-depth: 0). Nothing is written.
   --write  puts the current digest into the Dockerfiles and the mirror list together, and changes nothing else.
-Exit codes: 0 current, 1 behind, 2 registry unreachable or rate limited (never read as current), 3 unknown tag.
+Exit codes: 0 current, 1 behind, 2 registry unreachable or rate limited, 3 unknown tag, 4 a pin's age cannot be read
+(shallow clone, no history); none of them is ever read as current.
 """
 import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 import urllib.error
@@ -31,7 +35,7 @@ ACCEPT = ", ".join([
     "application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json",
     "application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json",
 ])
-OK, BEHIND, UNREACHABLE, UNKNOWN_TAG = 0, 1, 2, 3
+OK, BEHIND, UNREACHABLE, UNKNOWN_TAG, NO_HISTORY = 0, 1, 2, 3, 4
 
 
 class Unreachable(Exception):
@@ -39,6 +43,10 @@ class Unreachable(Exception):
 
 
 class UnknownTag(Exception):
+    pass
+
+
+class NoHistory(Exception):
     pass
 
 
@@ -111,22 +119,25 @@ class Registry:
             raise Unreachable(f"{repo}:{tag}: the registry sent no digest")
         return digest.removeprefix("sha256:")
 
-    def created(self, repo, digest):
-        """When the image was built, from the config of its linux/amd64 manifest; None when the image says nothing."""
-        _, body = self.call(repo, "manifests", "sha256:" + digest)
-        manifest = json.loads(body)
-        if "manifests" in manifest:
-            entry = next((m for m in manifest["manifests"] if m.get("platform", {}).get("os") == "linux"
-                          and m["platform"].get("architecture") == "amd64"), None)
-            if entry is None:
-                return None
-            _, body = self.call(repo, "manifests", entry["digest"])
-            manifest = json.loads(body)
-        _, config = self.call(repo, "blobs", manifest["config"]["digest"])
-        stamp = json.loads(config).get("created")
-        if not stamp:
-            return None
-        return datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", stamp.replace("Z", "+00:00")))
+
+def pin_age_days(root, path, digest, now):
+    """Days since the oldest commit that added this digest to the file (git log -S counts occurrences, so a moved
+    or reformatted line is not a commit that adds it)."""
+    def git(*args):
+        try:
+            done = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+        except OSError as error:
+            raise NoHistory(f"git cannot run: {error}") from error
+        if done.returncode != 0:
+            raise NoHistory(f"{path}: no git history ({done.stderr.strip() or 'git failed'})")
+        return done.stdout.strip()
+
+    if git("rev-parse", "--is-shallow-repository") == "true":
+        raise NoHistory(f"{path}: shallow clone, the pin's age is unknown (checkout with fetch-depth: 0)")
+    stamps = git("log", "-S" + digest, "--format=%ct", "--", os.path.relpath(path, root)).split()
+    if not stamps:
+        raise NoHistory(f"{path}: no git history for sha256:{digest[:12]}, the pin's age is unknown")
+    return (now - datetime.fromtimestamp(int(stamps[-1]), timezone.utc)).days
 
 
 def pins_in(text, is_dockerfile):
@@ -159,8 +170,9 @@ def collect(root, list_path=None):
     return {path: pins for path, pins in files.items() if pins}, mirror
 
 
-def judge(registry, files, mirror, now, grace_days):
-    """[(repo, tag, old digests, current digest, age in days or None, code)]; a Dockerfile's image:tag is the set to look up."""
+def judge(registry, files, mirror, now, grace_days, root=None):
+    """[(repo, tag, old digests, current digest, age of our pin in days, code)] for each pin that is not current.
+    Without a root (--write) the age is not measured."""
     wanted = {(r, t) for path, pins in files.items() if path != mirror for r, t, _ in pins}
     rows = []
     for repo, tag in sorted(wanted):
@@ -169,14 +181,16 @@ def judge(registry, files, mirror, now, grace_days):
             current = registry.digest(repo, tag)
             if old == [current]:
                 continue
-            made = registry.created(repo, current)
-            age = (now - made).days if made else None
-            code = BEHIND if age is None or age > grace_days else OK
-            rows.append((repo, tag, old, current, age, code))
+            age = None if root is None else max(
+                pin_age_days(root, path, digest, now)
+                for path, pins in files.items() for r, t, digest in pins if (r, t) == (repo, tag) and digest != current)
+            rows.append((repo, tag, old, current, age, BEHIND if age is None or age > grace_days else OK))
         except UnknownTag:
             rows.append((repo, tag, old, None, None, UNKNOWN_TAG))
         except Unreachable as error:
             rows.append((repo, tag, old, str(error), None, UNREACHABLE))
+        except NoHistory as error:
+            rows.append((repo, tag, old, str(error), None, NO_HISTORY))
     return rows
 
 
@@ -202,17 +216,19 @@ def report(rows):
         pinned = ", ".join(d[:12] for d in old)
         if code == UNREACHABLE:
             print(f"unreachable: {repo}:{tag}: {current}")
+        elif code == NO_HISTORY:
+            print(f"pin age unknown: {repo}:{tag}: {current}")
         elif code == UNKNOWN_TAG:
             print(f"unknown tag: {repo}:{tag} is not in the registry")
         else:
-            when = "age unknown" if age is None else f"published {age} days ago"
-            note = "" if code == BEHIND else " (inside the grace period)"
-            print(f"behind: {repo}:{tag} pinned {pinned}, registry has {current[:12]}, {when}{note}")
+            when = "" if age is None else f", our pin is {age} days old"
+            note = "" if code == BEHIND else " (inside the grace period, not failing yet)"
+            print(f"behind: {repo}:{tag} pinned {pinned}, registry has {current[:12]}{when}{note}")
 
 
 def exit_code(rows):
     codes = {row[5] for row in rows}
-    return next((c for c in (UNREACHABLE, UNKNOWN_TAG, BEHIND) if c in codes), OK)
+    return next((c for c in (UNREACHABLE, NO_HISTORY, UNKNOWN_TAG, BEHIND) if c in codes), OK)
 
 
 def main(argv, registry=None, now=None):
@@ -225,7 +241,7 @@ def main(argv, registry=None, now=None):
     parser.add_argument("--list", dest="list_path")
     args = parser.parse_args(argv)
     files, mirror = collect(args.root, args.list_path)
-    rows = judge(registry or Registry(), files, mirror, now or datetime.now(timezone.utc), -1 if args.write else args.grace_days)
+    rows = judge(registry or Registry(), files, mirror, now or datetime.now(timezone.utc), args.grace_days, None if args.write else os.path.abspath(args.root))
     report(rows)
     if args.write:
         changed = write(files, rows)
@@ -233,7 +249,7 @@ def main(argv, registry=None, now=None):
             print("updated", path)
         if changed:
             print("Run the Mirror images workflow before merging, so the mirror holds the new digests.")
-        return UNREACHABLE if UNREACHABLE in {r[5] for r in rows} else (UNKNOWN_TAG if UNKNOWN_TAG in {r[5] for r in rows} else OK)
+        return next((c for c in (UNREACHABLE, UNKNOWN_TAG) if c in {r[5] for r in rows}), OK)
     return exit_code(rows)
 
 

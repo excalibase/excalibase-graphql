@@ -3,6 +3,8 @@
 import contextlib
 import io
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,15 +13,15 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import image_digests as tool  # noqa: E402
 
-OLD, NEW = "a" * 64, "b" * 64
+OLD, MID, NEW = "a" * 64, "c" * 64, "b" * 64
 NOW = datetime(2026, 12, 8, tzinfo=timezone.utc)
 
 
 class FakeRegistry:
-    """tags: {"repo:tag": digest | Exception}; made: {digest: datetime}"""
+    """tags: {"repo:tag": digest | Exception}"""
 
-    def __init__(self, tags, made=None):
-        self.tags, self.made, self.asked = tags, made or {}, []
+    def __init__(self, tags):
+        self.tags, self.asked = tags, []
 
     def digest(self, repo, tag):
         self.asked.append(f"{repo}:{tag}")
@@ -28,21 +30,29 @@ class FakeRegistry:
             raise answer
         return answer
 
-    def created(self, repo, digest):
-        return self.made.get(digest)
-
 
 class ImageDigestsTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.root = self.dir.name
         self.addCleanup(self.dir.cleanup)
+        self.git("init", "-q")
 
-    def put(self, name, text):
+    def git(self, *args, days_ago=0):
+        when = f"{(NOW - timedelta(days=days_ago)).isoformat()}"
+        env = {**os.environ, "GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_NAME": "t",
+               "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        subprocess.run(["git", "-C", self.root, *args], check=True, env=env, capture_output=True)
+
+    def put(self, name, text, days_ago=None):
+        """Write a file; with days_ago, commit it as of that many days before NOW."""
         path = os.path.join(self.root, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as handle:
             handle.write(text)
+        if days_ago is not None:
+            self.git("add", "-A")
+            self.git("commit", "-q", "-m", "c", days_ago=days_ago)
         return path
 
     def read(self, name):
@@ -55,30 +65,60 @@ class ImageDigestsTest(unittest.TestCase):
             code = tool.main(args + ["--root", self.root], registry, NOW)
         return code, out.getvalue()
 
-    def stale(self, days=30):
-        return {NEW: NOW - timedelta(days=days)}
-
     def test_current_pin_exits_zero(self):
         self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
         code, out = self.run_tool(["--check"], FakeRegistry({"alpine:3.24": OLD}))
         self.assertEqual((code, out), (0, ""))
 
-    def test_behind_pin_is_reported_and_exits_one(self):
-        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
-        code, out = self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}, self.stale()))
+    def test_tag_rebuilt_yesterday_but_pin_60_days_old_fails(self):
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n", days_ago=60)
+        code, out = self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}))
         self.assertEqual(code, 1)
         self.assertIn("behind: alpine:3.24", out)
+        self.assertIn("60 days", out)
 
-    def test_a_new_image_inside_the_grace_period_does_not_fail(self):
-        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
-        code, out = self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}, self.stale(days=3)))
+    def test_behind_pin_only_3_days_old_passes_with_a_note(self):
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n", days_ago=3)
+        code, out = self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}))
         self.assertEqual(code, 0)
-        self.assertIn("inside the grace period", out)
+        self.assertIn("behind: alpine:3.24", out)
+        self.assertIn("3 days", out)
 
-    def test_an_image_with_no_created_date_counts_as_behind(self):
+    def test_moving_the_line_does_not_reset_the_pin_age(self):
+        self.put("Dockerfile", f"RUN true\nFROM alpine:3.24@sha256:{OLD}\n", days_ago=60)
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\nRUN true\n", days_ago=2)
+        self.assertEqual(self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}))[0], 1)
+
+    def test_reformatting_the_file_does_not_reset_the_pin_age(self):
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n", days_ago=60)
+        self.put("Dockerfile", f"# base\nFROM    alpine:3.24@sha256:{OLD}   AS base\n", days_ago=1)
+        self.assertEqual(self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}))[0], 1)
+
+    def test_a_new_digest_in_the_file_starts_a_new_age(self):
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n", days_ago=90)
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{MID}\n", days_ago=2)
+        self.assertEqual(self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}))[0], 0)
+
+    def test_a_pin_with_no_history_is_an_error_never_current(self):
         self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
-        code, _ = self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}))
-        self.assertEqual(code, 1)
+        code, out = self.run_tool(["--check"], FakeRegistry({"alpine:3.24": NEW}))
+        self.assertEqual(code, 4)
+        self.assertIn("no git history", out)
+
+    def test_shallow_history_is_an_error(self):
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n", days_ago=60)
+        clone = os.path.join(self.root, "..", os.path.basename(self.root) + "-shallow")
+        subprocess.run(["git", "clone", "-q", "--depth", "1", "file://" + self.root, clone], check=True, capture_output=True)
+        self.addCleanup(shutil.rmtree, clone, True)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = tool.main(["--check", "--root", clone], FakeRegistry({"alpine:3.24": NEW}), NOW)
+        self.assertEqual(code, 4)
+        self.assertIn("shallow", out.getvalue())
+
+    def test_a_current_pin_needs_no_history(self):
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
+        self.assertEqual(self.run_tool(["--check"], FakeRegistry({"alpine:3.24": OLD}))[0], 0)
 
     def test_unreachable_registry_is_its_own_exit_and_never_current(self):
         self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
@@ -87,8 +127,8 @@ class ImageDigestsTest(unittest.TestCase):
         self.assertIn("unreachable: alpine:3.24", out)
 
     def test_unreachable_wins_over_behind(self):
-        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\nFROM node:20@sha256:{OLD}\n")
-        registry = FakeRegistry({"alpine:3.24": NEW, "node:20": tool.Unreachable("down")}, self.stale())
+        self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\nFROM node:20@sha256:{OLD}\n", days_ago=60)
+        registry = FakeRegistry({"alpine:3.24": NEW, "node:20": tool.Unreachable("down")})
         self.assertEqual(self.run_tool(["--check"], registry)[0], 2)
 
     def test_unknown_tag_is_reported(self):
@@ -99,7 +139,7 @@ class ImageDigestsTest(unittest.TestCase):
 
     def test_hub_mirror_prefix_is_read_and_kept_on_write(self):
         self.put("Dockerfile", f"ARG HUB_MIRROR=\nFROM ${{HUB_MIRROR}}node:24-alpine@sha256:{OLD} AS build\n")
-        registry = FakeRegistry({"node:24-alpine": NEW}, self.stale())
+        registry = FakeRegistry({"node:24-alpine": NEW})
         self.assertEqual(self.run_tool(["--write"], registry)[0], 0)
         self.assertEqual(self.read("Dockerfile"),
                          f"ARG HUB_MIRROR=\nFROM ${{HUB_MIRROR}}node:24-alpine@sha256:{NEW} AS build\n")
@@ -109,7 +149,7 @@ class ImageDigestsTest(unittest.TestCase):
         listing = f"# list\ngolang:1.27@sha256:{OLD}\npostgres:16@sha256:{OLD}\nnats:2.10\n"
         self.put("Dockerfile", dockerfile)
         self.put("ci/mirror-images.txt", listing)
-        code, out = self.run_tool(["--write"], FakeRegistry({"golang:1.27": NEW, "postgres:16": NEW}, self.stale()))
+        code, out = self.run_tool(["--write"], FakeRegistry({"golang:1.27": NEW, "postgres:16": NEW}))
         self.assertEqual(code, 0)
         self.assertEqual(self.read("Dockerfile"), dockerfile.replace(OLD, NEW))
         self.assertEqual(self.read("ci/mirror-images.txt"),
@@ -118,7 +158,7 @@ class ImageDigestsTest(unittest.TestCase):
 
     def test_write_ignores_the_grace_period(self):
         self.put("Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
-        self.run_tool(["--write"], FakeRegistry({"alpine:3.24": NEW}, self.stale(days=1)))
+        self.run_tool(["--write"], FakeRegistry({"alpine:3.24": NEW}))
         self.assertIn(NEW, self.read("Dockerfile"))
 
     def test_write_with_an_unreachable_registry_changes_nothing(self):
@@ -130,7 +170,7 @@ class ImageDigestsTest(unittest.TestCase):
     def test_two_files_sharing_an_image_ask_once_and_both_change(self):
         self.put("a/Dockerfile", f"FROM alpine:3.24@sha256:{OLD}\n")
         self.put("b/Dockerfile", f"FROM ${{HUB_MIRROR}}alpine:3.24@sha256:{OLD}\n")
-        registry = FakeRegistry({"alpine:3.24": NEW}, self.stale())
+        registry = FakeRegistry({"alpine:3.24": NEW})
         self.run_tool(["--write"], registry)
         self.assertEqual(registry.asked, ["alpine:3.24"])
         self.assertIn(NEW, self.read("a/Dockerfile"))
@@ -144,8 +184,8 @@ class ImageDigestsTest(unittest.TestCase):
         self.assertEqual(registry.asked, ["alpine:3.24"])
 
     def test_copy_from_image_and_a_registry_host_are_read(self):
-        self.put("Dockerfile", f"FROM x AS x\nCOPY --from=gcr.io/distroless/static:nonroot@sha256:{OLD} /a /a\n")
-        registry = FakeRegistry({"gcr.io/distroless/static:nonroot": NEW}, self.stale())
+        self.put("Dockerfile", f"FROM x AS x\nCOPY --from=gcr.io/distroless/static:nonroot@sha256:{OLD} /a /a\n", days_ago=60)
+        registry = FakeRegistry({"gcr.io/distroless/static:nonroot": NEW})
         self.assertEqual(self.run_tool(["--check"], registry)[0], 1)
 
     def test_testdata_and_node_modules_are_skipped(self):
