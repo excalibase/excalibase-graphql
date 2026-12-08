@@ -26,7 +26,7 @@ spec:
     spec:
       containers:
         - name: engine
-          image: excalibase/excalibase-graphql:main   # pin a release tag once one includes EXC-733
+          image: excalibase/excalibase-graphql:1.9.0
           ports:
             - {name: http, containerPort: 10000}
             - {name: admin, containerPort: 10001}     # no Service points here

@@ -25,10 +25,8 @@ one-database image refuses to start on the other one and names the image to use.
 
 ## The file source
 
-> The compose and Kubernetes examples need an engine image that includes EXC-733 phase 1 (the
-> `metadata.source` setting). The `latest` tag is the last release and may not have it, so the examples use
-> the `main` tag (set `ENGINE_IMAGE` in compose to pin another). Use the first release that includes it once
-> there is one.
+> The compose and Kubernetes examples need engine release 1.9.0 or later (the `metadata.source` setting). They
+> name `1.9.0`; set `ENGINE_IMAGE` in compose to use another tag.
 
 1. `export APP_AUTH_SECRET=$(openssl rand -base64 48) DB_PASSWORD=$(openssl rand -hex 16)`, then `docker compose -f docker-compose.file.yml up`. Compose refuses to start without them.
 2. Open `http://localhost:10000/my-app/graphql` with a token whose `role` claim is `user`.

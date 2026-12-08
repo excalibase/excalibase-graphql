@@ -18,4 +18,5 @@ jobs:
       # An image is a digest, or an exact version for our own. The known exceptions are in
       # scripts/unpinned-images-baseline.txt, which only shrinks.
       - run: python3 scripts/unpinned_images_test.py
+      - run: python3 scripts/image_digests_test.py
       - run: python3 scripts/unpinned_images.py --baseline scripts/unpinned-images-baseline.txt

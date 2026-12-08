@@ -40,7 +40,7 @@ compose file: you need it to make tokens. The engine itself also refuses to star
 The engine serves `http://localhost:10000/my-app/graphql`. The project id (`my-app`) is in the URL and must
 equal `APP_PROJECT_ID` and the `projectId` in the document.
 
-The compose file uses the `main` image tag. Set `ENGINE_IMAGE` to pin another tag.
+The compose file uses the `1.9.0` image tag. Set `ENGINE_IMAGE` to use another tag.
 
 ### Minimal settings
 

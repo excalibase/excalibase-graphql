@@ -52,3 +52,17 @@ jobs:
 
       - name: Run the README quickstart
         run: ./scripts/quickstart-smoke.sh
+
+  digests-current:
+    name: Pinned image digests are current
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0 # the pin's age comes from git log
+      # Fails when a pin is behind its tag and has been in place more than 14 days (exit 1), the registry cannot be
+      # read (2), the tag is gone (3) or the age is unknown (4). It writes nothing: run `python3 scripts/image_digests.py --write` and the
+      # Mirror images workflow, then open the PR (EXC-332).
+      - run: python3 scripts/image_digests.py --check
