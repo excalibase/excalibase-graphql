@@ -8,6 +8,7 @@ import io.github.excalibase.compiler.ParsedQueries;
 import io.github.excalibase.schema.NamingUtils;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.SubscriptionService;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
@@ -319,22 +320,23 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
     }
 
     /** The changes of every key, from the document sinks for a document project and the row sinks otherwise. */
-    private Flux<CDCEvent> changesOf(boolean documents, String tenantId, List<String> keys) {
+    private Flux<CDCEvent> changesOf(boolean documents, String tenantId, List<TableRef> keys) {
         return Flux.merge(keys.stream()
                 .map(key -> documents ? subscriptionService.subscribeDocuments(tenantId, key)
                         : subscriptionService.subscribe(tenantId, key)).toList());
     }
 
     /**
-     * The sink keys a subscription listens on. A planned table has one, {@code schema.table}. With no plan the
+     * The sinks a subscription listens on. A planned table has one, its own pair. With no plan the
      * field name is all there is: it can read {@code schema_table} or be a bare table, so both are tried.
      */
-    private static List<String> sinkKeys(RealtimeGate.Delivery delivery, String tableName) {
+    private static List<TableRef> sinkKeys(RealtimeGate.Delivery delivery, String tableName) {
         if (delivery.access() != null) {
-            return List.of(delivery.access().table());
+            return List.of(delivery.access().tableRef());
         }
         String qualified = tableName.replaceFirst("_", ".");
-        return qualified.equals(tableName) ? List.of(tableName) : List.of(tableName, qualified);
+        return qualified.equals(tableName) ? List.of(TableRef.parse(tableName))
+                : List.of(TableRef.parse(tableName), TableRef.parse(qualified));
     }
 
     /** Sends one change, only as far as the subscriber's role may read it. */

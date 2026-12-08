@@ -26,10 +26,10 @@ class SubscriptionServiceTest {
     @DisplayName("publish(null, event) with null tenant routes to null-tenant subscriber (backward compat)")
     void publishWithoutTenant_routesToNullTenantSubscriber() {
         List<CDCEvent> received = new ArrayList<>();
-        Disposable disposable = service.subscribe(null, "public.customer")
+        Disposable disposable = service.subscribe(null, new TableRef("public", "customer"))
                 .subscribe(received::add);
         try {
-            awaitTrue(() -> service.hasSubscribers(null, "public.customer"));
+            awaitTrue(() -> service.hasSubscribers(null, new TableRef("public", "customer")));
             CDCEvent event = new CDCEvent("INSERT", "public", "customer", "{\"id\":1}", 1000L);
             service.publish(null, event);
 
@@ -46,11 +46,11 @@ class SubscriptionServiceTest {
     void publish_tenantScoped_isolatesTenants() {
         List<CDCEvent> aReceived = new ArrayList<>();
         List<CDCEvent> bReceived = new ArrayList<>();
-        Disposable a = service.subscribe("tenant-a", "public.customer").subscribe(aReceived::add);
-        Disposable b = service.subscribe("tenant-b", "public.customer").subscribe(bReceived::add);
+        Disposable a = service.subscribe("tenant-a", new TableRef("public", "customer")).subscribe(aReceived::add);
+        Disposable b = service.subscribe("tenant-b", new TableRef("public", "customer")).subscribe(bReceived::add);
         try {
-            awaitTrue(() -> service.hasSubscribers("tenant-a", "public.customer")
-                    && service.hasSubscribers("tenant-b", "public.customer"));
+            awaitTrue(() -> service.hasSubscribers("tenant-a", new TableRef("public", "customer"))
+                    && service.hasSubscribers("tenant-b", new TableRef("public", "customer")));
 
             CDCEvent event = new CDCEvent("INSERT", "public", "customer", "{\"id\":1}", 1L);
             service.publish("tenant-a", event);
@@ -68,9 +68,9 @@ class SubscriptionServiceTest {
     @DisplayName("publish(tenantA, event) NOT delivered to null-tenant subscriber on same table")
     void publish_withTenant_notDeliveredToNullTenantSubscriber() {
         List<CDCEvent> nullTenantReceived = new ArrayList<>();
-        Disposable d = service.subscribe(null, "public.customer").subscribe(nullTenantReceived::add);
+        Disposable d = service.subscribe(null, new TableRef("public", "customer")).subscribe(nullTenantReceived::add);
         try {
-            awaitTrue(() -> service.hasSubscribers(null, "public.customer"));
+            awaitTrue(() -> service.hasSubscribers(null, new TableRef("public", "customer")));
             CDCEvent event = new CDCEvent("INSERT", "public", "customer", "{\"id\":1}", 1L);
             service.publish("tenant-a", event);
 
@@ -85,12 +85,12 @@ class SubscriptionServiceTest {
     @Test
     @DisplayName("hasSubscribers(tenantId, table) tracks subscribers per tenant")
     void hasSubscribers_isTenantScoped() {
-        assertThat(service.hasSubscribers("tenant-a", "public.customer")).isFalse();
-        Disposable d = service.subscribe("tenant-a", "public.customer").subscribe(e -> {});
+        assertThat(service.hasSubscribers("tenant-a", new TableRef("public", "customer"))).isFalse();
+        Disposable d = service.subscribe("tenant-a", new TableRef("public", "customer")).subscribe(e -> {});
         try {
-            awaitTrue(() -> service.hasSubscribers("tenant-a", "public.customer"));
-            assertThat(service.hasSubscribers("tenant-a", "public.customer")).isTrue();
-            assertThat(service.hasSubscribers("tenant-b", "public.customer")).isFalse();
+            awaitTrue(() -> service.hasSubscribers("tenant-a", new TableRef("public", "customer")));
+            assertThat(service.hasSubscribers("tenant-a", new TableRef("public", "customer"))).isTrue();
+            assertThat(service.hasSubscribers("tenant-b", new TableRef("public", "customer"))).isFalse();
         } finally {
             d.dispose();
         }
@@ -101,12 +101,12 @@ class SubscriptionServiceTest {
     void publish_dropsEventsOfReservedSchemas() {
         List<CDCEvent> internal = new ArrayList<>();
         List<CDCEvent> ordinary = new ArrayList<>();
-        Disposable meta = service.subscribe(null, "excalibase_meta.t").subscribe(internal::add);
-        Disposable auth = service.subscribe(null, "auth.users").subscribe(internal::add);
-        Disposable plain = service.subscribe(null, "public.t").subscribe(ordinary::add);
+        Disposable meta = service.subscribe(null, new TableRef("excalibase_meta", "t")).subscribe(internal::add);
+        Disposable auth = service.subscribe(null, new TableRef("auth", "users")).subscribe(internal::add);
+        Disposable plain = service.subscribe(null, new TableRef("public", "t")).subscribe(ordinary::add);
         try {
-            awaitTrue(() -> service.hasSubscribers(null, "excalibase_meta.t")
-                    && service.hasSubscribers(null, "auth.users") && service.hasSubscribers(null, "public.t"));
+            awaitTrue(() -> service.hasSubscribers(null, new TableRef("excalibase_meta", "t"))
+                    && service.hasSubscribers(null, new TableRef("auth", "users")) && service.hasSubscribers(null, new TableRef("public", "t")));
 
             service.publish(null, new CDCEvent("INSERT", "excalibase_meta", "t", "{\"id\":1}", 1L));
             service.publish(null, new CDCEvent("INSERT", "AUTH", "users", "{\"id\":1}", 2L));
@@ -129,9 +129,9 @@ class SubscriptionServiceTest {
     @DisplayName("schema.table keys cannot collide: public.secret_x and public_secret.x are different tables")
     void keysDoNotCollide() {
         List<CDCEvent> received = new ArrayList<>();
-        Disposable d = service.subscribe(null, "public.secret_x").subscribe(received::add);
+        Disposable d = service.subscribe(null, new TableRef("public", "secret_x")).subscribe(received::add);
         try {
-            awaitTrue(() -> service.hasSubscribers(null, "public.secret_x"));
+            awaitTrue(() -> service.hasSubscribers(null, new TableRef("public", "secret_x")));
             service.publish(null, new CDCEvent("INSERT", "public_secret", "x", "{}", 1L));
             service.publish(null, new CDCEvent("INSERT", "public", "secret_x", "{}", 2L));
             awaitTrue(() -> received.size() == 1);
@@ -146,8 +146,8 @@ class SubscriptionServiceTest {
     void rowsAndDocumentsOfTheSameNameStayApart() {
         List<CDCEvent> documents = new ArrayList<>();
         List<CDCEvent> rows = new ArrayList<>();
-        Disposable d = service.subscribeDocuments("proj", "app.orders").subscribe(documents::add);
-        Disposable r = service.subscribe("proj", "app.orders").subscribe(rows::add);
+        Disposable d = service.subscribeDocuments("proj", new TableRef("app", "orders")).subscribe(documents::add);
+        Disposable r = service.subscribe("proj", new TableRef("app", "orders")).subscribe(rows::add);
         try {
             service.publish("proj", new CDCEvent("INSERT", "app", "orders", "{\"from\":\"row\"}", 1L));
             service.publish("proj", new CDCEvent("INSERT", "app", "orders", "{\"from\":\"document\"}", 2L, CDCEvent.DOCUMENT_KIND));
@@ -165,7 +165,7 @@ class SubscriptionServiceTest {
     @DisplayName("a document change of another tenant never reaches a document subscriber")
     void documentsStayInTheirTenant() {
         List<CDCEvent> received = new ArrayList<>();
-        Disposable d = service.subscribeDocuments("proj_b", "app.orders").subscribe(received::add);
+        Disposable d = service.subscribeDocuments("proj_b", new TableRef("app", "orders")).subscribe(received::add);
         try {
             service.publish("proj_a", new CDCEvent("INSERT", "app", "orders", "{}", 1L, CDCEvent.DOCUMENT_KIND));
             service.publish("proj_b", new CDCEvent("INSERT", "app", "orders", "{}", 2L, CDCEvent.DOCUMENT_KIND));
@@ -174,6 +174,44 @@ class SubscriptionServiceTest {
             assertThat(received).singleElement().extracting(CDCEvent::timestamp).isEqualTo(2L);
         } finally {
             d.dispose();
+        }
+    }
+
+    @Test
+    @DisplayName("a dotted schema and a dotted table that read alike each get only their own changes")
+    void dottedNamesThatJoinAlike_neverShareASink() {
+        TableRef dottedSchema = new TableRef("a.b", "c");
+        TableRef dottedTable = new TableRef("a", "b.c");
+        List<CDCEvent> schemaSide = new ArrayList<>();
+        List<CDCEvent> tableSide = new ArrayList<>();
+        Disposable first = service.subscribe(null, dottedSchema).subscribe(schemaSide::add);
+        Disposable second = service.subscribe(null, dottedTable).subscribe(tableSide::add);
+        try {
+            service.publish(null, new CDCEvent("INSERT", "a.b", "c", "{\"id\":1}", 1L));
+            service.publish(null, new CDCEvent("INSERT", "a", "b.c", "{\"id\":2}", 2L));
+
+            awaitTrue(() -> schemaSide.size() == 1 && tableSide.size() == 1);
+            assertThat(schemaSide).extracting(CDCEvent::data).containsExactly("{\"id\":1}");
+            assertThat(tableSide).extracting(CDCEvent::data).containsExactly("{\"id\":2}");
+        } finally {
+            first.dispose();
+            second.dispose();
+        }
+    }
+
+    @Test
+    @DisplayName("a dotted document database and collection pair stay apart as well")
+    void dottedDocumentNames_neverShareASink() {
+        List<CDCEvent> received = new ArrayList<>();
+        Disposable disposable = service.subscribeDocuments(null, new TableRef("a.b", "c")).subscribe(received::add);
+        try {
+            service.publish(null, new CDCEvent("INSERT", "a", "b.c", "{}", 1L, CDCEvent.DOCUMENT_KIND));
+            service.publish(null, new CDCEvent("INSERT", "a.b", "c", "{\"id\":3}", 2L, CDCEvent.DOCUMENT_KIND));
+
+            awaitTrue(() -> !received.isEmpty());
+            assertThat(received).extracting(CDCEvent::data).containsExactly("{\"id\":3}");
+        } finally {
+            disposable.dispose();
         }
     }
 }

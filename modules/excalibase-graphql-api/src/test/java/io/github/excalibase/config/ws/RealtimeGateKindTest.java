@@ -43,4 +43,30 @@ class RealtimeGateKindTest {
         assertThat(open.isFor(ROW)).isTrue();
         assertThat(open.isFor(DOCUMENT)).isFalse();
     }
+
+    @Test
+    @DisplayName("a dotted schema and a dotted table that join to the same key each refuse the other's changes")
+    void dottedNamesThatJoinAlikeAreNotEachOthers() {
+        SchemaInfo view = new SchemaInfo();
+        view.setTableSchema("a.b.c", "a.b");
+        RealtimeGate.Delivery dottedSchema = new RealtimeGate.Delivery(
+                new RealtimeAccess("a.b.c", mock(ChangeFilter.class), null, view, 1, false));
+        CDCEvent ofDottedSchema = new CDCEvent("INSERT", "a.b", "c", "{}", 1L);
+        CDCEvent ofDottedTable = new CDCEvent("INSERT", "a", "b.c", "{}", 1L);
+
+        assertThat(dottedSchema.isFor(ofDottedSchema)).isTrue();
+        assertThat(dottedSchema.isFor(ofDottedTable)).isFalse();
+    }
+
+    @Test
+    @DisplayName("a table whose schema is a prefix of a dotted table name keeps its own pair")
+    void dottedTableUnderPlainSchema() {
+        SchemaInfo view = new SchemaInfo();
+        view.setTableSchema("a.b.c", "a");
+        RealtimeGate.Delivery dottedTable = new RealtimeGate.Delivery(
+                new RealtimeAccess("a.b.c", mock(ChangeFilter.class), null, view, 1, false));
+
+        assertThat(dottedTable.isFor(new CDCEvent("INSERT", "a", "b.c", "{}", 1L))).isTrue();
+        assertThat(dottedTable.isFor(new CDCEvent("INSERT", "a.b", "c", "{}", 1L))).isFalse();
+    }
 }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.SubscriptionService;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.WsClient;
@@ -47,7 +48,7 @@ class WebSocketSubscriptionTest extends EngineIntegrationTest {
     @SuppressWarnings("java:S2925") // Poll loop for async subscription registration in integration test
     private void awaitSubscription(String tableName) throws InterruptedException {
         for (int i = 0; i < 50; i++) {
-            if (subscriptionService.hasSubscribers(null, tableName)) return;
+            if (subscriptionService.hasSubscribers(null, TableRef.parse(tableName))) return;
             Thread.sleep(100);
         }
         fail("Subscription for '" + tableName + "' not registered within 5 seconds");

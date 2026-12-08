@@ -13,6 +13,7 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.SubscriptionService;
+import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.HttpAnswer;
@@ -267,7 +268,7 @@ class NeverExposeIntegrationTest extends EngineIntegrationTest {
 
     /** An event published before its subscribers are attached is lost, so the test waits for them. */
     private void awaitSubscribers(String table) {
-        await().atMost(Duration.ofSeconds(10)).until(() -> subscriptionService.hasSubscribers(PROJECT, table));
+        await().atMost(Duration.ofSeconds(10)).until(() -> subscriptionService.hasSubscribers(PROJECT, TableRef.parse(table)));
     }
 
     private void publish(String schema, String table, String data) {
