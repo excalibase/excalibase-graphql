@@ -249,6 +249,7 @@ public final class TenantDocumentEngines implements AutoCloseable {
     /** Only named fields of the project's own record and permissions: no URI and no hand-written rule can get in. */
     private Map<String, Object> settings(TenantDatabase database, PermissionSet document) {
         VaultCredentials credentials = database.document();
+        DocumentEngines.requireUndotted(credentials.database());
         Map<String, Object> settings = new HashMap<>();
         settings.put("host", credentials.host());
         settings.put("port", credentials.port());

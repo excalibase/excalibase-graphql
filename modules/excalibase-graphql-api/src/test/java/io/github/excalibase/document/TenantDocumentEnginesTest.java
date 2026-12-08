@@ -372,4 +372,15 @@ class TenantDocumentEnginesTest {
         assertThat(built).hasSize(1);
         verify(built.getFirst().engine()).close();
     }
+
+    @Test
+    void aDatabaseNameWithADot_isNeverBuiltIntoAnEngine() {
+        VaultCredentials dotted = new VaultCredentials(HOST_A, "10260", "a.b", "engine", "pw", null,
+                DatabaseEngine.DOCUMENTDB, "CA-dotted", COLLECTIONS_A);
+        when(databases.getDatabase(null, PROJECT_A)).thenReturn(TenantDatabase.ofDocument(PROJECT_A, dotted));
+
+        assertThatThrownBy(() -> engines.engineFor(PROJECT_A)).isInstanceOf(TenantDatabaseUnreachableException.class)
+                .hasRootCauseMessage("The document database \"a.b\" has a dot in its name: its changes could not be told from another collection's");
+        assertThat(built).isEmpty();
+    }
 }

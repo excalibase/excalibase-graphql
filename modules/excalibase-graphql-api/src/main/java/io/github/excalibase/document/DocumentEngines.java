@@ -101,6 +101,7 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
             throw new IllegalStateException("The " + databaseType + " database \"" + database
                     + "\" has a reserved name (app.reserved-schemas): its realtime changes would never be delivered");
         }
+        requireUndotted(database);
         this.databaseType = databaseType;
         this.permissions = permissions;
         this.projectId = projectId;
@@ -242,6 +243,17 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
         RequestCaller caller = new RequestCaller(principal == null ? Principal.anonymous() : principal, projectId);
         return built.engine().changes(collection, caller)
                 .map(filter -> new Changes(database + "." + collection, filter, built.version()));
+    }
+
+    /**
+     * A change is published under {@code database.collection} and read back by splitting at the first dot, which
+     * holds only while no database name has a dot (MongoDB forbids one); a dotted name is refused where it appears.
+     */
+    static void requireUndotted(String database) {
+        if (database != null && database.indexOf('.') >= 0) {
+            throw new IllegalStateException("The document database \"" + database
+                    + "\" has a dot in its name: its changes could not be told from another collection's");
+        }
     }
 
     /** Whether the database answers now; false when no engine could be built yet (permissions not loaded, a refused rule). */
