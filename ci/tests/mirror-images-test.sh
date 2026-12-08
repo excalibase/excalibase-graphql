@@ -136,6 +136,10 @@ catches "DockerImageName . parse with spaces" "nosuch/ws:7" modules/m/src/test/j
    "nosuch/ws:7"); }'
 catches "a constant of any name holding a tag the list lacks" "postgres:15" modules/m/src/test/java/A.java 'class A { static final String BASE = "postgres:15"; }'
 catches "a constant shaped like user/repo:tag" "nosuch/user:1.2" modules/m/src/test/java/A.java 'class A { static final String SOMETHING = "nosuch/user:1.2"; }'
+# The unpinned-image check's own cases name images on purpose (EXC-332); those two files are not scanned, any other script still is.
+passes "the unpinned-image check's examples" scripts/unpinned_images_test.py 'cases = ["docker run --rm nosuch/example:latest", "    image: nosuch/example:1"]'
+passes "the unpinned-image check itself" scripts/unpinned_images.py '# docker run --rm nosuch/example:latest'
+catches "an image in a script next to them" "nosuch/other:9" scripts/other_images_test.py 'docker run --rm nosuch/other:9 true'
 passes "host:port, scope and plain-word literals" modules/m/src/test/java/A.java 'class A { String a = "host:8080"; String b = "metrics:read"; String c = "plain"; String d = "application/json"; }'
 passes "a stage copied from, options and volumes" scripts/x.sh 'docker run --rm -e A=b -v /a:/b $IMAGE cmd'
 passes "COPY --from a stage" Dockerfile 'FROM scratch AS build
