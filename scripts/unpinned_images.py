@@ -15,6 +15,7 @@ line that no longer matches anything, so the list can only shrink. Floating majo
 (excalibase/x:1.9, :1) are the release scheme and are published, not consumed, so they are findings only where used.
 """
 import re
+import shlex
 import subprocess
 import sys
 
@@ -26,6 +27,18 @@ FILE_KINDS = re.compile(r"(?:^|/)(?:Dockerfile[^/]*|[^/]*\.(?:ya?ml|tpl|sh|txt|d
 FROM = re.compile(r"^\s*FROM\s+(?:--\S+\s+)*(\S+)", re.I)
 KEY = re.compile(r"""^\s*(?:-\s+)?(?:export\s+)?(?:[A-Za-z0-9_.-]*[iI]mage|[A-Z0-9_]*_IMAGE)\s*[:=]\s*["']?([^\s"']+)""")
 RUN = re.compile(r"\b(?:docker|podman)\s+(?:container\s+|image\s+)?(?:run|create|pull)\b(.*)")
+# `docker run` flags that take the next word as their value; any other flag is taken to stand alone.
+VALUE_FLAGS = {
+    "--name", "-p", "--publish", "-v", "--volume", "-e", "--env", "--env-file", "--network", "--net", "--entrypoint", "-w", "--workdir",
+    "-u", "--user", "-l", "--label", "--label-file", "--add-host", "--cap-add", "--cap-drop", "--device", "--dns", "--dns-search", "-h",
+    "--hostname", "-m", "--memory", "--cpus", "--restart", "--platform", "--pull", "--mount", "--tmpfs", "--security-opt", "--ulimit",
+    "--pids-limit", "--log-driver", "--log-opt", "--stop-timeout", "--stop-signal", "--shm-size", "--group-add", "--cidfile", "--sysctl",
+    "--ip", "--ip6", "--cgroupns", "--userns", "--pid", "--ipc", "--uts", "--runtime", "--gpus", "-a", "--attach", "--expose", "--link",
+    "--volumes-from", "--health-cmd", "--health-interval", "--health-retries", "--health-timeout", "--health-start-period",
+    "--memory-swap", "--cpu-shares", "--cpuset-cpus", "--blkio-weight", "--oom-score-adj", "--annotation", "--cgroup-parent", "--mac-address",
+    "--network-alias", "--domainname", "-c", "--cpu-period", "--cpu-quota", "--kernel-memory", "--memory-reservation", "--detach-keys",
+}
+SEPARATORS = {"&&", "||", ";", "|", "&", ";;"}
 SKIP_PATH = re.compile(r"(?:^|/)(?:docs|node_modules|testdata)/|_test\.|-test\.sh$|\.golden")
 
 
@@ -62,9 +75,43 @@ def verdict(ref, stages):
     return "tag without a digest"
 
 
+def logical_lines(text):
+    """(first line number, text) with a trailing backslash joined to the next line, as the shell reads it."""
+    joined, start, buffer = [], 1, ""
+    for number, line in enumerate(text.splitlines(), 1):
+        if not buffer:
+            start = number
+        if line.endswith("\\"):
+            buffer += line[:-1] + " "
+            continue
+        joined.append((start, buffer + line))
+        buffer = ""
+    if buffer:
+        joined.append((start, buffer))
+    return joined
+
+
+def image_argument(rest):
+    """The image of a `docker run|create|pull` command line: the first word that is neither a flag nor a flag's value."""
+    try:
+        words = shlex.split(rest, comments=True, posix=True)
+    except ValueError:
+        words = rest.split()
+    words = words[: next((i for i, w in enumerate(words) if w in SEPARATORS), len(words))]
+    skip = False
+    for word in words:
+        if skip:
+            skip = False
+        elif word.startswith("-"):
+            skip = "=" not in word and word in VALUE_FLAGS
+        else:
+            return word
+    return None
+
+
 def refs_in(path, text):
     stages, found = set(), []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in logical_lines(text):
         if line.lstrip().startswith("#"):
             continue
         match = FROM.match(line) if DOCKERFILE.search(path) else None
@@ -82,9 +129,10 @@ def refs_in(path, text):
             continue
         match = RUN.search(line)
         if match:
-            words = [w for w in match.group(1).split() if not w.startswith("-") and not w.startswith("$")]
-            if words and "/" in words[0] or words and ":" in words[0]:
-                found.append((number, words[0]))
+            image = image_argument(match.group(1))
+            # A bare word (`podman run status` in a test's own CLI) is not read as an image; a tag-less one needs a registry path.
+            if image and not image.startswith("$") and ("/" in image or ":" in image):
+                found.append((number, image))
     return [(n, r) for n, r in found if verdict(r, stages)], stages
 
 
