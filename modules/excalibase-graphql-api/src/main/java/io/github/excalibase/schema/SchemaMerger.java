@@ -15,12 +15,25 @@ final class SchemaMerger {
     void merge(SchemaInfo target, String schema, SchemaInfo source) {
         for (String table : source.getTableNames()) {
             String key = schema + "." + table;
+            requireFree(target, schema, key);
             mergeColumns(target, source, schema, table, key);
             target.setTableSchema(key, schema);
             mergePrimaryKeys(target, source, table, key);
             source.getUniqueKeys(table).forEach((name, columns) -> target.addUniqueKey(key, name, columns));
             mergeViews(target, source, table, key);
             mergeComputedFields(target, source, table, key);
+        }
+    }
+
+    /**
+     * A table is known by {@code schema.table}, so two (schema, table) pairs that join alike would share one view
+     * entry and one permission rule; reflection is refused rather than let a rule reach the wrong table.
+     */
+    private static void requireFree(SchemaInfo target, String schema, String key) {
+        String holder = target.getTableSchema(key);
+        if (holder != null && !holder.equals(schema)) {
+            throw new IllegalStateException("Schemas \"" + holder + "\" and \"" + schema + "\" both reach the table key \""
+                    + key + "\": a dotted schema or table name makes it ambiguous, rename one");
         }
     }
 

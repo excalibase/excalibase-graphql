@@ -4,6 +4,8 @@ import io.github.excalibase.schema.SchemaInfo.ColumnDeclaration;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SchemaMergerTest {
 
@@ -33,5 +35,33 @@ class SchemaMergerTest {
 
         assertThat(merged.getColumnDeclaration("shop.notes", "pinned")).isEqualTo(new ColumnDeclaration("tinyint(1)", null, null));
         assertThat(merged.getColumnDeclaration("shop.notes", "id")).isNull();
+    }
+
+    @Test
+    void twoPairsThatJoinToTheSameKey_areRefusedNotMerged() {
+        SchemaInfo dottedSchema = new SchemaInfo();
+        dottedSchema.addColumn("c", "id", "int");
+        SchemaInfo dottedTable = new SchemaInfo();
+        dottedTable.addColumn("b.c", "name", "text");
+        SchemaInfo merged = new SchemaInfo();
+        SchemaMerger merger = new SchemaMerger();
+        merger.merge(merged, "a.b", dottedSchema);
+
+        assertThatThrownBy(() -> merger.merge(merged, "a", dottedTable))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("a.b.c");
+        assertThat(merged.getColumns("a.b.c")).containsExactly("id");
+        assertThat(merged.getTableSchema("a.b.c")).isEqualTo("a.b");
+    }
+
+    @Test
+    void mergingTheSameSchemaTwice_isNotACollision() {
+        SchemaInfo source = new SchemaInfo();
+        source.addColumn("c", "id", "int");
+        SchemaInfo merged = new SchemaInfo();
+        SchemaMerger merger = new SchemaMerger();
+        merger.merge(merged, "a", source);
+
+        assertThatCode(() -> merger.merge(merged, "a", source)).doesNotThrowAnyException();
     }
 }

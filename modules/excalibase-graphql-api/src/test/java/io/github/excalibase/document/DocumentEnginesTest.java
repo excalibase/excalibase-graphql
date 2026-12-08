@@ -256,4 +256,14 @@ class DocumentEnginesTest {
             assertThat(CountingProvider.LAST_REST.get()).isNull();
         }
     }
+
+    @Test
+    void aDatabaseNameWithADot_isRefusedAtStart() {
+        PermissionProvider provider = serving(new AtomicReference<>(document(1, BoolExp.TRUE)));
+        String collectionsDir = collections.toString();
+
+        assertThatThrownBy(() -> new DocumentEngines("mongodb", "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=100", "a.b",
+                collectionsDir, 1000, 30, PROJECT, provider, ""))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("a.b").hasMessageContaining("dot");
+    }
 }
