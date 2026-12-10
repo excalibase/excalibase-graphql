@@ -1,8 +1,6 @@
 package io.github.excalibase.controller;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ArrayNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import graphql.language.Document;
 import graphql.language.Field;
@@ -18,13 +16,16 @@ import io.micronaut.http.HttpResponse;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Puts a GraphQL answer's fields in the order the query selected them, as the spec requires: the database
- * builds each object as JSON whose keys it sorts (Postgres jsonb, MySQL JSON).
+ * builds each object as JSON whose keys it sorts (Postgres jsonb, MySQL JSON). The answer's own tree is
+ * reordered in place; a second copy of every row cost as much as parsing the answer.
  */
 final class SelectionOrder {
 
@@ -47,33 +48,41 @@ final class SelectionOrder {
                 .forEach(fragment -> fragments.put(fragment.getName(), fragment));
         Map<String, Object> ordered = new LinkedHashMap<>();
         body.forEach((key, value) -> ordered.put(String.valueOf(key), value));
-        ordered.put(DATA_KEY, order(data, operations.getFirst().getSelectionSet(), fragments));
+        ordered.put(DATA_KEY, order(data, operations.getFirst().getSelectionSet(), fragments, new IdentityHashMap<>()));
         return Reply.status(answer.status()).body(ordered);
     }
 
-    private static JsonNode order(JsonNode node, SelectionSet selections, Map<String, FragmentDefinition> fragments) {
+    /** What a selection set asks for, worked out once however many rows it is applied to. */
+    private record Plan(List<Field> fields, List<String> keys, Set<String> wanted) {
+    }
+
+    private static JsonNode order(JsonNode node, SelectionSet selections, Map<String, FragmentDefinition> fragments,
+                                  Map<SelectionSet, Plan> plans) {
         if (node == null || selections == null) {
             return node;
         }
         if (node.isArray()) {
-            ArrayNode items = JsonNodeFactory.instance.arrayNode();
-            node.forEach(item -> items.add(order(item, selections, fragments)));
-            return items;
-        }
-        if (!node.isObject()) {
+            node.forEach(item -> order(item, selections, fragments, plans));
             return node;
         }
-        List<Field> fields = fields(selections, fragments);
-        List<String> keys = fields.stream().map(SelectionOrder::key).toList();
-        JsonNode ordered = JsonFieldOrder.ordered(node, keys);
-        for (Field field : fields) {
-            JsonNode value = ordered.get(key(field));
+        if (!(node instanceof ObjectNode object)) {
+            return node;
+        }
+        Plan plan = plans.computeIfAbsent(selections, set -> planOf(set, fragments));
+        JsonFieldOrder.reorder(object, plan.keys(), plan.wanted());
+        for (Field field : plan.fields()) {
+            JsonNode value = object.get(key(field));
             if (value != null && field.getSelectionSet() != null) {
-                ((ObjectNode) ordered).set(key(field),
-                        order(value, field.getSelectionSet(), fragments));
+                order(value, field.getSelectionSet(), fragments, plans);
             }
         }
-        return ordered;
+        return object;
+    }
+
+    private static Plan planOf(SelectionSet selections, Map<String, FragmentDefinition> fragments) {
+        List<Field> fields = fields(selections, fragments);
+        List<String> keys = fields.stream().map(SelectionOrder::key).distinct().toList();
+        return new Plan(fields, keys, Set.copyOf(keys));
     }
 
     /** The fields of {@code selections}, fragments spread in place. */
