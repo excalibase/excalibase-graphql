@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -62,5 +63,43 @@ public final class JsonFieldOrder {
             }
         }
         return ordered;
+    }
+
+    /**
+     * Puts {@code keys} first in {@code object}, in that order, then any other field as it was; the object itself
+     * is changed, nothing is copied. An object already in that order is left untouched.
+     */
+    public static void reorder(ObjectNode object, List<String> keys) {
+        if (inOrder(object, keys)) {
+            return;
+        }
+        List<String> others = new ArrayList<>();
+        object.fieldNames().forEachRemaining(name -> {
+            if (!keys.contains(name)) {
+                others.add(name);
+            }
+        });
+        for (String key : keys) {
+            JsonNode value = object.remove(key);
+            if (value != null) {
+                object.set(key, value);
+            }
+        }
+        for (String name : others) {
+            object.set(name, object.remove(name));
+        }
+    }
+
+    private static boolean inOrder(ObjectNode object, List<String> keys) {
+        Iterator<String> present = object.fieldNames();
+        for (String key : keys) {
+            if (!object.has(key)) {
+                continue;
+            }
+            if (!present.hasNext() || !present.next().equals(key)) {
+                return false;
+            }
+        }
+        return !present.hasNext();
     }
 }
