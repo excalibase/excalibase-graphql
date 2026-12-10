@@ -20,6 +20,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Puts a GraphQL answer's fields in the order the query selected them, as the spec requires: the database
@@ -52,7 +53,7 @@ final class SelectionOrder {
     }
 
     /** What a selection set asks for, worked out once however many rows it is applied to. */
-    private record Plan(List<Field> fields, List<String> keys) {
+    private record Plan(List<Field> fields, List<String> keys, Set<String> wanted) {
     }
 
     private static JsonNode order(JsonNode node, SelectionSet selections, Map<String, FragmentDefinition> fragments,
@@ -68,7 +69,7 @@ final class SelectionOrder {
             return node;
         }
         Plan plan = plans.computeIfAbsent(selections, set -> planOf(set, fragments));
-        JsonFieldOrder.reorder(object, plan.keys());
+        JsonFieldOrder.reorder(object, plan.keys(), plan.wanted());
         for (Field field : plan.fields()) {
             JsonNode value = object.get(key(field));
             if (value != null && field.getSelectionSet() != null) {
@@ -80,7 +81,8 @@ final class SelectionOrder {
 
     private static Plan planOf(SelectionSet selections, Map<String, FragmentDefinition> fragments) {
         List<Field> fields = fields(selections, fragments);
-        return new Plan(fields, fields.stream().map(SelectionOrder::key).distinct().toList());
+        List<String> keys = fields.stream().map(SelectionOrder::key).distinct().toList();
+        return new Plan(fields, keys, Set.copyOf(keys));
     }
 
     /** The fields of {@code selections}, fragments spread in place. */

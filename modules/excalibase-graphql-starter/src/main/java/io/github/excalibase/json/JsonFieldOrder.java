@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Puts an object's fields in the order they were asked for. Both databases build rows as JSON values that
@@ -70,12 +71,17 @@ public final class JsonFieldOrder {
      * is changed, nothing is copied. An object already in that order is left untouched.
      */
     public static void reorder(ObjectNode object, List<String> keys) {
+        reorder(object, keys, Set.copyOf(keys));
+    }
+
+    /** As {@link #reorder(ObjectNode, List)}, with {@code wanted} the same keys as a set, built once by the caller. */
+    public static void reorder(ObjectNode object, List<String> keys, Set<String> wanted) {
         if (inOrder(object, keys)) {
             return;
         }
         List<String> others = new ArrayList<>();
         object.fieldNames().forEachRemaining(name -> {
-            if (!keys.contains(name)) {
+            if (!wanted.contains(name)) {
                 others.add(name);
             }
         });
