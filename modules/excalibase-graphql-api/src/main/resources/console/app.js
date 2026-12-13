@@ -1,11 +1,10 @@
 import { ApiError, getHistory, getHistoryEntry, getMetadata, getReplicas, getSchema, parseText, putMetadata,
   restoreHistory, signIn, signOut, signedIn, validateText } from "/console/api.js";
-import { describeChanges, exportName, rewriteLosesText, serialize, setOperation, widens, withJwt } from "/console/docmodel.js";
+import { describeChanges, exportName, jwtChanged, rewriteLosesText, serialize, setOperation, widens } from "/console/docmodel.js";
 import { h, mount, rootElement, saveAs, showModal } from "/console/dom.js";
 import { classify, documentView, saveBar, saveDialog } from "/console/editor.js";
 import { gridView, roleProblem, columnRoles } from "/console/grid.js";
 import { historyView, restoreDialog, restoreFailure } from "/console/history.js";
-import { jwtView } from "/console/jwt.js";
 import { describe, loginView, metaFields, replicasView, tablesView, validateView } from "/console/views.js";
 
 const root = rootElement();
@@ -162,18 +161,14 @@ async function addRole(name) {
   shell(await gridTab(problem));
 }
 
+const JWT_MOVED = "Token settings are not changed from this console. Use the new console (EXCALIBASE_CONSOLE_UI=next). "
+  + "A jwt: section that is already in the document can stay as it is.";
+
+/** Token settings live in the new console; this one has no form for them and refuses a text that changes the jwt section. */
 async function tokenTab() {
-  const tree = await readTree();
-  if (!tree) {
-    return invalidDraft();
-  }
-  return jwtView(tree.jwt, (section) => {
-    if (treeLost()) {
-      return;
-    }
-    rewriteFrom(withJwt(state.tree, Object.keys(section).length > 0 ? section : null));
-    showTab("document");
-  });
+  return h("section", {}, h("h2", {}, "Sample token"),
+    h("p", { class: "hint", id: "token-moved" },
+      "Token settings are no longer edited here. Use the new console (EXCALIBASE_CONSOLE_UI=next) to read a sample token and set the engine's token settings."));
 }
 
 /** One save at a time: a second click while the warning or the write is pending does nothing. */
@@ -183,7 +178,13 @@ async function save() {
   }
   state.busy = true;
   try {
-    const { changes, invalid } = await changesOfSave();
+    const { changes, invalid, jwtChanged: jwtEdited } = await changesOfSave();
+    if (jwtEdited) {
+      state.outcome = { kind: "invalid", errors: [JWT_MOVED] };
+      state.busy = false;
+      await showTab(active);
+      return;
+    }
     const comment = state.rewriteLoses && !state.skipRewriteWarning;
     // Fails closed: a list that could not be built asks. A text the engine refuses goes on, and its errors are shown.
     const wider = !invalid && (changes === null || widens(changes));
@@ -215,7 +216,7 @@ async function changesBetween(fromText, toText) {
     if (!from.valid) {
       return { changes: null, invalid: false };
     }
-    return { changes: describeChanges(from.tree, to.tree), invalid: false };
+    return { changes: describeChanges(from.tree, to.tree), invalid: false, jwtChanged: jwtChanged(from.tree, to.tree) };
   } catch {
     return { changes: null, invalid: false };
   }
@@ -258,7 +259,13 @@ async function askRestore(entry) {
     return;
   }
   state.busy = true;
-  const { changes } = await changesBetween(state.meta.text, entry.text);
+  const { changes, jwtChanged: jwtEdited } = await changesBetween(state.meta.text, entry.text);
+  if (jwtEdited) {
+    state.busy = false;
+    state.historyNote = { kind: "error", text: JWT_MOVED };
+    await showTab("history");
+    return;
+  }
   let confirmed = false;
   const close = showModal(root, restoreDialog(entry, state.draft !== (state.meta.text ?? ""), changes, {
     onCancel: () => close(),

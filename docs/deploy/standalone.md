@@ -194,14 +194,14 @@ Every save through the console or the admin API adds the text it replaces to `pe
   Two replicas sharing a writable file can overwrite each other. Use `db` or `s3` with more than one replica.
 - **No IRSA or AWS role credentials yet.** The s3 source takes static keys only. On AWS, use an IAM user with a
   narrow policy, or serve the object through a presigned URL with the `url` source.
-- **Saving from the grid or the sample-token form writes JSON and drops YAML comments and your own layout.** The
+- **Saving from the grid writes JSON and drops YAML comments and your own layout.** The
   console asks before such a save when the text it started from has comments or layout to lose: you confirm or
   cancel, and cancel writes nothing. The warning lists what the save changes. A save that gives a role an operation
   (red), rewrites a rule or changes the token settings (amber) always asks first, comments or not, and "Do not warn
   me about comments again in this tab" never hides that; a save that only removes access does not ask. Restore shows the same list. The text you replace stays in the history. To keep comments in the live file, edit it yourself
   and let the engine pick it up.
 - **The data browser, the API explorer and the row-rule builder are not built yet.** Their menu entries say so. The
-  console has the tables and their relationships, the permissions grid and YAML view, a sample token, the history of
+  console has the tables and their relationships, the permissions grid and YAML view, the history of
   a file source, replicas and export. Rules with a row filter show as "Some rows" and are edited as YAML.
 - **Row rules (Permissions, Row rules) build a rule from tests.** Pick a table, a role and which rule (the rows a
   role reads, adds, changes or removes), then add tests such as "owner_id is the signed-in user", grouped as "all of"

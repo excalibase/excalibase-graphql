@@ -61,9 +61,6 @@ export function setOperation(tree, table, role, operation, on) {
   });
 }
 
-export function withJwt(tree, jwt) {
-  return jwt ? { ...omit(tree, "jwt"), jwt } : omit(tree, "jwt");
-}
 
 const OPERATION_MARKS = [["gained", "+"], ["lost", "-"], ["changed", "~"]];
 
@@ -116,6 +113,11 @@ function functionLines(before, after) {
     const line = { role: null, table: name, gained: [], lost: [], changed: [], text: "function " + name + ": " + verb };
     return verb === "removed" ? { ...line, lost: ["function"] } : { ...line, changed: ["function"], other: true };
   }).filter(Boolean);
+}
+
+/** True when the token settings of two trees differ. The legacy console refuses to write that; an unchanged jwt passes. */
+export function jwtChanged(before, after) {
+  return !same(before.jwt, after.jwt);
 }
 
 /** The token settings and every top-level key this page does not know: a key the grammar adds later still asks. */

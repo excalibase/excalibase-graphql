@@ -16,9 +16,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ConsoleSourceTest {
 
     private static final List<String> SCRIPTS = List.of("app.js", "api.js", "dom.js", "views.js", "editor.js",
-            "grid.js", "jwt.js", "docmodel.js", "diff.js", "history.js");
+            "grid.js", "docmodel.js", "diff.js", "history.js");
     private static final List<String> OUTSIDE_DOM = List.of("app.js", "api.js", "views.js", "editor.js", "grid.js",
-            "jwt.js", "docmodel.js", "diff.js", "history.js");
+            "docmodel.js", "diff.js", "history.js");
 
     /**
      * The page's own {@code document} used as an identifier: member access, an alias, an argument, or reached through
@@ -105,6 +105,16 @@ class ConsoleSourceTest {
 
         assertThat(list.group(1)).doesNotContain("src", "href", "srcdoc", "style", "action", "formaction", "data", "on");
         assertThat(read("dom.js")).contains("ATTRIBUTES.has(name)");
+    }
+
+    @Test
+    @DisplayName("the legacy console has no sample-token flow that writes a jwt section; it points to the new console")
+    void legacyConsoleWritesNoJwtSection() throws IOException {
+        for (String name : SCRIPTS) {
+            assertThat(read(name)).as(name).doesNotContain("withJwt", "jwtView", "buildSection", "apply-jwt");
+        }
+        assertThat(read("app.js")).contains("token-moved");
+        assertThat(count(read("app.js"), "if (jwtEdited) {")).as("save and restore both refuse a changed jwt").isEqualTo(2);
     }
 
     private static int count(String text, String needle) {

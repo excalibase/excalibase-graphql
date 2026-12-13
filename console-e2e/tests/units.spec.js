@@ -61,6 +61,18 @@ test.describe("lineDiff", () => {
   });
 });
 
+test.describe("jwtChanged", () => {
+  test("an unchanged, absent or null jwt is not a change; any difference is", async () => {
+    const { jwtChanged } = await modelModule();
+    const jwt = { secret: "env:S", audience: "a" };
+    expect(jwtChanged({ jwt, tables: [] }, { jwt: { ...jwt }, tables: [rule("public.a", "x", "select")] })).toBe(false);
+    expect(jwtChanged({ tables: [] }, { jwt: null, tables: [] })).toBe(false);
+    expect(jwtChanged({ tables: [] }, { jwt, tables: [] })).toBe(true);
+    expect(jwtChanged({ jwt, tables: [] }, { tables: [] })).toBe(true);
+    expect(jwtChanged({ jwt, tables: [] }, { jwt: { ...jwt, audience: "b" }, tables: [] })).toBe(true);
+  });
+});
+
 test.describe("describeChanges", () => {
   test("a gained operation is a gain; a lost one is not; both on one line", async () => {
     const { describeChanges } = await modelModule();
