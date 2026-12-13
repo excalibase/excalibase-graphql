@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 
 /**
  * The files of one console, found by exact name only. A request never builds a classpath path: it is looked up in an
- * allowlist that is fixed at start (the twelve legacy files, or what a build's manifest lists), and only then is the
+ * allowlist that is fixed at start (the eleven legacy files, or what a build's manifest lists), and only then is the
  * file read, once, from a path the allowlist itself carries. There is nothing to traverse.
  */
 public final class ConsoleAssets {
@@ -110,7 +110,6 @@ public final class ConsoleAssets {
             Map.entry("views.js", SCRIPT),
             Map.entry("editor.js", SCRIPT),
             Map.entry("grid.js", SCRIPT),
-            Map.entry("jwt.js", SCRIPT),
             Map.entry("docmodel.js", SCRIPT),
             Map.entry("diff.js", SCRIPT),
             Map.entry("history.js", SCRIPT),
@@ -134,7 +133,7 @@ public final class ConsoleAssets {
         this.assets = Collections.unmodifiableMap(assets);
     }
 
-    /** The plain-script console: its twelve files from {@code /console}. */
+    /** The plain-script console: its eleven files from {@code /console}. */
     public static ConsoleAssets legacy() {
         Map<String, Asset> found = new LinkedHashMap<>();
         LEGACY_TYPES.forEach((name, type) -> {

@@ -144,11 +144,11 @@ class ConsoleAssetsTest {
     }
 
     @Test
-    void theLegacyConsoleKeepsItsTwelveFiles() {
+    void theLegacyConsoleKeepsItsElevenFiles() {
         ConsoleAssets legacy = ConsoleAssets.legacy();
 
         assertThat(legacy.names()).containsExactlyInAnyOrder("index.html", "app.js", "api.js", "dom.js", "views.js",
-                "editor.js", "grid.js", "jwt.js", "docmodel.js", "diff.js", "history.js", "style.css");
+                "editor.js", "grid.js", "docmodel.js", "diff.js", "history.js", "style.css");
         assertThat(legacy.find("app.js").orElseThrow().immutable()).isFalse();
         assertThat(legacy.find("app.js").orElseThrow().contentType()).isEqualTo("text/javascript; charset=utf-8");
     }

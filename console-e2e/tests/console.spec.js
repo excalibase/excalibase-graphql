@@ -204,36 +204,6 @@ test("the grid writes a rule for a ticked box, keeps hand-written rules, and add
   expect(saved.tables.find((rule) => rule.role === "user").select.filter).toEqual({ owner_id: { _eq: "X-Excalibase-User-Id" } });
 });
 
-test("a sample token is read in the browser, its claims are picked, and the settings save", async ({ page, request }) => {
-  const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const token = `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: "u-1", role: "user", app: { org: "acme" } })}.signature`;
-  const sent = [];
-  page.on("request", (outgoing) => sent.push(outgoing.postData() || ""));
-  await signIn(page);
-  await page.getByRole("tab", { name: "Sample token" }).click();
-
-  await page.locator("#sample-token").fill(token);
-  await page.locator("#decode").click();
-  await expect(page.locator("#sample-token")).toHaveValue("");
-  const row = (claim) => page.locator("tr", { has: page.getByText(claim, { exact: true }) });
-  await row("role").getByRole("button", { name: "Role" }).click();
-  await row("sub").getByRole("button", { name: "User id" }).click();
-  await row("app.org").getByRole("button", { name: "Extra" }).click();
-  await expect(page.getByText("X-Excalibase-org from app.org")).toBeVisible();
-  await page.locator("#jwt-audience").fill("my-api");
-  await page.locator("#jwt-secret").fill("env:E2E_JWT_SECRET");
-  await page.locator("#apply-jwt").click();
-
-  await expect(page.locator("#draft")).toHaveValue(/"jwt"[\s\S]*"userId": "sub"[\s\S]*"org": "app.org"/);
-  await page.locator("#save").click();
-  await page.locator("#rewrite-save").click();
-  await expect(page.getByText(/^Saved\. The engine now serves version/)).toBeVisible();
-  const saved = JSON.parse((await metadata(request)).document);
-  expect(saved.jwt).toMatchObject({ audience: "my-api", secret: "env:E2E_JWT_SECRET", claims: { role: "role", userId: "sub", extra: { org: "app.org" } } });
-  expect(sent.join("\n")).not.toContain(token);
-  expect(await page.evaluate(() => JSON.stringify({ ...window.sessionStorage, ...window.localStorage }))).not.toContain("eyJ");
-});
-
 test("Export downloads the document as a file, under the strict policy", async ({ page }) => {
   const violations = [];
   page.on("console", (message) => { if (/Content Security Policy|Trusted Type/i.test(message.text())) { violations.push(message.text()); } });
@@ -439,21 +409,6 @@ test("typing on the Document tab after a grid edit still warns, and cancel keeps
   expect((await metadata(request)).document).toBe(EXAMPLE);
 });
 
-test("typing on the Document tab after a token edit still warns", async ({ page, request }) => {
-  await signIn(page);
-  await page.getByRole("tab", { name: "Sample token" }).click();
-  await page.locator("#jwt-audience").fill("my-api");
-  await page.locator("#apply-jwt").click();
-  await expect(page.locator("#draft")).toBeVisible();
-  await touchDraft(page);
-
-  await page.locator("#save").click();
-
-  await expect(page.locator("#rewrite-warning")).toContainText(WARNING);
-  await page.locator("#rewrite-cancel").click();
-  expect((await metadata(request)).document).toBe(EXAMPLE);
-});
-
 test("comments pasted on the Document tab before a grid edit are warned about too", async ({ page, request }) => {
   await replaceDocument(request, PLAIN);
   await signIn(page);
@@ -486,31 +441,6 @@ test("a click on a grid that outlived its tree redraws instead of throwing", asy
 
   await expect(page.getByLabel("select public.todos anon")).toBeChecked();
   await expect(page.getByLabel("insert public.todos anon")).not.toBeChecked();
-  expect(problems).toEqual([]);
-});
-
-test("a sample-token apply on a form that outlived its tree redraws instead of throwing", async ({ page }) => {
-  const problems = [];
-  page.on("pageerror", (error) => problems.push(error.message));
-  await signIn(page);
-  await tickAnonSelect(page);
-  await page.getByRole("tab", { name: "Sample token" }).click();
-  await expect(page.locator("#jwt-audience")).toBeVisible();
-  await page.locator("#save").click();
-  await expect(page.locator("#rewrite-warning")).toBeVisible();
-  let release;
-  const held = new Promise((resolve) => { release = resolve; });
-  await page.route("**/_admin/v1/parse", async (route) => {
-    await held;
-    await route.continue();
-  });
-  await page.locator("#rewrite-save").click();
-
-  await page.locator("#jwt-audience").fill("another-api");
-  await page.locator("#apply-jwt").click({ noWaitAfter: true });
-  release();
-
-  await expect(page.locator("#jwt-audience")).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -574,26 +504,6 @@ test("a comment typed between two grid edits is warned about before the save", a
   await addComment(page);
   await page.getByRole("tab", { name: "Grid" }).click();
   await page.getByLabel("insert public.todos anon").check();
-
-  await page.locator("#save").click();
-
-  await expect(page.locator("#rewrite-warning")).toBeVisible();
-  await page.locator("#rewrite-cancel").click();
-  expect((await metadata(request)).document).toBe(PLAIN);
-});
-
-test("a comment typed between two token edits is warned about before the save", async ({ page, request }) => {
-  await replaceDocument(request, PLAIN);
-  await signIn(page);
-  await page.getByRole("tab", { name: "Sample token" }).click();
-  await page.locator("#jwt-audience").fill("first");
-  await page.locator("#apply-jwt").click();
-  await expect(page.locator("#draft")).toBeVisible();
-  await addComment(page);
-  await page.getByRole("tab", { name: "Sample token" }).click();
-  await page.locator("#jwt-audience").fill("second");
-  await page.locator("#apply-jwt").click();
-  await expect(page.locator("#draft")).toBeVisible();
 
   await page.locator("#save").click();
 
@@ -747,18 +657,6 @@ test.describe("the list of what a save changes", () => {
     await expect(loss).not.toHaveCSS("color", "rgb(180, 35, 24)");
   });
 
-  test("a sample-token edit says the token settings change", async ({ page, request }) => {
-    await replaceDocument(request, WITH_JWT);
-    await signIn(page);
-    await page.getByRole("tab", { name: "Sample token" }).click();
-    await page.locator("#jwt-audience").fill("another-api");
-    await page.locator("#apply-jwt").click();
-    await expect(page.locator("#draft")).toBeVisible();
-
-    await page.locator("#save").click();
-
-    await expect(page.locator("#rewrite-changes")).toContainText("token settings");
-  });
 });
 
 const AMBER = "rgb(181, 71, 8)";
@@ -833,19 +731,15 @@ test.describe("a save that widens access always asks", () => {
     expect((await metadata(request)).document).toBe(EXAMPLE);
   });
 
-  test("a token change is listed in amber and asks", async ({ page, request }) => {
-    await replaceDocument(request, JSON.stringify({ format: 1, projectId: "my-app",
-      jwt: { secret: "env:JWT_SECRET", algorithms: ["HS256"], audience: "my-app-api" }, tables: [] }, null, 2) + "\n");
+  test("the Sample token tab points to the new console and writes no jwt section", async ({ page, request }) => {
+    const before = (await metadata(request)).document;
     await signIn(page);
+
     await page.getByRole("tab", { name: "Sample token" }).click();
-    await page.locator("#jwt-audience").fill("another-api");
-    await page.locator("#apply-jwt").click();
-    await expect(page.locator("#draft")).toBeVisible();
 
-    await page.locator("#save").click();
-
-    await expect(page.locator("#rewrite-changes li", { hasText: "token settings" })).toHaveCSS("color", AMBER);
-    await page.locator("#rewrite-cancel").click();
+    await expect(page.locator("#token-moved")).toContainText("new console");
+    await expect(page.locator("#sample-token, #apply-jwt")).toHaveCount(0);
+    expect((await metadata(request)).document).toBe(before);
   });
 
   test("an edit that only removes access saves without asking", async ({ page, request }) => {

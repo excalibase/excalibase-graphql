@@ -61,9 +61,6 @@ export function setOperation(tree, table, role, operation, on) {
   });
 }
 
-export function withJwt(tree, jwt) {
-  return jwt ? { ...omit(tree, "jwt"), jwt } : omit(tree, "jwt");
-}
 
 const OPERATION_MARKS = [["gained", "+"], ["lost", "-"], ["changed", "~"]];
 

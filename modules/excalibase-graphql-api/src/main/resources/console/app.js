@@ -1,11 +1,10 @@
 import { ApiError, getHistory, getHistoryEntry, getMetadata, getReplicas, getSchema, parseText, putMetadata,
   restoreHistory, signIn, signOut, signedIn, validateText } from "/console/api.js";
-import { describeChanges, exportName, rewriteLosesText, serialize, setOperation, widens, withJwt } from "/console/docmodel.js";
+import { describeChanges, exportName, rewriteLosesText, serialize, setOperation, widens } from "/console/docmodel.js";
 import { h, mount, rootElement, saveAs, showModal } from "/console/dom.js";
 import { classify, documentView, saveBar, saveDialog } from "/console/editor.js";
 import { gridView, roleProblem, columnRoles } from "/console/grid.js";
 import { historyView, restoreDialog, restoreFailure } from "/console/history.js";
-import { jwtView } from "/console/jwt.js";
 import { describe, loginView, metaFields, replicasView, tablesView, validateView } from "/console/views.js";
 
 const root = rootElement();
@@ -162,18 +161,11 @@ async function addRole(name) {
   shell(await gridTab(problem));
 }
 
+/** Token settings live in the engine settings of the new console; this console no longer writes a jwt section. */
 async function tokenTab() {
-  const tree = await readTree();
-  if (!tree) {
-    return invalidDraft();
-  }
-  return jwtView(tree.jwt, (section) => {
-    if (treeLost()) {
-      return;
-    }
-    rewriteFrom(withJwt(state.tree, Object.keys(section).length > 0 ? section : null));
-    showTab("document");
-  });
+  return h("section", {}, h("h2", {}, "Sample token"),
+    h("p", { class: "hint", id: "token-moved" },
+      "Token settings are no longer edited here. Use the new console (EXCALIBASE_CONSOLE_UI=next) to read a sample token and set the engine's token settings."));
 }
 
 /** One save at a time: a second click while the warning or the write is pending does nothing. */
