@@ -758,7 +758,7 @@ test.describe("a save that widens access always asks", () => {
     expect((await metadata(request)).document).toBe(served);
   });
 
-  test("restoring a version whose jwt: section differs is refused; one with the same jwt: restores", async ({ page, request }) => {
+  test("restoring a version whose jwt: section differs is refused", async ({ page, request }) => {
     fs.rmSync(HISTORY_FILE, { force: true });
     await replaceDocument(request, WITH_JWT);
     await signIn(page);
@@ -767,7 +767,7 @@ test.describe("a save that widens access always asks", () => {
     await expect(savedMessage(page)).toBeVisible();
     await replaceDocument(request, EXAMPLE);
     await page.reload();
-    await signIn(page);
+    await expect(page.locator("#draft")).toBeVisible();
     await page.getByRole("tab", { name: "History" }).click();
     await page.locator("#history-list tbody tr").last().getByRole("button", { name: "View" }).click();
     await page.locator("#restore").click();
