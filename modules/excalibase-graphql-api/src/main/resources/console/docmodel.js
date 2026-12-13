@@ -115,6 +115,11 @@ function functionLines(before, after) {
   }).filter(Boolean);
 }
 
+/** True when the token settings of two trees differ. The legacy console refuses to write that; an unchanged jwt passes. */
+export function jwtChanged(before, after) {
+  return !same(before.jwt, after.jwt);
+}
+
 /** The token settings and every top-level key this page does not know: a key the grammar adds later still asks. */
 function otherLines(before, after) {
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => !TABLE_KEYS.has(key)).sort();

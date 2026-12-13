@@ -139,11 +139,24 @@ const WITH_JWT = EXAMPLE.replace("tables:", `jwt:
     userId: sub
 tables:`);
 
-test("saving a document that still has a jwt: section says it is deprecated, apart from any database warning", async ({ page }) => {
+const JWT_REFUSAL = "Token settings are not changed from this console";
+
+test("a text that adds a jwt: section is refused with a pointer to the new console, and nothing is written", async ({ page, request }) => {
+  const before = (await metadata(request)).document;
   await signIn(page);
   await editDraft(page, WITH_JWT + "# note\n");
   await page.locator("#save").click();
-  await page.locator("#rewrite-save").click();
+
+  await expect(page.getByRole("alert")).toContainText(JWT_REFUSAL);
+  await expect(page.locator("dialog")).toHaveCount(0);
+  expect((await metadata(request)).document).toBe(before);
+});
+
+test("a document whose jwt: section is unchanged still saves, and says it is deprecated", async ({ page, request }) => {
+  await replaceDocument(request, WITH_JWT);
+  await signIn(page);
+  await editDraft(page, WITH_JWT + "# note\n");
+  await page.locator("#save").click();
   await expect(savedMessage(page)).toBeVisible();
 
   await expect(page.locator("#token-notes")).toContainText("deprecated");
@@ -728,6 +741,37 @@ test.describe("a save that widens access always asks", () => {
     const changed = page.locator("#rewrite-changes li", { hasText: "user · public.todos: ~ select" });
     await expect(changed).toHaveCSS("color", AMBER);
     await page.locator("#rewrite-cancel").click();
+    expect((await metadata(request)).document).toBe(EXAMPLE);
+  });
+
+  test("a token change typed on the Document tab is refused before any prompt (it replaced the amber prompt)", async ({ page, request }) => {
+    const served = JSON.stringify({ format: 1, projectId: "my-app",
+      jwt: { secret: "env:JWT_SECRET", algorithms: ["HS256"], audience: "my-app-api" }, tables: [] }, null, 2) + "\n";
+    await replaceDocument(request, served);
+    await signIn(page);
+    await editDraft(page, served.replace("my-app-api", "another-api"));
+
+    await page.locator("#save").click();
+
+    await expect(page.getByRole("alert")).toContainText("Token settings are not changed from this console");
+    await expect(page.locator("dialog")).toHaveCount(0);
+    expect((await metadata(request)).document).toBe(served);
+  });
+
+  test("restoring a version whose jwt: section differs is refused; one with the same jwt: restores", async ({ page, request }) => {
+    fs.rmSync(HISTORY_FILE, { force: true });
+    await replaceDocument(request, WITH_JWT);
+    await signIn(page);
+    await editDraft(page, WITH_JWT + "# note\n");
+    await page.locator("#save").click();
+    await expect(savedMessage(page)).toBeVisible();
+    await replaceDocument(request, EXAMPLE);
+    await page.reload();
+    await signIn(page);
+    await page.getByRole("tab", { name: "History" }).click();
+    await page.locator("#history-list tbody tr").last().getByRole("button", { name: "View" }).click();
+    await page.locator("#restore").click();
+    await expect(page.getByRole("alert")).toContainText("Token settings are not changed from this console");
     expect((await metadata(request)).document).toBe(EXAMPLE);
   });
 

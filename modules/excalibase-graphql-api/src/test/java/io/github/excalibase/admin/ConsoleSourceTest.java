@@ -114,6 +114,7 @@ class ConsoleSourceTest {
             assertThat(read(name)).as(name).doesNotContain("withJwt", "jwtView", "buildSection", "apply-jwt");
         }
         assertThat(read("app.js")).contains("token-moved");
+        assertThat(count(read("app.js"), "if (jwtEdited) {")).as("save and restore both refuse a changed jwt").isEqualTo(2);
     }
 
     private static int count(String text, String needle) {
