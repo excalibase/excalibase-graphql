@@ -759,8 +759,9 @@ test.describe("a save that widens access always asks", () => {
   });
 
   test("restoring a version whose jwt: section differs is refused", async ({ page, request }) => {
-    fs.rmSync(HISTORY_FILE, { force: true });
     await replaceDocument(request, WITH_JWT);
+    // Cleared after the first replace, so every version left in the history carries the jwt: section.
+    fs.rmSync(HISTORY_FILE, { force: true });
     await signIn(page);
     await editDraft(page, WITH_JWT + "# note\n");
     await page.locator("#save").click();
