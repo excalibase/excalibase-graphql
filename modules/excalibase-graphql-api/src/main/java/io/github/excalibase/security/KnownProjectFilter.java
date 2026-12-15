@@ -99,7 +99,7 @@ public class KnownProjectFilter implements Ordered {
             // A db- id is the internal key from here on: nothing downstream sees, caches or authorises by the alias.
             projectId = databaseIds.keyOf(segment, client);
             knownProjects.require(projectId, client);
-        } catch (UnknownProjectException | ProjectWithoutDatabaseException e) {
+        } catch (UnknownProjectException | ProjectWithoutDatabaseException _) {
             // A project with nothing to serve answers as one that does not exist: the reply names no project id.
             return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
         } catch (ProjectLookupThrottledException e) {
