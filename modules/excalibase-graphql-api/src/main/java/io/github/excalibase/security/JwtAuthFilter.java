@@ -40,9 +40,6 @@ public class JwtAuthFilter implements Ordered {
     public static final String JWT_CLAIMS_ATTR = SecurityConstants.JWT_CLAIMS_ATTR;
     public static final int ORDER = -80;
 
-    /** Code reported when the URL project and the token project disagree. */
-    private static final String PROJECT_MISMATCH_CODE = "project_mismatch";
-
     private final JwtService jwtService;
     private final AccessPlans accessPlans;
     private final DynamicDataSourceManager databases;
@@ -75,7 +72,7 @@ public class JwtAuthFilter implements Ordered {
         if (pathProjectId == null) {
             // Only the management port's actuator has no project; every other request names one, or is not served.
             return request.getAttributes().contains(KnownProjectFilter.MANAGEMENT_ATTR)
-                    ? null : FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+                    ? null : FilterErrors.projectNotFound();
         }
 
         JwtClaims claims;
@@ -87,8 +84,8 @@ public class JwtAuthFilter implements Ordered {
 
         if (claims != null && claims.projectId() != null
                 && !pathProjectId.equals(claims.projectId())) {
-            return FilterErrors.write(HttpStatus.FORBIDDEN, "URL project does not match token project",
-                    PROJECT_MISMATCH_CODE);
+            // A token for another project is refused as a project that is not there: the reply names neither.
+            return FilterErrors.projectNotFound();
         }
         Principal principal;
         try {
@@ -155,9 +152,11 @@ public class JwtAuthFilter implements Ordered {
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Permissions unavailable",
                     PermissionsUnavailableException.CODE);
         } catch (UnknownProjectException _) {
-            return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+            return FilterErrors.projectNotFound();
         } catch (ProjectPausedException _) {
-            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
+            // A pause is named only to a caller holding a token; one with none is told what an unknown project is.
+            return claims == null ? FilterErrors.projectNotFound()
+                    : FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
         } catch (SurfaceNotServedException _) {
             return FilterErrors.write(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database",
                     SurfaceNotServedException.CODE);

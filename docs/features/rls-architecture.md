@@ -21,7 +21,7 @@ opaque segment that provisioning emits (e.g. `proj-237qoqksdb`).
 | **GraphQL WS** | `/{projectId}/graphql` (upgrade)          |
 | **Realtime WS**| `/{projectId}/api/v1/realtime` (upgrade)  |
 
-A token that names another project is refused (`project_mismatch`); an unknown project is `404`.
+A token that names another project is refused with the same `404 project_not_found` an unknown project gets. A request is judged by its credentials before the project is looked at, so a bad token is the same `401` whether or not the project exists.
 
 ## One access plan per (project, role)
 

@@ -230,9 +230,11 @@ class ProvisioningRlsIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    void unknownProjectPath_isNotFound_withOrWithoutAToken() throws Exception {
+    void unknownProjectPath_isNotFound_withoutATokenAndTheSame401WithAnotherProjectsToken() throws Exception {
+        // Credentials are judged before the project: a token for another project is the 401 it gets on a project that exists.
         http.post("/some-other-project/graphql", body("{ rlsDemoDocs { id } }"), "Authorization", "Bearer " + jwt(ALICE), "Content-Type", "application/json")
-                .expect(status().isNotFound());
+                .expect(status().isUnauthorized())
+                .expect(content().string(containsString("aud_mismatch")));
         http.post("/some-other-project/graphql", body("{ rlsDemoDocs { id } }"), "Content-Type", "application/json")
                 .expect(status().isNotFound());
         http.get("/some-other-project/api/v1/docs", "Accept-Profile", "rls_demo")

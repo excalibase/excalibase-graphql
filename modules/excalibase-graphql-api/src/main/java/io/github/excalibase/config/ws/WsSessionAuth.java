@@ -19,7 +19,9 @@ import java.util.Map;
  */
 final class WsSessionAuth {
 
-    static final String PROJECT_MISMATCH = "project_mismatch";
+    /** What a socket whose token is for another project is told: the words an unknown project gets. */
+    static final String PROJECT_MISMATCH = "project_not_found";
+    static final String PROJECT_MISMATCH_MESSAGE = "Project not found";
     static final String MISSING_TOKEN = "missing_token";
     static final String SERVER_MISCONFIGURED = "server_misconfigured";
 
@@ -99,8 +101,8 @@ final class WsSessionAuth {
             throw new Failure("JWT missing projectId claim", JwtVerificationException.INVALID_TOKEN);
         }
         if (tenantId != null && pathProject != null && !pathProject.equals(tenantId)) {
-            // A token cannot reach another project's stream (mirrors the HTTP 403).
-            throw new Failure("Token project does not match the request path", PROJECT_MISMATCH);
+            // A token cannot reach another project's stream; the refusal is the HTTP one, a project that is not there.
+            throw new Failure(PROJECT_MISMATCH_MESSAGE, PROJECT_MISMATCH);
         }
         Principal principal;
         try {

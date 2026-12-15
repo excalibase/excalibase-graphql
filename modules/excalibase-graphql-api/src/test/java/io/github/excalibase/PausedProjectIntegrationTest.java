@@ -5,6 +5,25 @@ import com.sun.net.httpserver.HttpServer;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.FreePort;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.KeyUse;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpExchange;
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.ECPrivateKey;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
+import java.time.Instant;
+import java.util.Date;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 
@@ -15,6 +34,7 @@ import java.util.Map;
 import static io.github.excalibase.support.Expect.content;
 import static io.github.excalibase.support.Expect.jsonPath;
 import static io.github.excalibase.support.Expect.status;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
@@ -29,6 +49,9 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
 
     private static final String UNREACHABLE = "proj_down12345";
     private static final String PAUSED = "proj_paused12345";
+    private static final String MISSING = "proj_missing12345";
+    private static final String GARBAGE = "Bearer not.a.token";
+    private static final KeyPair SIGNING = signingKey();
     private static final HttpServer provisioning = startProvisioning();
     private static final ObjectMapper mapper = new ObjectMapper();
 
@@ -41,6 +64,8 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
                     exchange -> answer(exchange, 200, refused));
             server.createContext("/api/vault/secrets/projects/" + PAUSED + "/credentials/excalibase_app",
                     exchange -> answer(exchange, 423, "project paused"));
+            server.createContext("/api/vault/secrets/projects/" + MISSING + "/credentials/excalibase_app",
+                    exchange -> answer(exchange, 404, "not found"));
             String jwks = jwks();
             server.createContext("/.well-known/jwks.json", exchange -> answer(exchange, 200, jwks));
             server.start();
@@ -50,17 +75,37 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
         }
     }
 
-    /** A key set the engine can start with; no token in this test is signed by it. */
-    private static String jwks() throws Exception {
-        var generator = java.security.KeyPairGenerator.getInstance("EC");
-        generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
-        var key = new com.nimbusds.jose.jwk.ECKey.Builder(com.nimbusds.jose.jwk.Curve.P_256,
-                (java.security.interfaces.ECPublicKey) generator.generateKeyPair().getPublic())
-                .keyUse(com.nimbusds.jose.jwk.KeyUse.SIGNATURE).keyID("test-key").build();
-        return new com.nimbusds.jose.jwk.JWKSet(key).toString();
+    private static KeyPair signingKey() {
+        try {
+            var generator = KeyPairGenerator.getInstance("EC");
+            generator.initialize(new ECGenParameterSpec("secp256r1"));
+            return generator.generateKeyPair();
+        } catch (GeneralSecurityException failure) {
+            throw new IllegalStateException(failure);
+        }
     }
 
-    private static void answer(com.sun.net.httpserver.HttpExchange exchange, int code, String body) throws java.io.IOException {
+    /** A token of {@code project}, signed by the key the stub publishes. */
+    private static String tokenOf(String project) throws Exception {
+        var claims = new JWTClaimsSet.Builder().subject("42").claim("projectId", project)
+                .claim("role", "user").audience("excalibase:" + project)
+                .expirationTime(Date.from(Instant.now().plusSeconds(3600))).build();
+        var signed = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.ES256).keyID("test-key").build(),
+                claims);
+        signed.sign(new ECDSASigner((ECPrivateKey) SIGNING.getPrivate()));
+        return signed.serialize();
+    }
+
+    /** The key set the engine verifies tokens with. */
+    private static String jwks() {
+        var key = new ECKey.Builder(Curve.P_256,
+                (ECPublicKey) SIGNING.getPublic())
+                .keyUse(KeyUse.SIGNATURE).keyID("test-key").build();
+        return new JWKSet(key).toString();
+    }
+
+    private static void answer(HttpExchange exchange, int code, String body) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(code, bytes.length);
         exchange.getResponseBody().write(bytes);
@@ -112,15 +157,46 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
 
     @Test
     void graphql_provisioningSaysPaused_is503ProjectPaused() throws Exception {
-        http.post("/" + PAUSED + "/graphql", graphql("{ anything { id } }"), "Content-Type", "application/json")
+        http.post("/" + PAUSED + "/graphql", graphql("{ anything { id } }"), "Content-Type", "application/json",
+                        "Authorization", "Bearer " + tokenOf(PAUSED))
                 .expect(status().isServiceUnavailable())
                 .expect(jsonPath("$.errors[0].extensions.code", is("project_paused")))
                 .expect(jsonPath("$.errors[0].message", is("Project paused")));
     }
 
     @Test
-    void rest_provisioningSaysPaused_isTheSame503() {
-        http.get("/" + PAUSED + "/api/v1/things")
+    void aPausedProjectIsNotNamedToACallerWithNoToken() throws Exception {
+        http.post("/" + PAUSED + "/graphql", graphql("{ anything { id } }"), "Content-Type", "application/json")
+                .expect(status().isNotFound())
+                .expect(jsonPath("$.errors[0].extensions.code", is("project_not_found")));
+    }
+
+    @Test
+    void badCredentialsAreTheSame401OnAPausedProjectAndOnOneThatIsNotThere() throws Exception {
+        var paused = http.post("/" + PAUSED + "/graphql", graphql("{ a { id } }"), "Content-Type", "application/json",
+                "Authorization", GARBAGE);
+        var missing = http.post("/" + MISSING + "/graphql", graphql("{ a { id } }"), "Content-Type", "application/json",
+                "Authorization", GARBAGE);
+
+        assertThat(paused.status()).isEqualTo(401);
+        assertThat(missing.status()).isEqualTo(401);
+        assertThat(missing.body()).isEqualTo(paused.body());
+    }
+
+    @Test
+    void badCredentialsOnAProjectWhoseDatabaseIsDown_areTheSame401() throws Exception {
+        var down = http.post("/" + UNREACHABLE + "/graphql", graphql("{ a { id } }"), "Content-Type",
+                "application/json", "Authorization", GARBAGE);
+        var missing = http.post("/" + MISSING + "/graphql", graphql("{ a { id } }"), "Content-Type", "application/json",
+                "Authorization", GARBAGE);
+
+        assertThat(down.status()).isEqualTo(401);
+        assertThat(down.body()).isEqualTo(missing.body());
+    }
+
+    @Test
+    void rest_provisioningSaysPaused_isTheSame503() throws Exception {
+        http.get("/" + PAUSED + "/api/v1/things", "Authorization", "Bearer " + tokenOf(PAUSED))
                 .expect(status().isServiceUnavailable())
                 .expect(jsonPath("$.errors[0].extensions.code", is("project_paused")))
                 .expect(jsonPath("$.errors[0].message", is("Project paused")));
