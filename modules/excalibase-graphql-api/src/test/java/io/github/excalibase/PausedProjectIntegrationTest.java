@@ -98,7 +98,7 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
     }
 
     /** The key set the engine verifies tokens with. */
-    private static String jwks() throws Exception {
+    private static String jwks() {
         var key = new ECKey.Builder(Curve.P_256,
                 (ECPublicKey) SIGNING.getPublic())
                 .keyUse(KeyUse.SIGNATURE).keyID("test-key").build();

@@ -35,7 +35,6 @@ class CredentialsBeforeProjectTest {
                 case MISSING -> throw new UnknownProjectException(projectId);
                 case NO_DATABASE -> throw new ProjectWithoutDatabaseException(projectId);
                 case PAUSED -> throw new ProjectPausedException(projectId);
-                default -> { }
             }
         };
     }
