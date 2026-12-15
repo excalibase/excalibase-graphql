@@ -31,10 +31,14 @@ class CredentialsBeforeProjectTest {
 
     private KnownProjects projects() {
         return projectId -> {
-            switch (projectId) {
-                case MISSING -> throw new UnknownProjectException(projectId);
-                case NO_DATABASE -> throw new ProjectWithoutDatabaseException(projectId);
-                case PAUSED -> throw new ProjectPausedException(projectId);
+            if (MISSING.equals(projectId)) {
+                throw new UnknownProjectException(projectId);
+            }
+            if (NO_DATABASE.equals(projectId)) {
+                throw new ProjectWithoutDatabaseException(projectId);
+            }
+            if (PAUSED.equals(projectId)) {
+                throw new ProjectPausedException(projectId);
             }
         };
     }
