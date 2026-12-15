@@ -47,20 +47,31 @@ public class KnownProjectFilter implements Ordered {
     private final boolean markKnownProjects;
     private final int managementPort;
     private final DatabaseIds databaseIds;
+    private final JwtService jwtService;
 
     @Inject
     public KnownProjectFilter(KnownProjects knownProjects, @Nullable RequestMetrics requestMetrics,
-                              @Value("${endpoints.all.port:-1}") int managementPort, DatabaseIds databaseIds) {
-        this(knownProjects, requestMetrics != null, managementPort, databaseIds);
+                              @Value("${endpoints.all.port:-1}") int managementPort, DatabaseIds databaseIds,
+                              @Nullable JwtService jwtService) {
+        this(knownProjects, requestMetrics != null, managementPort, databaseIds, jwtService);
     }
 
-    /** {@code markKnownProjects} only when request metrics are on, so the hot path is unchanged when off. */
+    /**
+     * {@code markKnownProjects} only when request metrics are on, so the hot path is unchanged when off.
+     * {@code jwtService}, when set, judges a request's credentials before a refused project is described.
+     */
     public KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort,
-                              DatabaseIds databaseIds) {
+                              DatabaseIds databaseIds, @Nullable JwtService jwtService) {
         this.knownProjects = knownProjects;
         this.markKnownProjects = markKnownProjects;
         this.managementPort = managementPort;
         this.databaseIds = databaseIds;
+        this.jwtService = jwtService;
+    }
+
+    public KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort,
+                              DatabaseIds databaseIds) {
+        this(knownProjects, markKnownProjects, managementPort, databaseIds, null);
     }
 
     public KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort) {
@@ -91,7 +102,7 @@ public class KnownProjectFilter implements Ordered {
         String segment = ProjectPath.leadingSegment(request.getPath());
         // "actuator" is not a project: off the management port it is refused, never looked up in provisioning.
         if (segment == null || actuator) {
-            return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+            return FilterErrors.projectNotFound();
         }
         String projectId = segment;
         String client = ClientAddress.of(request);
@@ -101,7 +112,7 @@ public class KnownProjectFilter implements Ordered {
             knownProjects.require(projectId, client);
         } catch (UnknownProjectException | ProjectWithoutDatabaseException _) {
             // A project with nothing to serve answers as one that does not exist: the reply names no project id.
-            return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+            return refusedProject(request, projectId, Refusal.NOT_FOUND);
         } catch (ProjectLookupThrottledException e) {
             if (isPreflight(request)) {
                 return answerPreflight(request);
@@ -109,10 +120,10 @@ public class KnownProjectFilter implements Ordered {
             return readableByAskingOrigin(request,
                     FilterErrors.write(HttpStatus.TOO_MANY_REQUESTS, "Too many project lookups", "project_lookup_throttled"));
         } catch (ProjectPausedException _) {
-            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
+            return refusedProject(request, projectId, Refusal.PAUSED);
         } catch (VaultCredentialException | DatabaseIdLookupException e) {
             log.error("project_lookup_failed project={}", segment, e);
-            return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable");
+            return refusedProject(request, projectId, Refusal.UNAVAILABLE);
         }
         // The one project id the handlers route by: exactly the segment checked here, never one they parse again.
         request.getAttributes().put(SecurityConstants.PROJECT_ATTR, projectId);
@@ -121,6 +132,43 @@ public class KnownProjectFilter implements Ordered {
             request.getAttributes().put(KNOWN_PROJECT_ATTR, projectId);
         }
         return null;
+    }
+
+    /**
+     * The answer for a project that cannot be served. The request's credentials are judged first, as they are for a
+     * project that exists, so bad ones get the same 401 whether or not the project is there. What is left says
+     * nothing about the project: a 404, except that a pause is named to a caller whose token is for this project, and
+     * an outage (which says nothing of the project, and must not read as a 404 to its own clients) to any caller.
+     */
+    private HttpResponse<?> refusedProject(HttpRequest<?> request, String projectId, Refusal refusal) {
+        JwtClaims claims;
+        try {
+            claims = bearerClaims(request, projectId);
+        } catch (JwtVerificationException e) {
+            return FilterErrors.write(HttpStatus.UNAUTHORIZED, "Invalid or expired token", e.code());
+        }
+        boolean owner = claims != null && projectId.equals(claims.projectId());
+        return switch (refusal) {
+            case PAUSED -> owner ? FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused")
+                    : FilterErrors.projectNotFound();
+            case UNAVAILABLE -> FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
+                    "project_unavailable");
+            case NOT_FOUND -> FilterErrors.projectNotFound();
+        };
+    }
+
+    /** Why a project cannot be served, which decides what a caller with valid credentials is told. */
+    private enum Refusal {
+        NOT_FOUND, PAUSED, UNAVAILABLE
+    }
+
+    private JwtClaims bearerClaims(HttpRequest<?> request, String projectId) {
+        String authorization = request.getHeaders().get("Authorization");
+        boolean projectRoute = ProjectPath.fromUri(request.getPath()) != null;
+        if (jwtService == null || !projectRoute || authorization == null || !authorization.startsWith("Bearer ")) {
+            return null;
+        }
+        return jwtService.verify(authorization.substring(7), projectId);
     }
 
     private static boolean isActuatorPath(String path) {
