@@ -99,7 +99,8 @@ public class KnownProjectFilter implements Ordered {
             // A db- id is the internal key from here on: nothing downstream sees, caches or authorises by the alias.
             projectId = databaseIds.keyOf(segment, client);
             knownProjects.require(projectId, client);
-        } catch (UnknownProjectException e) {
+        } catch (UnknownProjectException | ProjectWithoutDatabaseException e) {
+            // A project with nothing to serve answers as one that does not exist: the reply names no project id.
             return FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
         } catch (ProjectLookupThrottledException e) {
             if (isPreflight(request)) {
@@ -107,8 +108,6 @@ public class KnownProjectFilter implements Ordered {
             }
             return readableByAskingOrigin(request,
                     FilterErrors.write(HttpStatus.TOO_MANY_REQUESTS, "Too many project lookups", "project_lookup_throttled"));
-        } catch (ProjectWithoutDatabaseException e) {
-            return FilterErrors.write(HttpStatus.CONFLICT, "Project has no database", "project_has_no_database");
         } catch (ProjectPausedException _) {
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
         } catch (VaultCredentialException | DatabaseIdLookupException e) {

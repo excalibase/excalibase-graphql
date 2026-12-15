@@ -324,16 +324,16 @@ class KnownProjectFilterTest {
     }
 
     @Test
-    @DisplayName("a project without a database is a 409 naming that, never a pass-through or a fallback")
-    void projectWithoutDatabase_isConflict() {
+    @DisplayName("a project without a database is the same 404 as an unknown project, never a pass-through")
+    void projectWithoutDatabase_isNotFound() {
         KnownProjects noDatabase = projectId -> {
             throw new ProjectWithoutDatabaseException(projectId);
         };
 
         HttpResponse<?> response = call(noDatabase, "/proj-x/graphql");
 
-        assertThat(response.code()).isEqualTo(409);
-        assertThat(body(response)).contains("\"code\":\"project_has_no_database\"");
+        assertThat(response.code()).isEqualTo(404);
+        assertThat(body(response)).contains("\"code\":\"project_not_found\"");
     }
 
     @Test
