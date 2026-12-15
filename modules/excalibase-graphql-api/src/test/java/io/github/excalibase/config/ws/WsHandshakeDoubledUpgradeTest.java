@@ -96,7 +96,7 @@ class WsHandshakeDoubledUpgradeTest {
         HttpResponse<?> refusal = filter().filter(request);
 
         assertThat(refusal).isNotNull();
-        assertThat(refusal.code()).isIn(401, 403);
+        assertThat(refusal.code()).isEqualTo(404);
     }
 
     @ParameterizedTest

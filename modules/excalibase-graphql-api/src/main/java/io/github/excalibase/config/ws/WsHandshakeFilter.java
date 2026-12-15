@@ -63,7 +63,7 @@ public class WsHandshakeFilter implements Ordered {
             // Routed by the framework though no project parses from it (a trailing slash, an encoded slash): with
             // no project there is no origin check, no authentication and no permission filter, so it is not served.
             return WsProjectPath.isWebSocketRoute(request.getPath())
-                    ? FilterErrors.write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found") : null;
+                    ? FilterErrors.projectNotFound() : null;
         }
         String origin = request.getHeaders().get("Origin");
         if (origin != null && !origin.isBlank() && isWebOrigin(origin) && !webOriginAllowed(request, origin)) {
@@ -92,6 +92,9 @@ public class WsHandshakeFilter implements Ordered {
         } catch (WsSessionAuth.Failure failure) {
             boolean forbidden = RoleNotAllowedException.ROLE_NOT_ALLOWED.equals(failure.code());
             log.warn("Rejected WS handshake: {}", failure.getMessage());
+            if (WsSessionAuth.PROJECT_MISMATCH.equals(failure.code())) {
+                return FilterErrors.projectNotFound();
+            }
             return HttpResponse.status(forbidden ? HttpStatus.FORBIDDEN : HttpStatus.UNAUTHORIZED)
                     .header("X-Auth-Reason", failure.getMessage());
         }

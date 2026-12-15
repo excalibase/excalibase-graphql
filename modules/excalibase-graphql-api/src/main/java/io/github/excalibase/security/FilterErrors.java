@@ -18,6 +18,11 @@ public final class FilterErrors {
                         + "\",\"extensions\":{\"code\":\"" + escape(code) + "\"}}]}");
     }
 
+    /** The one answer for a project that is not there, or that the caller has no standing for. */
+    public static HttpResponse<String> projectNotFound() {
+        return write(HttpStatus.NOT_FOUND, "Project not found", "project_not_found");
+    }
+
     private static String escape(String s) {
         if (s == null) {
             return "";

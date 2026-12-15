@@ -72,6 +72,6 @@ class JwtAuthFilterCanonicalIdTest {
     void otherTokenOnDbPath() throws Exception {
         HttpResponse<?> refused = run(OTHER_KEY, KEY);
 
-        assertThat(refused.code()).isEqualTo(403);
+        assertThat(refused.code()).isEqualTo(404);
     }
 }
