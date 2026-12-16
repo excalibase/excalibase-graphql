@@ -109,6 +109,18 @@ class JwtServiceAudienceTest {
     }
 
     @Test
+    @DisplayName("an audience under another prefix is no project's: a plain 401, so a prefix mix-up stays diagnosable")
+    void audienceUnderAnotherPrefix_isAPlainMismatch() throws Exception {
+        String token = sign(baseClaims().audience("custom:" + PROJECT).build());
+
+        JwtVerificationException thrown = assertThrows(JwtVerificationException.class,
+                () -> requiringAud().verify(token, PROJECT));
+
+        assertEquals(JwtVerificationException.AUD_MISMATCH, thrown.code());
+        assertFalse(thrown.audienceNamesAnotherProject());
+    }
+
+    @Test
     @DisplayName("missing aud is accepted when the requirement is off — phased rollout")
     void missingAudience_acceptedWhenNotRequired() throws Exception {
         String token = sign(baseClaims().build());

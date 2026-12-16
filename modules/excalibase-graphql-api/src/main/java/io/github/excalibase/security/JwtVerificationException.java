@@ -61,8 +61,8 @@ public class JwtVerificationException extends RuntimeException {
 
     /**
      * True when the token's audience names some other project. The engine answers such a caller as it answers a
-     * project that is not there, so a request can never tell the two apart; a token with no audience at all is not
-     * this, and stays a plain 401.
+     * project that is not there, so a request can never tell the two apart; a token with no audience, or one under no
+     * project prefix of ours, is not this and stays a plain 401.
      */
     public boolean audienceNamesAnotherProject() {
         return anotherProject;
