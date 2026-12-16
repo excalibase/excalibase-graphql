@@ -164,7 +164,8 @@ class ReservedTableNameIntegrationTest extends EngineIntegrationTest {
         assertThat(unknown.body()).contains("project_not_found");
 
         HttpAnswer wrongProject = getGraphqlTable("/api/v1/graphql", "Authorization", "Bearer " + token("someone-else"));
-        assertThat(wrongProject.status()).isIn(401, 403);
+        assertThat(wrongProject.status()).isEqualTo(404);
+        assertThat(wrongProject.body()).contains("project_not_found");
         assertThat(wrongProject.body()).doesNotContain(ANON_SECRET);
     }
 

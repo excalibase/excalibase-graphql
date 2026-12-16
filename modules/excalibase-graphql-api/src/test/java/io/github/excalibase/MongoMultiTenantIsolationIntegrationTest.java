@@ -394,8 +394,8 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
         HttpAnswer graphql = graphql(PROJECT_B, token(PROJECT_A, "user"), QUERY);
         HttpAnswer rest = rest(PROJECT_B, token(PROJECT_A, "user"));
 
-        assertThat(graphql.status()).isIn(401, 403);
-        assertThat(rest.status()).isIn(401, 403);
+        assertThat(graphql.status()).isEqualTo(404);
+        assertThat(rest.status()).isEqualTo(404);
         assertThat(graphql.body() + rest.body()).doesNotContain(LABEL_B).doesNotContain(LABEL_A);
     }
 
