@@ -41,7 +41,8 @@ A role name is a lowercase identifier (`[a-z][a-z0-9_]*`, at most 63 characters)
 
 | Situation | Answer | `code` |
 |-----------|--------|--------|
-| token fails verification | 401 | as today (`aud_mismatch`, …) |
+| token fails verification | 401 | as today (`aud_mismatch` for a token with no audience, …) |
+| valid token whose audience is another project | 404 | `project_not_found`, the answer for an unknown project |
 | token has no `role` claim, or an invalid role name | 401 | `invalid_role_claim` |
 | `allowed_roles` present but does not contain `role` | 401 | `invalid_role_claim` |
 | `X-Excalibase-Role` names a role the token is not allowed | 403 | `role_not_allowed` |

@@ -145,7 +145,11 @@ public class KnownProjectFilter implements Ordered {
         try {
             claims = bearerClaims(request, projectId);
         } catch (JwtVerificationException e) {
-            return FilterErrors.write(HttpStatus.UNAUTHORIZED, "Invalid or expired token", e.code());
+            if (!e.audienceNamesAnotherProject()) {
+                return FilterErrors.write(HttpStatus.UNAUTHORIZED, "Invalid or expired token", e.code());
+            }
+            // A valid token for another project has no standing here: it is told what a caller with none is told.
+            claims = null;
         }
         boolean owner = claims != null && projectId.equals(claims.projectId());
         return switch (refusal) {

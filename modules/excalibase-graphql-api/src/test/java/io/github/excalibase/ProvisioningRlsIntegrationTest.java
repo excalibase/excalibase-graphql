@@ -221,20 +221,21 @@ class ProvisioningRlsIntegrationTest extends EngineIntegrationTest {
     @Test
     void projectScopedUrl_tokenProjectMismatch_rejected() throws Exception {
         // The path names this deployment's project; the token was minted for another.
-        // The audience check catches this first, so the refusal is a 401 aud_mismatch.
+        // A valid token for another project is refused as a project that is not there: 404, no audience detail.
         String otherProjectToken = jwtWithClaims(ALICE,
                 Map.of("projectId", "some-other-project", "aud", "excalibase:some-other-project"));
         http.post("/" + PROJECT + "/graphql", body("{ rlsDemoDocs { id } }"), "Authorization", "Bearer " + otherProjectToken, "Content-Type", "application/json")
-                .expect(status().isUnauthorized())
-                .expect(content().string(containsString("aud_mismatch")));
+                .expect(status().isNotFound())
+                .expect(content().string(containsString("project_not_found")))
+                .expect(content().string(not(containsString("aud_mismatch"))));
     }
 
     @Test
-    void unknownProjectPath_isNotFound_withoutATokenAndTheSame401WithAnotherProjectsToken() throws Exception {
-        // Credentials are judged before the project: a token for another project is the 401 it gets on a project that exists.
+    void unknownProjectPath_isTheSame404WithOrWithoutAnotherProjectsToken() throws Exception {
+        // A valid token for another project is the 404 it gets on a project that exists: nothing says which ids exist.
         http.post("/some-other-project/graphql", body("{ rlsDemoDocs { id } }"), "Authorization", "Bearer " + jwt(ALICE), "Content-Type", "application/json")
-                .expect(status().isUnauthorized())
-                .expect(content().string(containsString("aud_mismatch")));
+                .expect(status().isNotFound())
+                .expect(content().string(containsString("project_not_found")));
         http.post("/some-other-project/graphql", body("{ rlsDemoDocs { id } }"), "Content-Type", "application/json")
                 .expect(status().isNotFound());
         http.get("/some-other-project/api/v1/docs", "Accept-Profile", "rls_demo")

@@ -80,13 +80,16 @@ class CredentialsBeforeProjectTest {
     }
 
     @Test
-    @DisplayName("a token bound to another project gets the same 401 aud_mismatch on any project")
+    @DisplayName("a valid token bound to another project gets the same 404 on any project, named or not")
     void tokenOfAnotherProject_sameAnswerWhetherOrNotTheProjectExists() {
         String foreign = tokens.tokenFor(OTHER);
         HttpResponse<?> onKnown = jwtFilterOnAKnownProject(foreign);
 
-        assertThat(onKnown.code()).isEqualTo(401);
-        assertSameAnswer(knownProjectFilter(MISSING, foreign), onKnown);
+        assertThat(onKnown.code()).isEqualTo(404);
+        assertThat(String.valueOf(onKnown.body())).doesNotContain("aud_mismatch");
+        for (String project : new String[] {MISSING, NO_DATABASE, PAUSED}) {
+            assertSameAnswer(knownProjectFilter(project, foreign), onKnown);
+        }
     }
 
     @Test

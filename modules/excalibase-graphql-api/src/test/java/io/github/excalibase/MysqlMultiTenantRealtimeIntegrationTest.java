@@ -296,7 +296,7 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
             await().atMost(Duration.ofSeconds(10)).until(() -> !intruder.isOpen());
             assertThat(intruder.closeCode()).as("the engine closed the session with its refusal").isNotNull();
             assertThat(intruder.poll(Duration.ofSeconds(1))).as("the only frame is the refusal").contains("connection_error")
-                    .contains("aud_mismatch").doesNotContain("connection_ack").doesNotContain("next");
+                    .contains("Project not found").doesNotContain("aud_mismatch").doesNotContain("connection_ack").doesNotContain("next");
             assertThat(intruder.poll(Duration.ofSeconds(1))).as("and no change follows it").isNull();
         }
     }
