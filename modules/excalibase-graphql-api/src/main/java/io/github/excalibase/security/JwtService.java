@@ -293,11 +293,15 @@ public class JwtService {
         }
         String expected = audPrefix + (projectId != null ? projectId : "");
         List<String> audience = claims.getAudience();
-        if (audience == null || !audience.contains(expected)) {
+        if (audience == null || audience.stream().noneMatch(entry -> entry.startsWith(audPrefix))) {
             // The message names neither the token's audience nor the expected
             // one: this reaches the client, and the code carries the meaning.
             throw new JwtVerificationException(JwtVerificationException.AUD_MISMATCH,
                     "JWT audience does not cover this project");
+        }
+        if (!audience.contains(expected)) {
+            // A token for some other project (an audience under this prefix, for a different id): callers answer it as a project that is not there.
+            throw JwtVerificationException.audienceForAnotherProject();
         }
     }
 

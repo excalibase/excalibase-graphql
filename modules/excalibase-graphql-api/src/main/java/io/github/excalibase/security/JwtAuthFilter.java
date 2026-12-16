@@ -79,6 +79,10 @@ public class JwtAuthFilter implements Ordered {
         try {
             claims = verifyClaims(request, pathProjectId);
         } catch (JwtVerificationException e) {
+            if (e.audienceNamesAnotherProject()) {
+                // A valid token for another project is told what an unknown project is told: nothing more.
+                return FilterErrors.projectNotFound();
+            }
             return FilterErrors.write(HttpStatus.UNAUTHORIZED, "Invalid or expired token", e.code());
         }
 

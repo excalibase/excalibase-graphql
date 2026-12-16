@@ -26,6 +26,7 @@ public class JwtVerificationException extends RuntimeException {
     public static final String INVALID_ROLE_CLAIM = "invalid_role_claim";
 
     private final String code;
+    private final boolean anotherProject;
 
     public JwtVerificationException(String message) {
         this(INVALID_TOKEN, message);
@@ -38,11 +39,33 @@ public class JwtVerificationException extends RuntimeException {
     public JwtVerificationException(String code, String message) {
         super(message);
         this.code = code;
+        this.anotherProject = false;
     }
 
     public JwtVerificationException(String code, String message, Throwable cause) {
         super(message, cause);
         this.code = code;
+        this.anotherProject = false;
+    }
+
+    private JwtVerificationException(String code, String message, boolean anotherProject) {
+        super(message);
+        this.code = code;
+        this.anotherProject = anotherProject;
+    }
+
+    /** A token that is otherwise valid but whose audience names a project other than the one addressed. */
+    public static JwtVerificationException audienceForAnotherProject() {
+        return new JwtVerificationException(AUD_MISMATCH, "JWT audience does not cover this project", true);
+    }
+
+    /**
+     * True when the token's audience names some other project. The engine answers such a caller as it answers a
+     * project that is not there, so a request can never tell the two apart; a token with no audience, or one under no
+     * project prefix of ours, is not this and stays a plain 401.
+     */
+    public boolean audienceNamesAnotherProject() {
+        return anotherProject;
     }
 
     public String code() {

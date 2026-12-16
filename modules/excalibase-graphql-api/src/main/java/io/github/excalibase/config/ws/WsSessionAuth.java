@@ -124,6 +124,9 @@ final class WsSessionAuth {
         try {
             return jwtService.verify(token, pathProject);
         } catch (JwtVerificationException e) {
+            if (e.audienceNamesAnotherProject()) {
+                throw new Failure(PROJECT_MISMATCH_MESSAGE, PROJECT_MISMATCH);
+            }
             throw new Failure("Invalid or expired token: " + e.code(), e.code());
         }
     }

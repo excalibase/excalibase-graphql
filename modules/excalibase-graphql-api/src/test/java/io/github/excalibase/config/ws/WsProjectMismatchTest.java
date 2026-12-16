@@ -45,12 +45,12 @@ class WsProjectMismatchTest {
         generator.initialize(new ECGenParameterSpec("secp256r1"));
         KeyPair pair = generator.generateKeyPair();
         privateKey = (ECPrivateKey) pair.getPrivate();
-        verifier = new JwtService((ECPublicKey) pair.getPublic()).requireAudience(false, null);
+        verifier = new JwtService((ECPublicKey) pair.getPublic()).requireAudience(true, "excalibase:");
     }
 
     private static String tokenOf(String project) throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder().subject("42").claim("projectId", project)
-                .claim("role", "user").expirationTime(Date.from(Instant.now().plusSeconds(3600))).build();
+                .claim("role", "user").audience("excalibase:" + project).expirationTime(Date.from(Instant.now().plusSeconds(3600))).build();
         SignedJWT signed = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).build(), claims);
         signed.sign(new ECDSASigner(privateKey));
         return signed.serialize();

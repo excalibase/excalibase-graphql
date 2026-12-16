@@ -29,9 +29,9 @@ import java.util.Date;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * EXC-11 at the HTTP edge: an audience that does not cover the project in the
- * URL must produce a 401 carrying the {@code aud_mismatch} code, and the
- * request must never reach the chain.
+ * EXC-11 at the HTTP edge: a token whose audience is another project is refused as a
+ * project that is not there (404, no audience detail); a token with no audience at all is a 401 carrying the
+ * {@code aud_mismatch} code. Neither reaches the chain.
  */
 class JwtAuthFilterAudienceTest {
 
@@ -83,13 +83,15 @@ class JwtAuthFilterAudienceTest {
     }
 
     @Test
-    @DisplayName("a token for another project gets 401 with extensions.code=aud_mismatch")
-    void wrongProjectAudience_401WithCode() throws Exception {
+    @DisplayName("a valid token for another project gets the unknown-project 404 and no audience detail")
+    void wrongProjectAudience_isTheUnknownProject404() throws Exception {
         JwtService service = new JwtService(publicKey).requireAudience(true, AUD_PREFIX);
         HttpResponse<?> response = callFilter(service, token(AUD_PREFIX + OTHER_PROJECT, null));
 
-        assertThat((response == null ? 200 : response.code())).isEqualTo(401);
-        assertThat(String.valueOf(response.body())).contains("\"code\":\"aud_mismatch\"");
+        assertThat((response == null ? 200 : response.code())).isEqualTo(404);
+        assertThat(String.valueOf(response.body())).contains("\"code\":\"project_not_found\"")
+                .doesNotContain("aud_mismatch").doesNotContain("audience");
+        assertThat(response.body()).isEqualTo(FilterErrors.projectNotFound().body());
     }
 
     @Test

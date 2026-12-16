@@ -20,6 +20,8 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -91,6 +93,7 @@ class JwtServiceAudienceTest {
                 () -> requiringAud().verify(token, PROJECT));
 
         assertEquals(JwtVerificationException.AUD_MISMATCH, thrown.code());
+        assertTrue(thrown.audienceNamesAnotherProject());
     }
 
     @Test
@@ -102,6 +105,20 @@ class JwtServiceAudienceTest {
                 () -> requiringAud().verify(token, PROJECT));
 
         assertEquals(JwtVerificationException.AUD_MISMATCH, thrown.code());
+        assertFalse(thrown.audienceNamesAnotherProject());
+    }
+
+    @Test
+    @DisplayName("an audience under another prefix is no project's: a plain 401, so a prefix mix-up stays diagnosable")
+    void audienceUnderAnotherPrefix_isAPlainMismatch() throws Exception {
+        String token = sign(baseClaims().audience("custom:" + PROJECT).build());
+        JwtService verifier = requiringAud();
+
+        JwtVerificationException thrown = assertThrows(JwtVerificationException.class,
+                () -> verifier.verify(token, PROJECT));
+
+        assertEquals(JwtVerificationException.AUD_MISMATCH, thrown.code());
+        assertFalse(thrown.audienceNamesAnotherProject());
     }
 
     @Test

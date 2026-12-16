@@ -121,7 +121,7 @@ describe('authentication failures', () => {
       unknownProject: await refusedUpgrade({}, '/no-such-project/graphql'),
     }).toEqual({
       badToken: refusal(401, 'invalid_token', 'Invalid or expired token'),
-      tokenForAnotherProject: refusal(401, 'aud_mismatch', 'Invalid or expired token'),
+      tokenForAnotherProject: refusal(404, 'project_not_found', 'Project not found'),
       roleNotAllowed: refusal(403, 'role_not_allowed', 'Role not allowed'),
       originNotOnAllowlist: { status: 403, body: '', reasonHeader: undefined },
       anonAsksForRole: refusal(403, 'role_not_allowed', 'Role not allowed'),
