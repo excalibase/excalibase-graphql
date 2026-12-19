@@ -20,18 +20,52 @@ public final class SleepingDatabases {
 
     private static final Duration WAKING_HOLD = Duration.ofSeconds(3);
     private static final Duration DO_NOT_ASK_AGAIN = Duration.ofSeconds(5);
+    // A pool that handed out a connection this recently is busy, not asleep: it is not dialled before it is used.
+    private static final Duration QUIET_AFTER = Duration.ofSeconds(10);
     private static final int PRUNE_ABOVE = 1024;
 
     private record Verdict(boolean waking, Instant until) { }
 
     private final ProjectWaker waker;
+    private final ConnectProbe probe;
     private final Clock clock;
+    private final ConcurrentHashMap<String, Instant> lastServed = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Verdict> verdicts = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ReentrantLock> asking = new ConcurrentHashMap<>();
 
     public SleepingDatabases(ProjectWaker waker, Clock clock) {
+        this(waker, ConnectProbe.never(), clock);
+    }
+
+    public SleepingDatabases(ProjectWaker waker, ConnectProbe probe, Clock clock) {
         this.waker = waker;
+        this.probe = probe;
         this.clock = clock;
+    }
+
+    /** The project's pool handed out a connection: it is busy, and not dialled before its next use for a while. */
+    public void served(String projectId) {
+        lastServed.put(projectId, clock.instant());
+        if (lastServed.size() > PRUNE_ABOVE) {
+            Instant now = clock.instant();
+            lastServed.entrySet().removeIf(entry -> !now.isBefore(entry.getValue().plus(QUIET_AFTER)));
+        }
+    }
+
+    /**
+     * Called before a connection is asked of a pool that has been quiet. A database whose address refuses the dial is
+     * asleep or down, and the pool would wait out its whole connection bound to learn it: provisioning is asked now,
+     * as after a failed connection. A busy pool, and an address that answers or only times out, are left alone.
+     */
+    public Next beforeConnect(String projectId, DialTarget target) {
+        Instant last = lastServed.get(projectId);
+        if (last != null && clock.instant().isBefore(last.plus(QUIET_AFTER))) {
+            return Next.GIVE_UP;
+        }
+        if (!probe.refuses(target.host(), target.port())) {
+            return Next.GIVE_UP;
+        }
+        return afterConnectFailure(projectId);
     }
 
     /** Refuses the request while a wake of this project's database is under way; otherwise returns. */

@@ -119,4 +119,63 @@ class SleepingDatabasesTest {
         sleeping.refuseWhileWaking("proj-b");
         assertThat(asked).containsExactly(PROJECT);
     }
+
+    // A pool left to find out that its database sleeps waits its whole connection bound (10 s); a refused dial is known at once.
+
+    private static final DialTarget TARGET = new DialTarget("db.example", 5432);
+    private final List<String> dialed = new ArrayList<>();
+    private final AtomicReference<Boolean> refuses = new AtomicReference<>(true);
+
+    private SleepingDatabases probing() {
+        return new SleepingDatabases(project -> {
+            asked.add(project);
+            return answer.get();
+        }, (host, port) -> {
+            dialed.add(host + ":" + port);
+            return refuses.get();
+        }, clock);
+    }
+
+    @Test
+    @DisplayName("a pool quiet for a while whose address refuses the dial asks provisioning before it waits for a connection")
+    void aQuietPoolWhoseDatabaseRefuses_asksFirst() {
+        SleepingDatabases probing = probing();
+        probing.served(PROJECT);
+        pass(Duration.ofSeconds(30));
+
+        assertThat(probing.beforeConnect(PROJECT, TARGET)).isEqualTo(SleepingDatabases.Next.RETRY);
+        assertThat(dialed).containsExactly("db.example:5432");
+        assertThat(asked).containsExactly(PROJECT);
+    }
+
+    @Test
+    @DisplayName("a pool that served a moment ago is not dialled: a busy pool pays nothing")
+    void aBusyPool_isNotProbed() {
+        SleepingDatabases probing = probing();
+        probing.served(PROJECT);
+        pass(Duration.ofSeconds(2));
+
+        assertThat(probing.beforeConnect(PROJECT, TARGET)).isEqualTo(SleepingDatabases.Next.GIVE_UP);
+        assertThat(dialed).isEmpty();
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
+    @DisplayName("an address that answers the dial, or only times out, is left to the pool and provisioning is not asked")
+    void anAddressThatIsNotRefusing_isLeftToThePool() {
+        SleepingDatabases probing = probing();
+        refuses.set(false);
+
+        assertThat(probing.beforeConnect(PROJECT, TARGET)).isEqualTo(SleepingDatabases.Next.GIVE_UP);
+        assertThat(dialed).hasSize(1);
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a refused dial of a database provisioning says is waking answers 'database is waking' at once")
+    void aRefusedDialOfAWakingDatabase_answersWaking() {
+        answer.set(WakeOutcome.WAKING);
+
+        assertThatThrownBy(() -> probing().beforeConnect(PROJECT, TARGET)).isInstanceOf(DatabaseWakingException.class);
+    }
 }

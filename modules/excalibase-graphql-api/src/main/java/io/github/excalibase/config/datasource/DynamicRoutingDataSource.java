@@ -93,14 +93,21 @@ public class DynamicRoutingDataSource extends AbstractDataSource {
             return target().getConnection();
         }
         sleeping.refuseWhileWaking(tenantId);
+        // A quiet pool whose database refuses the dial: wake it now, rather than wait the pool's bound to find out.
+        dataSourceManager.dialTarget(tenantId).ifPresent(dial -> sleeping.beforeConnect(tenantId, dial));
         try {
-            return target().getConnection();
+            return served(tenantId, target().getConnection());
         } catch (SQLException refused) {
             if (!isConnectionFailure(refused) || sleeping.afterConnectFailure(tenantId) != SleepingDatabases.Next.RETRY) {
                 throw refused;
             }
-            return target().getConnection();
+            return served(tenantId, target().getConnection());
         }
+    }
+
+    private Connection served(String tenantId, Connection connection) {
+        sleeping.served(tenantId);
+        return connection;
     }
 
     /** A pool that could not hand out a connection, or a server that could not be reached: not a refused login or a bad statement. */

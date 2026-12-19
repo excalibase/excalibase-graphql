@@ -225,4 +225,48 @@ class DynamicRoutingDataSourceTest {
         assertThatThrownBy(routing::getConnection).isInstanceOf(java.sql.SQLTransientConnectionException.class);
         assertThat(asked).isEmpty();
     }
+
+    @Test
+    @DisplayName("a quiet pool whose database refuses the dial wakes it first, then connects once: it never waits out the pool's bound")
+    void aRefusedDial_wakesBeforeThePoolIsAsked() throws Exception {
+        java.util.List<String> order = new java.util.ArrayList<>();
+        Connection connection = mock(Connection.class);
+        DataSource tenant = mock(DataSource.class);
+        when(tenant.getConnection()).thenAnswer(call -> {
+            order.add("pool");
+            return connection;
+        });
+        SleepingDatabases sleeping = new SleepingDatabases(project -> {
+            order.add("wake");
+            return WakeOutcome.AWAKE;
+        }, (host, port) -> true, java.time.Clock.systemUTC());
+        DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
+        when(manager.getDataSource(null, SLEEPER)).thenReturn(tenant);
+        when(manager.dialTarget(SLEEPER)).thenReturn(java.util.Optional.of(new DialTarget("db", 5432)));
+        TenantContext.setTenantId(SLEEPER);
+
+        assertThat(new DynamicRoutingDataSource(manager, null, sleeping).getConnection()).isSameAs(connection);
+        assertThat(order).containsExactly("wake", "pool");
+    }
+
+    @Test
+    @DisplayName("a connection handed out marks the project served, so the next one does not dial")
+    void aServedConnection_isRemembered() throws Exception {
+        java.util.List<String> dials = new java.util.ArrayList<>();
+        SleepingDatabases sleeping = new SleepingDatabases(project -> WakeOutcome.AWAKE, (host, port) -> {
+            dials.add(host);
+            return false;
+        }, java.time.Clock.systemUTC());
+        DataSource tenant = answering(mock(Connection.class));
+        DynamicDataSourceManager manager = mock(DynamicDataSourceManager.class);
+        when(manager.getDataSource(null, SLEEPER)).thenReturn(tenant);
+        when(manager.dialTarget(SLEEPER)).thenReturn(java.util.Optional.of(new DialTarget("db", 5432)));
+        TenantContext.setTenantId(SLEEPER);
+        DynamicRoutingDataSource routing = new DynamicRoutingDataSource(manager, null, sleeping);
+
+        routing.getConnection();
+        routing.getConnection();
+
+        assertThat(dials).hasSize(1);
+    }
 }
