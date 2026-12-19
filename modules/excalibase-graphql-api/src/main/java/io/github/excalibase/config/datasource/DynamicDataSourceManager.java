@@ -63,6 +63,8 @@ public class DynamicDataSourceManager {
   private final Duration statusTtl;
   private final Map<String, Checked> checks = new ConcurrentHashMap<>();
   private final Map<String, ReentrantLock> checkLocks = new ConcurrentHashMap<>();
+  // Set once at startup where provisioning can wake a project's serverless database; null otherwise.
+  private final AtomicReference<SleepingDatabases> sleeping = new AtomicReference<>();
   private final AtomicReference<Consumer<String>> unavailableListener = new AtomicReference<>(projectId -> { });
   private final List<Consumer<DocumentRelease>> documentListeners = new CopyOnWriteArrayList<>();
   // Raised by a NATS reconnect: every check made before it is due again, whatever its age.
@@ -176,6 +178,10 @@ public class DynamicDataSourceManager {
     }
     try {
       return cache.computeIfAbsent(projectId, key -> {
+        SleepingDatabases waking = sleeping.get();
+        if (waking != null) {
+          waking.refuseWhileWaking(projectId);
+        }
         VaultCredentials creds = vaultService.fetchCredentials(orgSlug, projectId);
         requireServed(projectId, creds);
         TenantDatabase opened = open(projectId, creds);
@@ -194,6 +200,19 @@ public class DynamicDataSourceManager {
    */
   public void onProjectUnavailable(Consumer<String> listener) {
     unavailableListener.set(listener);
+  }
+
+  /**
+   * Lets a pool that cannot open, and a connection that is refused, have the project's serverless database woken
+   * through provisioning, so the engine reaches a sleeping database as the waker's clients do.
+   */
+  public void useSleepingDatabases(SleepingDatabases databases) {
+    sleeping.set(databases);
+  }
+
+  /** The wake of serverless databases the engine uses for connections it routes itself; null when there is none. */
+  public SleepingDatabases sleepingDatabases() {
+    return sleeping.get();
   }
 
   /** How long a replaced pool or engine keeps serving the requests already running on it before it is closed. */
@@ -280,7 +299,21 @@ public class DynamicDataSourceManager {
       return dataSourceFactory.apply(creds);
     } catch (HikariPool.PoolInitializationException e) {
       log.warn("tenant_database_unreachable tenant={} engine={}: {}", projectId, creds.engine().type(), e.getMessage());
-      throw new TenantDatabaseUnreachableException(projectId, e);
+      return openAfterWake(projectId, creds, e);
+    }
+  }
+
+  /** The first connection was refused: a serverless database that slept is woken and tried once more. */
+  private DataSource openAfterWake(String projectId, VaultCredentials creds, HikariPool.PoolInitializationException refused) {
+    SleepingDatabases databases = sleeping.get();
+    if (databases == null || databases.afterConnectFailure(projectId) != SleepingDatabases.Next.RETRY) {
+      throw new TenantDatabaseUnreachableException(projectId, refused);
+    }
+    try {
+      return dataSourceFactory.apply(creds);
+    } catch (HikariPool.PoolInitializationException again) {
+      log.warn("tenant_database_unreachable_after_wake tenant={} engine={}: {}", projectId, creds.engine().type(), again.getMessage());
+      throw new TenantDatabaseUnreachableException(projectId, again);
     }
   }
 

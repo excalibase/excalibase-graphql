@@ -324,6 +324,20 @@ class KnownProjectFilterTest {
     }
 
     @Test
+    @DisplayName("a project whose database is waking is a retryable 503 with a Retry-After, and names nothing of the wake to a caller with no token")
+    void wakingDatabase_isARetryable503() {
+        KnownProjects waking = projectId -> {
+            throw new io.github.excalibase.config.datasource.DatabaseWakingException(projectId);
+        };
+
+        HttpResponse<?> response = call(waking, "/proj-x/graphql");
+
+        assertThat(response.code()).isEqualTo(503);
+        assertThat(response.getHeaders().get("Retry-After")).isEqualTo("3");
+        assertThat(body(response)).contains("\"code\":\"project_unavailable\"").doesNotContain("waking");
+    }
+
+    @Test
     @DisplayName("a project without a database is the same 404 as an unknown project, never a pass-through")
     void projectWithoutDatabase_isNotFound() {
         KnownProjects noDatabase = projectId -> {

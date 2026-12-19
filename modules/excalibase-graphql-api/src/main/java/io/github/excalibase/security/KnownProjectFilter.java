@@ -2,6 +2,8 @@ package io.github.excalibase.security;
 
 import io.github.excalibase.cors.ProjectCorsConfigurationSource;
 import io.github.excalibase.config.ws.ClientAddress;
+import io.github.excalibase.config.datasource.DatabaseWakingException;
+import io.github.excalibase.errors.DataError;
 import io.github.excalibase.service.VaultCredentialException;
 import io.micronaut.context.annotation.Value;
 import io.micronaut.core.annotation.Nullable;
@@ -121,6 +123,8 @@ public class KnownProjectFilter implements Ordered {
                     FilterErrors.write(HttpStatus.TOO_MANY_REQUESTS, "Too many project lookups", "project_lookup_throttled"));
         } catch (ProjectPausedException _) {
             return refusedProject(request, projectId, Refusal.PAUSED);
+        } catch (DatabaseWakingException _) {
+            return refusedProject(request, projectId, Refusal.WAKING);
         } catch (VaultCredentialException | DatabaseIdLookupException e) {
             log.error("project_lookup_failed project={}", segment, e);
             return refusedProject(request, projectId, Refusal.UNAVAILABLE);
@@ -157,13 +161,17 @@ public class KnownProjectFilter implements Ordered {
                     : FilterErrors.projectNotFound();
             case UNAVAILABLE -> FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
                     "project_unavailable");
+            case WAKING -> FilterErrors.retryAfter(owner
+                    ? FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, DataError.databaseWaking().message(), DataError.DATABASE_WAKING)
+                    : FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable"),
+                    DataError.databaseWaking().retryAfterSeconds().orElseThrow());
             case NOT_FOUND -> FilterErrors.projectNotFound();
         };
     }
 
     /** Why a project cannot be served, which decides what a caller with valid credentials is told. */
     private enum Refusal {
-        NOT_FOUND, PAUSED, UNAVAILABLE
+        NOT_FOUND, PAUSED, UNAVAILABLE, WAKING
     }
 
     private JwtClaims bearerClaims(HttpRequest<?> request, String projectId) {

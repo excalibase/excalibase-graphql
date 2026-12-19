@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.HttpResponse;
+import io.micronaut.http.MutableHttpResponse;
 import io.github.excalibase.http.Reply;
 
 import java.util.Arrays;
@@ -48,7 +49,16 @@ final class RestErrors {
     }
 
     static HttpResponse<Object> response(DataError error) {
-        return Reply.status(error.status()).body(error.restBody());
+        MutableHttpResponse<Object> answer = Reply.status(error.status()).body(error.restBody());
+        error.retryAfterSeconds().ifPresent(seconds -> answer.header("Retry-After", Integer.toString(seconds)));
+        return answer;
+    }
+
+    /** A transaction could not begin: the database is waking when the failure says so, otherwise unreachable. */
+    static HttpResponse<Object> databaseUnreachable(Exception failure) {
+        return response(DataErrors.describe(failure, null)
+                .filter(error -> DataError.DATABASE_WAKING.equals(error.code()))
+                .orElseGet(DataError::projectUnavailable));
     }
 
     /** An invalid value names its column when exactly one filter carried that value. */

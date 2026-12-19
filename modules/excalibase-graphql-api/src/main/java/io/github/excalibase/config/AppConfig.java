@@ -9,6 +9,8 @@ import io.github.excalibase.config.datasource.DataSourceConfig;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import io.github.excalibase.config.ws.OpenSocketStatusSweeper;
 import io.github.excalibase.config.ws.WsRuntime;
+import io.github.excalibase.config.datasource.HttpProjectWaker;
+import io.github.excalibase.config.datasource.SleepingDatabases;
 import io.github.excalibase.config.datasource.TenantDataSourceFactory;
 import io.github.excalibase.config.datasource.TenantDbSslMode;
 import io.github.excalibase.cors.ProjectCorsConfigurationSource;
@@ -61,6 +63,7 @@ import jakarta.inject.Singleton;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -437,8 +440,12 @@ public class AppConfig {
             @Value("${app.tenant-db.read-timeout-seconds:60}") int readTimeoutSeconds) {
         VaultCredentialService vault = new VaultCredentialService(
                 security.multiTenant().provisioningUrl(), provisioningTokenSource);
-        return new DynamicDataSourceManager(vault,
+        DynamicDataSourceManager manager = new DynamicDataSourceManager(vault,
                 new TenantDataSourceFactory(sslMode, poolSize, Duration.ofSeconds(readTimeoutSeconds)), ttlMinutes);
+        // A serverless database that sleeps is reached past the waker: refused connections have it woken here.
+        manager.useSleepingDatabases(new SleepingDatabases(
+                new HttpProjectWaker(security.multiTenant().provisioningUrl(), provisioningTokenSource), Clock.systemUTC()));
+        return manager;
     }
 
     /** The projects the vault recently answered 404 for; a change to a project's standing forgets it. */

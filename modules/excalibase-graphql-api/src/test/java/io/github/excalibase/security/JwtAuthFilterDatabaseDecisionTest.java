@@ -6,6 +6,7 @@ import com.nimbusds.jose.crypto.ECDSASigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import io.github.excalibase.access.AccessPlan;
+import io.github.excalibase.config.datasource.DatabaseWakingException;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import io.github.excalibase.config.datasource.RequestDatabase;
 import io.github.excalibase.config.datasource.TenantDatabase;
@@ -170,6 +171,30 @@ class JwtAuthFilterDatabaseDecisionTest {
 
         assertThat(outcome.refusal().code()).isEqualTo(503);
         assertThat(String.valueOf(outcome.refusal().body())).contains("project_unavailable").doesNotContain("db.ns-x");
+    }
+
+    @Test
+    void aWakingDatabase_is503DatabaseWaking_withARetryAfter_toTheProjectsOwnCaller() throws Exception {
+        when(databases.getDatabase(null, PROJECT)).thenThrow(new DatabaseWakingException(PROJECT));
+
+        Outcome outcome = run();
+
+        assertThat(outcome.refusal().code()).isEqualTo(503);
+        assertThat(String.valueOf(outcome.refusal().body())).contains("database_waking");
+        assertThat(outcome.refusal().getHeaders().get("Retry-After")).isEqualTo("3");
+    }
+
+    @Test
+    void aWakingDatabase_isNotNamedToACallerWithNoToken_butStillRetryable() throws Exception {
+        when(databases.getDatabase(null, PROJECT)).thenThrow(new DatabaseWakingException(PROJECT));
+        MutablePropagatedContext context = MutablePropagatedContext.of(PropagatedContext.empty());
+
+        HttpResponse<?> refusal = new JwtAuthFilter(jwtService, plans, databases)
+                .filter(HttpRequest.POST("/" + PROJECT + "/graphql", ""), context);
+
+        assertThat(refusal.code()).isEqualTo(503);
+        assertThat(String.valueOf(refusal.body())).contains("project_unavailable").doesNotContain("waking");
+        assertThat(refusal.getHeaders().get("Retry-After")).isEqualTo("3");
     }
 
     @Test
