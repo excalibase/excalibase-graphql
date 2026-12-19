@@ -190,4 +190,34 @@ class DataErrorsTest {
         assertThat(named.message()).isEqualTo("Invalid value for column 'id': invalid input syntax for type uuid: \"x\"");
         assertThat(named.withColumn("other")).isEqualTo(named);
     }
+
+    @Test
+    @DisplayName("a database that is waking is a retryable 503 that says so, not 'unavailable'")
+    void aWakingDatabase_isARetryable503() {
+        DataError waking = DataError.databaseWaking();
+
+        assertThat(waking.status()).isEqualTo(503);
+        assertThat(waking.code()).isEqualTo(DataError.DATABASE_WAKING);
+        assertThat(waking.message()).isEqualTo("Database is waking, retry shortly");
+        assertThat(waking.retryAfterSeconds().orElseThrow()).isPositive();
+        assertThat(waking.restBody()).containsEntry("code", "database_waking");
+        assertThat(waking.graphqlError()).containsEntry("extensions", Map.of("code", "database_waking"));
+    }
+
+    @Test
+    @DisplayName("only a waking database carries a Retry-After; an outage or a pause says nothing of when")
+    void otherUnavailableAnswersCarryNoRetryAfter() {
+        assertThat(DataError.projectUnavailable().retryAfterSeconds()).isEmpty();
+        assertThat(DataError.projectPaused().retryAfterSeconds()).isEmpty();
+        assertThat(DataError.commitUnknown().retryAfterSeconds()).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a waking database is found behind the wrapper a failed transaction start adds")
+    void aWakingDatabase_isFoundBehindATransactionFailure() {
+        Throwable wrapped = new org.springframework.transaction.CannotCreateTransactionException(
+                "Could not open JDBC Connection for transaction", new DataErrorException(DataError.databaseWaking()));
+
+        assertThat(DataErrors.describe(wrapped, generic)).map(DataError::code).contains(DataError.DATABASE_WAKING);
+    }
 }

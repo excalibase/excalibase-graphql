@@ -2,7 +2,9 @@ package io.github.excalibase.security;
 
 import io.github.excalibase.access.AccessPlan;
 import io.github.excalibase.config.JwtEnabledSetting;
+import io.github.excalibase.config.datasource.DatabaseWakingException;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
+import io.github.excalibase.errors.DataError;
 import io.github.excalibase.config.datasource.RequestDatabase;
 import io.github.excalibase.access.RequestGuard;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
@@ -164,6 +166,13 @@ public class JwtAuthFilter implements Ordered {
         } catch (SurfaceNotServedException _) {
             return FilterErrors.write(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database",
                     SurfaceNotServedException.CODE);
+        } catch (DatabaseWakingException _) {
+            // As a pause is: named only to a caller holding a token; one with none is told only that it is unavailable.
+            int retryAfter = DataError.databaseWaking().retryAfterSeconds().orElseThrow();
+            return FilterErrors.retryAfter(claims == null
+                    ? FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable", "project_unavailable")
+                    : FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, DataError.databaseWaking().message(), DataError.DATABASE_WAKING),
+                    retryAfter);
         } catch (VaultCredentialException | SchemaUnavailableException _) {
             return FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
                     "project_unavailable");

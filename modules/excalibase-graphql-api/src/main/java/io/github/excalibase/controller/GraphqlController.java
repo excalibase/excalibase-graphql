@@ -36,6 +36,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.excalibase.http.Reply;
 import io.micronaut.http.HttpResponse;
+import io.micronaut.http.MutableHttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.http.HttpRequest;
@@ -274,9 +275,11 @@ public class GraphqlController {
         if (dataError.isPresent()) {
             log.info("GraphQL request refused: {}", dataError.get().code());
             Map<String, Object> body = Map.of(ERRORS_KEY, List.of(dataError.get().graphqlError()));
-            return dataError.get().status() >= HttpStatus.INTERNAL_SERVER_ERROR.getCode()
+            MutableHttpResponse<Object> answer = dataError.get().status() >= HttpStatus.INTERNAL_SERVER_ERROR.getCode()
                     ? Reply.status(HttpStatus.valueOf(dataError.get().status())).body(body)
                     : Reply.ok(body);
+            dataError.get().retryAfterSeconds().ifPresent(seconds -> answer.header("Retry-After", Integer.toString(seconds)));
+            return answer;
         }
         if (isRequestError(e)) {
             return Reply.ok(Map.of(ERRORS_KEY, List.of(Map.of(MESSAGE_KEY,

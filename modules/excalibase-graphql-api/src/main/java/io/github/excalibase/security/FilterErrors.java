@@ -2,6 +2,7 @@ package io.github.excalibase.security;
 
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
+import io.micronaut.http.MutableHttpResponse;
 
 /** A GraphQL-shaped error carrying a stable machine-readable code in {@code extensions.code}. */
 public final class FilterErrors {
@@ -16,6 +17,11 @@ public final class FilterErrors {
         return HttpResponse.<String>status(status).contentType(CONTENT_TYPE)
                 .body("{\"errors\":[{\"message\":\"" + escape(message)
                         + "\",\"extensions\":{\"code\":\"" + escape(code) + "\"}}]}");
+    }
+
+    /** The answer with {@code Retry-After}: when to ask again, for a refusal that a short wait cures. */
+    public static HttpResponse<String> retryAfter(HttpResponse<String> refusal, int seconds) {
+        return ((MutableHttpResponse<String>) refusal).header("Retry-After", Integer.toString(seconds));
     }
 
     /** The one answer for a project that is not there, or that the caller has no standing for. */

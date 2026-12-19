@@ -532,7 +532,7 @@ public class RestApiController {
     @Error(exception = CannotCreateTransactionException.class)
     public HttpResponse<Object> databaseUnreachable(CannotCreateTransactionException e) {
         log.warn("rest_database_unreachable: {}", e.getMessage());
-        return RestErrors.response(DataError.projectUnavailable());
+        return RestErrors.databaseUnreachable(e);
     }
 
     /** A commit that failed: when the connection was lost it, the write's outcome is unknown, never a retryable 503. */

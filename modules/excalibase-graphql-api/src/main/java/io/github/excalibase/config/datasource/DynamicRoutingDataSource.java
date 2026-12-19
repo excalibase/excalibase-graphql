@@ -7,6 +7,7 @@ import org.slf4j.LoggerFactory;
 import java.sql.Connection;
 import java.time.Duration;
 import java.sql.SQLException;
+import java.sql.SQLTransientConnectionException;
 import java.util.Optional;
 import javax.sql.DataSource;
 import org.springframework.jdbc.datasource.AbstractDataSource;
@@ -22,11 +23,20 @@ public class DynamicRoutingDataSource extends AbstractDataSource {
 
     private final DynamicDataSourceManager dataSourceManager;
     private final DataSource defaultTarget;
+    private final SleepingDatabases sleeping;
 
     public DynamicRoutingDataSource(@Nullable DynamicDataSourceManager dataSourceManager,
                                     @Nullable DataSource defaultTarget) {
+        this(dataSourceManager, defaultTarget, null);
+    }
+
+    /** {@code sleeping} wakes a project's serverless database that refuses a connection; null leaves every failure as it is. */
+    public DynamicRoutingDataSource(@Nullable DynamicDataSourceManager dataSourceManager,
+                                    @Nullable DataSource defaultTarget,
+                                    @Nullable SleepingDatabases sleeping) {
         this.dataSourceManager = dataSourceManager;
         this.defaultTarget = defaultTarget;
+        this.sleeping = sleeping;
     }
 
     /** The one configured database, absent in multi-tenant mode where every project has its own. */
@@ -78,7 +88,28 @@ public class DynamicRoutingDataSource extends AbstractDataSource {
 
     @Override
     public Connection getConnection() throws SQLException {
-        return target().getConnection();
+        String tenantId = TenantContext.getTenantId();
+        if (sleeping == null || tenantId == null || dataSourceManager == null) {
+            return target().getConnection();
+        }
+        sleeping.refuseWhileWaking(tenantId);
+        try {
+            return target().getConnection();
+        } catch (SQLException refused) {
+            if (!isConnectionFailure(refused) || sleeping.afterConnectFailure(tenantId) != SleepingDatabases.Next.RETRY) {
+                throw refused;
+            }
+            return target().getConnection();
+        }
+    }
+
+    /** A pool that could not hand out a connection, or a server that could not be reached: not a refused login or a bad statement. */
+    private static boolean isConnectionFailure(SQLException failure) {
+        if (failure instanceof SQLTransientConnectionException) {
+            return true;
+        }
+        String state = failure.getSQLState();
+        return state != null && state.startsWith("08");
     }
 
     @Override

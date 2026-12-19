@@ -66,7 +66,8 @@ public class DataSourceConfig {
         } else {
             log.info("Multi-tenant mode: no default datasource, every project is served from its own database");
         }
-        return new DynamicRoutingDataSource(dataSourceManager, configured);
+        return new DynamicRoutingDataSource(dataSourceManager, configured,
+                dataSourceManager == null ? null : dataSourceManager.sleepingDatabases());
     }
 
     /** The configured database's pool, bounded like a project's so a server that stops answering fails the request. */

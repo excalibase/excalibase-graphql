@@ -4,6 +4,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
 
 /**
  * A request the database or the engine refused for a reason the client can act on: a status, a stable
@@ -33,6 +34,10 @@ public record DataError(int status, String code, String message, String constrai
     private static final int PAYLOAD_TOO_LARGE = 413;
     /** The project is paused on purpose; like {@link #PROJECT_UNAVAILABLE}, it means retry later. */
     public static final String PROJECT_PAUSED = "project_paused";
+    /** The project's serverless database was asleep and is being woken; the same request succeeds once it is up. */
+    public static final String DATABASE_WAKING = "database_waking";
+    /** What a client is told to wait before asking again while its database wakes. */
+    private static final int WAKING_RETRY_AFTER_SECONDS = 3;
     /** The connection was lost while committing: the write may or may not have been applied. Never retry blindly. */
     public static final String COMMIT_UNKNOWN = "commit_unknown";
     public static final String EMBED_KEY_COLLISION = "embed_key_collision";
@@ -97,6 +102,16 @@ public record DataError(int status, String code, String message, String constrai
     /** The project is paused; the database comes back when it is resumed. */
     public static DataError projectPaused() {
         return new DataError(SERVICE_UNAVAILABLE, PROJECT_PAUSED, "Project paused", null, null);
+    }
+
+    /** The database was asleep (serverless) and is being woken: retry after {@link #retryAfterSeconds()}. */
+    public static DataError databaseWaking() {
+        return new DataError(SERVICE_UNAVAILABLE, DATABASE_WAKING, "Database is waking, retry shortly", null, null);
+    }
+
+    /** Seconds the client should wait before asking again, for the {@code Retry-After} header; empty when no wait helps. */
+    public OptionalInt retryAfterSeconds() {
+        return DATABASE_WAKING.equals(code) ? OptionalInt.of(WAKING_RETRY_AFTER_SECONDS) : OptionalInt.empty();
     }
 
     /** A read whose rows the database could not return as one value (MySQL's max_allowed_packet). */
