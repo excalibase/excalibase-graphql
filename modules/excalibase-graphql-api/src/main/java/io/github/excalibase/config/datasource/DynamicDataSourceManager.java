@@ -219,7 +219,7 @@ public class DynamicDataSourceManager {
     }
     try {
       return Optional.of(new DialTarget(checked.credentials().host(), Integer.parseInt(checked.credentials().port())));
-    } catch (NumberFormatException notAPort) {
+    } catch (NumberFormatException _) {
       return Optional.empty();
     }
   }

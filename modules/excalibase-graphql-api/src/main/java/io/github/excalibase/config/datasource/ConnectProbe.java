@@ -28,7 +28,7 @@ public interface ConnectProbe {
                 return false;
             } catch (ConnectException refused) {
                 return refused.getMessage() != null && refused.getMessage().toLowerCase(java.util.Locale.ROOT).contains("refused");
-            } catch (IOException other) {
+            } catch (IOException _) {
                 return false;
             }
         };
