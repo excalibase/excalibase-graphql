@@ -18,6 +18,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -208,6 +209,19 @@ public class DynamicDataSourceManager {
    */
   public void useSleepingDatabases(SleepingDatabases databases) {
     sleeping.set(databases);
+  }
+
+  /** Where the project's pool dials, from the record it was built from; empty when it has none or the record is not a dialled address. */
+  public Optional<DialTarget> dialTarget(String projectId) {
+    Checked checked = checks.get(projectId);
+    if (checked == null) {
+      return Optional.empty();
+    }
+    try {
+      return Optional.of(new DialTarget(checked.credentials().host(), Integer.parseInt(checked.credentials().port())));
+    } catch (NumberFormatException _) {
+      return Optional.empty();
+    }
   }
 
   /** The wake of serverless databases the engine uses for connections it routes itself; null when there is none. */

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.github.excalibase.compiler.ParsedQueries;
+import io.github.excalibase.config.datasource.ConnectProbe;
 import io.github.excalibase.config.datasource.DataSourceConfig;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import io.github.excalibase.config.ws.OpenSocketStatusSweeper;
@@ -75,6 +76,8 @@ public class AppConfig {
 
     private static final Logger log = LoggerFactory.getLogger(AppConfig.class);
     /** Client addresses whose lookup allowance is held at once. */
+    /** A dial of a quiet pool's database that is not answered in this long is left to the pool. */
+    private static final int DIAL_PROBE_MILLIS = 1_000;
     private static final int CLIENTS_HELD = 10_000;
     /** How long a db- id's key is held, and how long an unknown one is remembered (a new database must be reachable soon). */
     private static final Duration DB_ID_HIT_TTL = Duration.ofSeconds(30);
@@ -444,7 +447,8 @@ public class AppConfig {
                 new TenantDataSourceFactory(sslMode, poolSize, Duration.ofSeconds(readTimeoutSeconds)), ttlMinutes);
         // A serverless database that sleeps is reached past the waker: refused connections have it woken here.
         manager.useSleepingDatabases(new SleepingDatabases(
-                new HttpProjectWaker(security.multiTenant().provisioningUrl(), provisioningTokenSource), Clock.systemUTC()));
+                new HttpProjectWaker(security.multiTenant().provisioningUrl(), provisioningTokenSource),
+                ConnectProbe.tcp(DIAL_PROBE_MILLIS), Clock.systemUTC()));
         return manager;
     }
 
