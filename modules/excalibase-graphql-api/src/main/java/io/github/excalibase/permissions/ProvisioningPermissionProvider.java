@@ -45,8 +45,11 @@ import java.util.function.LongSupplier;
  *       answer from the cache or refuse at once. Every failed attempt is logged at ERROR and counted; the
  *       staleness is a gauge per project.</li>
  *   <li>Concurrent reads of one project share a single fetch.</li>
- *   <li>A document that breaks the grammar is refused, never cached and never partly applied. The last
- *       good copy stands in for at most one TTL from the first refusal; after that the project is
+ *   <li>A rule that breaks the grammar is left out of the document, which denies it (a permission only
+ *       ever allows), and everything else is served (EXC-1068). Every such rule is logged and counted on
+ *       each read.</li>
+ *   <li>A document whose own shape is unreadable is refused, never cached and never partly applied. The
+ *       last good copy stands in for at most one TTL from the first refusal; after that the project is
  *       unavailable until a valid document arrives. Every refusal is logged and counted.</li>
  * </ul>
  */
@@ -59,6 +62,8 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
     private static final String PROJECT_TAG = "project";
 
     public static final String REFUSED_METRIC = "excalibase.permissions.document.refused";
+    /** Counter of single rules left out (denied) of a document that was otherwise served, tagged by project. */
+    public static final String RULE_REFUSED_METRIC = "excalibase.permissions.rule.refused";
     /** Counter of failed refreshes, tagged by project. */
     public static final String FETCH_FAILED_METRIC = "excalibase.permissions.fetch.failed";
     /** Gauge of how long the project's refreshes have been failing, in seconds; 0 when fresh. */
@@ -332,10 +337,15 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
         }
     }
 
+    private void ruleRefused(String projectId, String reason) {
+        log.warn("permissions_rule_refused project={} rule={}", projectId, reason);
+        Counter.builder(RULE_REFUSED_METRIC).tag(PROJECT_TAG, projectId).register(meters).increment();
+    }
+
     private PermissionSet parse(String projectId, String body) {
         PermissionSet permissions;
         try {
-            permissions = PermissionSetParser.parse(MAPPER.readTree(body));
+            permissions = PermissionSetParser.parseTolerant(MAPPER.readTree(body), reason -> ruleRefused(projectId, reason));
         } catch (IOException e) {
             throw new PermissionsUnavailableException("the permissions of " + projectId + " are not valid JSON", e);
         } catch (PermissionDocumentException e) {

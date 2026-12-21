@@ -461,9 +461,17 @@ One `tables` entry per (table, role); an operation key is present only when that
 The three arrays are always present. `table` and `function` are schema-qualified lower-case names,
 roles follow §1 and are never `service`, `version` grows with every write, and expressions follow §4
 (depth at most 16, at most 200 nodes). The engine reads the document strictly: an unknown key, a
-repeated key, a missing `filter`/`check`, a function permission for an untracked function or any
-other deviation refuses the **whole** document — it is never partly applied and never cached, and the
-last good copy (else 503 `permissions_unavailable`) is served instead.
+repeated key or a document whose own shape is wrong (a missing `projectId`, `version` or array)
+refuses the **whole** document — it is never partly applied and never cached, and the last good copy
+(else 503 `permissions_unavailable`) is served instead.
+
+One rule the engine cannot read does not take the project down. A missing `filter`/`check`, a bad
+expression, an unknown key inside an operation, a table entry with a bad name or role, a duplicate
+(table, role) entry, a function with a bad definition or a function permission for an untracked
+function is left out of the document and logged as `permissions_rule_refused` (counted by
+`excalibase.permissions.rule.refused`), and the rest is served. Leaving a rule out denies it: a
+permission only ever allows, so a rule that cannot be read never grants anything. The platform refuses
+to store such a rule in the first place (a 400); this is the second line of defence.
 
 ## 9. Row policies, column policies and table grants are gone
 

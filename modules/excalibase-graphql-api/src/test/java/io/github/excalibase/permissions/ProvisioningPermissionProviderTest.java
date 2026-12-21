@@ -93,6 +93,14 @@ class ProvisioningPermissionProviderTest {
     private final Logger providerLogger = (Logger) LoggerFactory.getLogger(ProvisioningPermissionProvider.class);
     private final ListAppender<ILoggingEvent> logEvents = new ListAppender<>();
 
+    private List<String> warnLogs() {
+        return logEvents.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .filter(line -> line.startsWith("permissions_rule_refused"))
+                .toList();
+    }
+
     private List<String> errorLogs() {
         return logEvents.list.stream()
                 .filter(event -> event.getLevel() == Level.ERROR)
@@ -269,7 +277,7 @@ class ProvisioningPermissionProviderTest {
 
     @Test
     void permissionsFor_whenTheDocumentIsInvalid_isUnavailableAndNotCached() {
-        body = DOCUMENT.replace("\"_eq\"", "\"_ilike\"");
+        body = DOCUMENT.replace("\"version\": 7,", "\"version\": 7, \"enforced\": true,");
         ProvisioningPermissionProvider provider = provider(60_000);
 
         assertThatThrownBy(() -> provider.permissionsFor("proj1"))
@@ -278,6 +286,66 @@ class ProvisioningPermissionProviderTest {
         body = DOCUMENT;
         assertThat(provider.permissionsFor("proj1").version()).isEqualTo(7L);
         assertThat(hits.get()).isEqualTo(2);
+    }
+
+    private double ruleRefusals() {
+        Counter counter = meters.find(ProvisioningPermissionProvider.RULE_REFUSED_METRIC).tag("project", "proj1")
+                .counter();
+        return counter == null ? 0 : counter.count();
+    }
+
+    /** EXC-1068: an update with no check, stored by an older platform, sits next to a good rule. */
+    private static final String DOCUMENT_WITH_BROKEN_UPDATE = DOCUMENT.replace("\"version\": 7,", "\"version\": 8,")
+            .replace("\"tables\": [", """
+                    "tables": [
+                    { "table": "public.notes", "role": "user",
+                      "select": { "filter": {}, "columns": "*" },
+                      "update": { "filter": {"owner_id": {"_eq": "X-Excalibase-User-Id"}}, "columns": ["title"] } },
+                    { "table": "public.notes", "role": "anon", "select": { "filter": {}, "columns": "*" } },""");
+
+    @Test
+    void permissionsFor_whenOneRuleIsBroken_servesTheRestAndDeniesThatRule() {
+        body = DOCUMENT_WITH_BROKEN_UPDATE;
+
+        PermissionSet served = provider(60_000).permissionsFor("proj1");
+
+        assertThat(served.version()).isEqualTo(8L);
+        assertThat(served.forRole("user").table("public.orders")).isPresent();
+        assertThat(served.forRole("anon").table("public.notes")).isPresent();
+        TablePermissions notes = served.forRole("user").table("public.notes").orElseThrow();
+        assertThat(notes.select()).isPresent();
+        assertThat(notes.update()).isEmpty();
+        assertThat(served.functions()).hasSize(1);
+    }
+
+    @Test
+    void permissionsFor_whenOneRuleIsBroken_logsAndCountsItEveryTimeTheDocumentIsRead() {
+        body = DOCUMENT_WITH_BROKEN_UPDATE;
+        ProvisioningPermissionProvider provider = provider(1_000);
+
+        provider.permissionsFor("proj1");
+        now[0] += 5_000;
+        provider.permissionsFor("proj1");
+
+        assertThat(warnLogs()).hasSize(2).allSatisfy(line -> assertThat(line)
+                .startsWith("permissions_rule_refused project=proj1")
+                .contains("table=public.notes role=user operation=update")
+                .contains("tables[0].update.check"));
+        assertThat(errorLogs()).isEmpty();
+        assertThat(ruleRefusals()).isEqualTo(2);
+        assertThat(refusals()).isZero();
+    }
+
+    @Test
+    void permissionsFor_whenOneRuleIsBroken_isNotCountedAsAnOutage() {
+        body = DOCUMENT_WITH_BROKEN_UPDATE;
+        ProvisioningPermissionProvider provider = provider(60_000);
+
+        provider.permissionsFor("proj1");
+        provider.permissionsFor("proj1");
+
+        assertThat(hits.get()).isEqualTo(1);
+        assertThat(fetchFailures()).isZero();
     }
 
     @Test
