@@ -1,0 +1,1031 @@
+{
+ "comment": "Shapes of one permission object. accepted: the platform stores it and the engine reads it. refused: neither takes it. Keep in step with the copy in excalibase-graphql (EXC-1068).",
+ "accepted": [
+  {
+   "op": "select",
+   "body": {
+    "filter": {
+     "owner_id": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    },
+    "columns": [
+     "id",
+     "owner_id"
+    ],
+    "limit": 100,
+    "allowAggregations": true
+   }
+  },
+  {
+   "op": "select",
+   "body": {
+    "filter": {},
+    "columns": "*",
+    "limit": null
+   }
+  },
+  {
+   "op": "select",
+   "body": {
+    "filter": {
+     "org": {
+      "id": {
+       "_in": "X-Excalibase-Org-Ids"
+      }
+     }
+    },
+    "columns": "*"
+   }
+  },
+  {
+   "op": "select",
+   "body": {
+    "filter": {
+     "_exists": {
+      "_table": "public.members",
+      "_where": {
+       "user_id": {
+        "_eq": "X-Excalibase-User-Id"
+       }
+      }
+     }
+    },
+    "columns": "*"
+   }
+  },
+  {
+   "op": "select",
+   "body": {
+    "filter": {
+     "X-Excalibase-Aal": {
+      "_eq": "aal2"
+     }
+    },
+    "columns": "*"
+   }
+  },
+  {
+   "op": "insert",
+   "body": {
+    "check": {},
+    "columns": "*",
+    "set": {
+     "owner_id": "X-Excalibase-User-Id",
+     "status": "new",
+     "n": 1,
+     "flag": true,
+     "meta": {
+      "a": 1
+     }
+    }
+   }
+  },
+  {
+   "op": "insert",
+   "body": {
+    "check": {
+     "owner_id": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    },
+    "columns": []
+   }
+  },
+  {
+   "op": "update",
+   "body": {
+    "filter": {
+     "owner_id": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    },
+    "check": {},
+    "columns": [
+     "title",
+     "amount"
+    ]
+   }
+  },
+  {
+   "op": "update",
+   "body": {
+    "filter": {},
+    "check": {
+     "status": {
+      "_neq": "shipped"
+     }
+    },
+    "columns": [
+     "status"
+    ],
+    "set": {}
+   }
+  },
+  {
+   "op": "delete",
+   "body": {
+    "filter": {
+     "owner_id": {
+      "_eq": "x-excalibase-user-id"
+     }
+    }
+   }
+  }
+ ],
+ "refused": [
+  {
+   "name": "update check missing (EXC-1068)",
+   "op": "update",
+   "body": {
+    "filter": {
+     "owner_id": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    },
+    "columns": [
+     "title",
+     "amount"
+    ]
+   }
+  },
+  {
+   "name": "update filter missing",
+   "op": "update",
+   "body": {
+    "check": {},
+    "columns": "*"
+   }
+  },
+  {
+   "name": "update columns missing",
+   "op": "update",
+   "body": {
+    "filter": {},
+    "check": {}
+   }
+  },
+  {
+   "name": "insert check missing",
+   "op": "insert",
+   "body": {
+    "columns": "*"
+   }
+  },
+  {
+   "name": "insert columns missing",
+   "op": "insert",
+   "body": {
+    "check": {}
+   }
+  },
+  {
+   "name": "delete filter missing",
+   "op": "delete",
+   "body": {}
+  },
+  {
+   "name": "select filter missing",
+   "op": "select",
+   "body": {
+    "columns": "*"
+   }
+  },
+  {
+   "name": "select columns missing",
+   "op": "select",
+   "body": {
+    "filter": {}
+   }
+  },
+  {
+   "name": "select columns null",
+   "op": "select",
+   "body": {
+    "filter": {},
+    "columns": null
+   }
+  },
+  {
+   "name": "check is null",
+   "op": "update",
+   "body": {
+    "filter": {},
+    "check": null,
+    "columns": "*"
+   }
+  },
+  {
+   "name": "check is a list",
+   "op": "update",
+   "body": {
+    "filter": {},
+    "check": [],
+    "columns": "*"
+   }
+  },
+  {
+   "name": "filter is null",
+   "op": "delete",
+   "body": {
+    "filter": null
+   }
+  },
+  {
+   "name": "unknown key",
+   "op": "select",
+   "body": {
+    "filter": {},
+    "columns": "*",
+    "enforced": true
+   }
+  },
+  {
+   "name": "check on select",
+   "op": "select",
+   "body": {
+    "filter": {},
+    "columns": "*",
+    "check": {}
+   }
+  },
+  {
+   "name": "filter on insert",
+   "op": "insert",
+   "body": {
+    "check": {},
+    "columns": "*",
+    "filter": {}
+   }
+  },
+  {
+   "name": "limit zero",
+   "op": "select",
+   "body": {
+    "filter": {},
+    "columns": "*",
+    "limit": 0
+   }
+  },
+  {
+   "name": "set null",
+   "op": "insert",
+   "body": {
+    "check": {},
+    "columns": "*",
+    "set": null
+   }
+  },
+  {
+   "name": "operator used as a relationship name",
+   "op": "delete",
+   "body": {
+    "filter": {
+     "_eq": {
+      "a": {
+       "_eq": 1
+      }
+     }
+    }
+   }
+  },
+  {
+   "name": "too many nodes: 20 columns of 11 operators in one object",
+   "op": "delete",
+   "body": {
+    "filter": {
+     "c0": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c1": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c2": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c3": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c4": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c5": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c6": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c7": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c8": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c9": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c10": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c11": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c12": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c13": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c14": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c15": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c16": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c17": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c18": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     },
+     "c19": {
+      "_eq": 1,
+      "_neq": 2,
+      "_gt": 3,
+      "_gte": 4,
+      "_lt": 5,
+      "_lte": 6,
+      "_in": [
+       1
+      ],
+      "_nin": [
+       2
+      ],
+      "_like": "a",
+      "_nlike": "b",
+      "_is_null": false
+     }
+    }
+   }
+  },
+  {
+   "name": "too many nodes across _and",
+   "op": "delete",
+   "body": {
+    "filter": {
+     "_and": [
+      {
+       "c0": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c1": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c2": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c3": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c4": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c5": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c6": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c7": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c8": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c9": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c10": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c11": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c12": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c13": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c14": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c15": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c16": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c17": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c18": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      },
+      {
+       "c19": {
+        "_eq": 1,
+        "_neq": 2,
+        "_gt": 3,
+        "_gte": 4,
+        "_lt": 5,
+        "_lte": 6,
+        "_in": [
+         1
+        ],
+        "_nin": [
+         2
+        ],
+        "_like": "a",
+        "_nlike": "b",
+        "_is_null": false
+       }
+      }
+     ]
+    }
+   }
+  }
+ ]
+}
