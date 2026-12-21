@@ -93,6 +93,14 @@ class ProvisioningPermissionProviderTest {
     private final Logger providerLogger = (Logger) LoggerFactory.getLogger(ProvisioningPermissionProvider.class);
     private final ListAppender<ILoggingEvent> logEvents = new ListAppender<>();
 
+    private List<String> warnLogs() {
+        return logEvents.list.stream()
+                .filter(event -> event.getLevel() == Level.WARN)
+                .map(ILoggingEvent::getFormattedMessage)
+                .filter(line -> line.startsWith("permissions_rule_refused"))
+                .toList();
+    }
+
     private List<String> errorLogs() {
         return logEvents.list.stream()
                 .filter(event -> event.getLevel() == Level.ERROR)
@@ -319,9 +327,11 @@ class ProvisioningPermissionProviderTest {
         now[0] += 5_000;
         provider.permissionsFor("proj1");
 
-        assertThat(errorLogs()).hasSize(2).allSatisfy(line -> assertThat(line)
+        assertThat(warnLogs()).hasSize(2).allSatisfy(line -> assertThat(line)
                 .startsWith("permissions_rule_refused project=proj1")
+                .contains("table=public.notes role=user operation=update")
                 .contains("tables[0].update.check"));
+        assertThat(errorLogs()).isEmpty();
         assertThat(ruleRefusals()).isEqualTo(2);
         assertThat(refusals()).isZero();
     }

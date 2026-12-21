@@ -31,15 +31,21 @@ import static io.github.excalibase.permissions.JsonValues.fail;
  */
 public final class PermissionSetParser {
 
+    private static final String TABLE = "table";
+    private static final String FUNCTION = "function";
+    private static final String TABLES = "tables";
+    private static final String FUNCTIONS = "functions";
+    private static final String FUNCTION_PERMISSIONS = "functionPermissions";
+
     private static final Set<String> DOCUMENT_KEYS =
-            Set.of("projectId", "version", "tables", "functions", "functionPermissions");
-    private static final Set<String> TABLE_KEYS = Set.of("table", "role", "select", "insert", "update", "delete");
+            Set.of("projectId", "version", TABLES, FUNCTIONS, FUNCTION_PERMISSIONS);
+    private static final Set<String> TABLE_KEYS = Set.of(TABLE, "role", "select", "insert", "update", "delete");
     private static final Set<String> SELECT_KEYS = Set.of("filter", "columns", "limit", "allowAggregations");
     private static final Set<String> INSERT_KEYS = Set.of("check", "columns", "set");
     private static final Set<String> UPDATE_KEYS = Set.of("filter", "check", "columns", "set");
     private static final Set<String> DELETE_KEYS = Set.of("filter");
-    private static final Set<String> FUNCTION_KEYS = Set.of("function", "exposedAs", "inferPermissions", "sessionArgument");
-    private static final Set<String> FUNCTION_PERMISSION_KEYS = Set.of("function", "role");
+    private static final Set<String> FUNCTION_KEYS = Set.of(FUNCTION, "exposedAs", "inferPermissions", "sessionArgument");
+    private static final Set<String> FUNCTION_PERMISSION_KEYS = Set.of(FUNCTION, "role");
     private static final String ALL_COLUMNS = "*";
 
     private PermissionSetParser() {
@@ -63,14 +69,14 @@ public final class PermissionSetParser {
         String projectId = JsonValues.text(document, "projectId", "document");
         long version = version(document.get("version"));
         List<TablePermissions> tables =
-                entries(document, "tables", (node, path) -> tablePermissions(node, path, refused), refused);
+                entries(document, TABLES, (node, path) -> tablePermissions(node, path, refused), refused);
         List<TrackedFunction> functions =
-                entries(document, "functions", PermissionSetParser::trackedFunction, refused);
+                entries(document, FUNCTIONS, PermissionSetParser::trackedFunction, refused);
         List<FunctionPermission> grants =
-                entries(document, "functionPermissions", PermissionSetParser::functionPermission, refused);
-        tables = unique(tables, entry -> entry.table() + " for role " + entry.role(), "tables", refused);
-        functions = unique(functions, TrackedFunction::function, "functions", refused);
-        grants = unique(grants, grant -> grant.function() + " for role " + grant.role(), "functionPermissions",
+                entries(document, FUNCTION_PERMISSIONS, PermissionSetParser::functionPermission, refused);
+        tables = unique(tables, entry -> entry.table() + " for role " + entry.role(), TABLES, refused);
+        functions = unique(functions, TrackedFunction::function, FUNCTIONS, refused);
+        grants = unique(grants, grant -> grant.function() + " for role " + grant.role(), FUNCTION_PERMISSIONS,
                 refused);
         grants = tracked(functions, grants, refused);
         return new PermissionSet(projectId, version, tables, functions, grants);
@@ -91,7 +97,7 @@ public final class PermissionSetParser {
             try {
                 parsed.add(reader.apply(array.get(index), key + "[" + index + "]"));
             } catch (PermissionDocumentException e) {
-                leaveOut(e, refused);
+                leaveOut(e, refused, describe(array.get(index)));
             }
         }
         return parsed;
@@ -99,10 +105,25 @@ public final class PermissionSetParser {
 
     /** Strict: the refusal propagates. Tolerant: it is reported and the caller leaves the rule out. */
     private static void leaveOut(PermissionDocumentException refusal, Consumer<String> refused) {
+        leaveOut(refusal, refused, "");
+    }
+
+    private static void leaveOut(PermissionDocumentException refusal, Consumer<String> refused, String whose) {
         if (refused == null) {
             throw refusal;
         }
-        refused.accept(refusal.getMessage());
+        refused.accept(whose + refusal.getMessage());
+    }
+
+    /** Who a refused entry is about, as far as its raw JSON says, so the log names the rule. */
+    private static String describe(JsonNode entry) {
+        StringBuilder who = new StringBuilder();
+        for (String key : List.of(TABLE, FUNCTION, "role")) {
+            if (entry != null && entry.path(key).isTextual()) {
+                who.append(key).append('=').append(entry.get(key).textValue()).append(' ');
+            }
+        }
+        return who.toString();
     }
 
     /** Two entries for one identity are ambiguous: strictly a refusal, tolerantly both are left out. */
@@ -131,7 +152,8 @@ public final class PermissionSetParser {
             if (tracked.contains(grant.function())) {
                 kept.add(grant);
             } else {
-                leaveOut(fail("functionPermissions", grant.function() + " is not a tracked function"), refused);
+                leaveOut(fail(FUNCTION_PERMISSIONS, grant.function() + " is not a tracked function"), refused,
+                        "function=" + grant.function() + " role=" + grant.role() + " ");
             }
         }
         return kept;
@@ -139,25 +161,27 @@ public final class PermissionSetParser {
 
     private static TablePermissions tablePermissions(JsonNode node, String path, Consumer<String> refused) {
         JsonValues.object(node, path, TABLE_KEYS);
-        return new TablePermissions(
-                JsonValues.matching(node, "table", path, JsonValues.QUALIFIED_NAME),
-                role(node, path),
-                operation(node, "select", path, PermissionSetParser::select, refused),
-                operation(node, "insert", path, PermissionSetParser::insert, refused),
-                operation(node, "update", path, PermissionSetParser::update, refused),
-                operation(node, "delete", path, PermissionSetParser::delete, refused));
+        String table = JsonValues.matching(node, TABLE, path, JsonValues.QUALIFIED_NAME);
+        String role = role(node, path);
+        String whose = "table=" + table + " role=" + role + " ";
+        return new TablePermissions(table, role,
+                operation(node, "select", path, PermissionSetParser::select, refused, whose),
+                operation(node, "insert", path, PermissionSetParser::insert, refused, whose),
+                operation(node, "update", path, PermissionSetParser::update, refused, whose),
+                operation(node, "delete", path, PermissionSetParser::delete, refused, whose));
     }
 
     /** An operation that cannot be read does not exist for the role: it is denied. */
     private static <T> Optional<T> operation(JsonNode entry, String key, String path,
-                                             BiFunction<JsonNode, String, T> reader, Consumer<String> refused) {
+                                             BiFunction<JsonNode, String, T> reader, Consumer<String> refused,
+                                             String whose) {
         if (!entry.has(key)) {
             return Optional.empty();
         }
         try {
             return Optional.of(reader.apply(entry.get(key), path + "." + key));
         } catch (PermissionDocumentException e) {
-            leaveOut(e, refused);
+            leaveOut(e, refused, whose + "operation=" + key + " ");
             return Optional.empty();
         }
     }
@@ -260,7 +284,7 @@ public final class PermissionSetParser {
     private static TrackedFunction trackedFunction(JsonNode node, String path) {
         JsonValues.object(node, path, FUNCTION_KEYS);
         return new TrackedFunction(
-                JsonValues.matching(node, "function", path, JsonValues.QUALIFIED_NAME),
+                JsonValues.matching(node, FUNCTION, path, JsonValues.QUALIFIED_NAME),
                 exposedAs(JsonValues.text(node, "exposedAs", path), path),
                 JsonValues.bool(node, "inferPermissions", path),
                 sessionArgument(node.get("sessionArgument"), path + ".sessionArgument"));
@@ -287,6 +311,6 @@ public final class PermissionSetParser {
     private static FunctionPermission functionPermission(JsonNode node, String path) {
         JsonValues.object(node, path, FUNCTION_PERMISSION_KEYS);
         return new FunctionPermission(
-                JsonValues.matching(node, "function", path, JsonValues.QUALIFIED_NAME), role(node, path));
+                JsonValues.matching(node, FUNCTION, path, JsonValues.QUALIFIED_NAME), role(node, path));
     }
 }

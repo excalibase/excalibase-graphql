@@ -338,7 +338,7 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
     }
 
     private void ruleRefused(String projectId, String reason) {
-        log.error("permissions_rule_refused project={} reason={}", projectId, reason);
+        log.warn("permissions_rule_refused project={} rule={}", projectId, reason);
         Counter.builder(RULE_REFUSED_METRIC).tag(PROJECT_TAG, projectId).register(meters).increment();
     }
 

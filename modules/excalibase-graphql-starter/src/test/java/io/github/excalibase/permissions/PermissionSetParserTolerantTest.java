@@ -58,7 +58,8 @@ class PermissionSetParserTolerantTest {
         TablePermissions notes = rule(set, NOTES, USER);
         assertThat(notes.update()).isEmpty();
         assertThat(notes.select()).isPresent();
-        assertThat(refused).singleElement().asString().contains("tables[0].update.check");
+        assertThat(refused).singleElement().asString()
+                .contains("table=public.notes role=user operation=update ").contains("tables[0].update.check");
     }
 
     @Test
@@ -93,7 +94,7 @@ class PermissionSetParserTolerantTest {
                 entry(ORDERS, USER, SELECT_ALL)), "", ""));
 
         assertThat(set.tables()).extracting(TablePermissions::table).containsExactly(ORDERS);
-        assertThat(refused).hasSize(2);
+        assertThat(refused).hasSize(2).anySatisfy(line -> assertThat(line).startsWith("table=public.notes role=Admin "));
     }
 
     @Test
