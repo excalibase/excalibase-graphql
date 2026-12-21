@@ -7,12 +7,17 @@ import org.postgresql.util.ServerErrorMessage;
 
 import java.sql.SQLException;
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Postgres errors a client can act on, read from the server's structured fields. Only the primary message
  * is answered: never the Where context (PL/pgSQL function and line), the Detail, the file or the query.
  */
 final class PostgresErrors {
+
+    /** 42704 covers any undefined object; only a table's missing constraint is the request's own mistake. */
+    private static final Pattern MISSING_CONSTRAINT =
+            Pattern.compile("constraint \".*\" for table \".*\" does not exist", Pattern.DOTALL);
 
     private PostgresErrors() {
     }
@@ -35,6 +40,9 @@ final class PostgresErrors {
             case "42501" -> DataError.forbidden(message, null);
             // The request named a conflict target the table cannot satisfy, or the same key twice in one merge.
             case "42P10", "21000" -> message.contains("ON CONFLICT") ? DataError.badRequest(DataError.INVALID_VALUE, message) : null;
+            // An onConflict naming no constraint of the table. With a Where context, a function or trigger raised it.
+            case "42704" -> server.getWhere() == null && MISSING_CONSTRAINT.matcher(message).matches()
+                    ? DataError.badRequest(DataError.INVALID_VALUE, message) : null;
             default -> byClass(state, message, constraint, server.getColumn());
         });
     }

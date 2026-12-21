@@ -164,6 +164,33 @@ class MutationVariablesIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    void upsert_unknownConstraint_isRefusedNamingIt() throws Exception {
+        assertRefusedConstraint("nope", "constraint \"nope\" for table \"tasks\" does not exist");
+    }
+
+    @Test
+    void upsert_constraintNameThatIsNoPlainIdentifier_isRefusedNamingIt() throws Exception {
+        assertRefusedConstraint("no-pe \"x\"", "constraint \"no-pe \"x\"\" for table \"tasks\" does not exist");
+    }
+
+    @Test
+    void upsert_emptyConstraint_isRefused() throws Exception {
+        assertRefusedConstraint("", "onConflict constraint must not be empty");
+    }
+
+    private void assertRefusedConstraint(String constraint, String message) throws Exception {
+        perform("""
+                mutation ($c: String!) {
+                  createPublicTasks(input: { title: "seed-upsert", author: "mallory" },
+                                    onConflict: { constraint: $c, update_columns: ["author"] }) { author }
+                }""", vars("c", constraint))
+                .expect(jsonPath("$.data").doesNotExist())
+                .expect(jsonPath("$.errors[0].message").value(message));
+
+        assertThat(row("seed-upsert").get("author")).isNotEqualTo("mallory");
+    }
+
+    @Test
     void nestedInsert_childRowVariables_storeTheirValues() throws Exception {
         perform("""
                 mutation ($name: String!, $t: String!, $a: String, $s: String) {

@@ -89,6 +89,28 @@ class PostgresErrorsTest {
     }
 
     @Test
+    void anUnknownOnConflictConstraint_isAnInvalidValueNamingIt() {
+        DataError error = describe(server("42704", "constraint \"nope\" for table \"users\" does not exist"));
+
+        assertThat(error.status()).isEqualTo(400);
+        assertThat(error.code()).isEqualTo(DataError.INVALID_VALUE);
+        assertThat(error.message()).isEqualTo("constraint \"nope\" for table \"users\" does not exist");
+    }
+
+    @Test
+    void anyOtherUndefinedObject_isNoClientError() {
+        assertThat(dialect.describeError(server("42704", "type \"mood\" does not exist"))).isEmpty();
+        assertThat(dialect.describeError(server("42704", "role \"app\" does not exist"))).isEmpty();
+        assertThat(dialect.describeError(server("42704", "constraint \"nope\" does not exist"))).isEmpty();
+    }
+
+    @Test
+    void aMissingConstraintInsideAFunctionOrTrigger_isNoClientError() {
+        assertThat(dialect.describeError(server("42704", "constraint \"gone\" for table \"audit\" does not exist",
+                "WPL/pgSQL function audit_row() line 3 at SQL statement"))).isEmpty();
+    }
+
+    @Test
     void aFailureWithoutServerDetail_fallsBackToTheSqlState() {
         DataError error = describe(new SQLException("ERROR: duplicate key\n  Where: SQL statement", "23505"));
 

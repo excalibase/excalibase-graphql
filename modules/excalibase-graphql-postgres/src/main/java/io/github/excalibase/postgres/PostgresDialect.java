@@ -129,8 +129,8 @@ public class PostgresDialect implements SqlDialect {
         String sets = updateSetClauses.stream()
                 .map(col -> quoteIdentifier(col) + " = EXCLUDED." + quoteIdentifier(col))
                 .collect(Collectors.joining(", "));
-        // If single value looks like a constraint name (contains no spaces), use ON CONSTRAINT syntax
-        if (conflictCols.size() == 1 && conflictCols.getFirst().matches("[a-zA-Z_]\\w*")) {
+        // A single value is a constraint name, whatever characters it holds
+        if (conflictCols.size() == 1) {
             return "ON CONFLICT ON CONSTRAINT " + quoteIdentifier(conflictCols.getFirst()) + " DO UPDATE SET " + sets;
         }
         String cols = conflictCols.stream()
