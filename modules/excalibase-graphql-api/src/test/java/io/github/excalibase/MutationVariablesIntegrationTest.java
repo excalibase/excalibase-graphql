@@ -187,7 +187,7 @@ class MutationVariablesIntegrationTest extends EngineIntegrationTest {
                 .expect(jsonPath("$.data").doesNotExist())
                 .expect(jsonPath("$.errors[0].message").value(message));
 
-        assertThat(row("seed-upsert").get("author")).isNotEqualTo("mallory");
+        assertThat(row("seed-upsert")).doesNotContainEntry("author", "mallory");
     }
 
     @Test

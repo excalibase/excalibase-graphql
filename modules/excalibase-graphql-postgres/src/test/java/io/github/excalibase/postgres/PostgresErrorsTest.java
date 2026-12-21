@@ -6,8 +6,10 @@ import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
 
 import java.sql.SQLException;
+import java.time.Duration;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 class PostgresErrorsTest {
 
@@ -95,6 +97,28 @@ class PostgresErrorsTest {
         assertThat(error.status()).isEqualTo(400);
         assertThat(error.code()).isEqualTo(DataError.INVALID_VALUE);
         assertThat(error.message()).isEqualTo("constraint \"nope\" for table \"users\" does not exist");
+    }
+
+    @Test
+    void aHostileLongMessage_isDecidedInLinearTime() {
+        String hostileHead = "constraint \"" + "\" for table \"".repeat(20_000);
+        String hostileNoTail = "constraint \"" + "a\" for table \"b".repeat(20_000);
+        String hostileOverlap = "constraint \"" + "\" does not exist".repeat(20_000);
+
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> {
+            assertThat(PostgresErrors.isMissingConstraint(hostileHead)).isFalse();
+            assertThat(PostgresErrors.isMissingConstraint(hostileNoTail)).isFalse();
+            assertThat(PostgresErrors.isMissingConstraint(hostileOverlap)).isFalse();
+            assertThat(PostgresErrors.isMissingConstraint(hostileNoTail + "\" does not exist")).isTrue();
+        });
+    }
+
+    @Test
+    void theMissingConstraintMessage_stillParsesWithOddNames() {
+        assertThat(PostgresErrors.isMissingConstraint("constraint \"a\" for table \"b\" does not exist")).isTrue();
+        assertThat(PostgresErrors.isMissingConstraint("constraint \"a\nb\" for table \"c\" does not exist")).isTrue();
+        assertThat(PostgresErrors.isMissingConstraint("constraint \"a\" does not exist")).isFalse();
+        assertThat(PostgresErrors.isMissingConstraint("constraint \"a\" for table \" does not exist")).isFalse();
     }
 
     @Test
