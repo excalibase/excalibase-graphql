@@ -43,8 +43,10 @@ public class PostgresSchemaLoader implements SchemaLoader {
      * called {@code extensions} is served like any other.
      */
     // Each fragment is a compile-time constant (literal text only), so every query that uses it stays a constant.
-    private static final String AND_NOT_EXT_CLASS_C = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
+    /** The one statement of "an extension owns this relation"; the filters below negate it, and so does {@link #hiddenTables}. */
+    private static final String EXT_OWNED_CLASS_C = "EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
             + " AND xd.objid = c.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_CLASS_C = " AND NOT " + EXT_OWNED_CLASS_C;
     private static final String AND_NOT_EXT_CLASS_CL = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
             + " AND xd.objid = cl.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
     private static final String AND_NOT_EXT_CLASS_CLF = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
@@ -651,5 +653,28 @@ public class PostgresSchemaLoader implements SchemaLoader {
             JOIN pg_type t ON p.proargtypes[0] = t.oid
             JOIN pg_class c ON t.typrelid = c.oid
             WHERE n.nspname = ? AND array_length(p.proargtypes, 1) = 1""" + AND_NOT_EXT_PROC_P, (RowCallbackHandler) rs -> info.addComputedField(rs.getString(COL_TABLE_NAME), rs.getString("function_name"), rs.getString("return_type")), schema);
+    }
+
+    /**
+     * EXC-1158: of the schema-qualified names given ({@code schema.table}), those an extension owns, which the loader
+     * leaves out on purpose. Uses the same ownership test as the loader's own filters.
+     */
+    @Override
+    public java.util.Set<String> hiddenTables(JdbcTemplate jdbc, java.util.Collection<String> qualified) {
+        java.util.Set<String> hidden = new java.util.LinkedHashSet<>();
+        for (String name : qualified) {
+            int dot = name.indexOf('.');
+            if (dot <= 0 || dot == name.length() - 1) {
+                continue;
+            }
+            Boolean owned = jdbc.queryForObject(PlatformSql.SELECT + """
+                    count(*) > 0 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE n.nspname = ? AND c.relname = ?""" + " AND " + EXT_OWNED_CLASS_C, Boolean.class,
+                    name.substring(0, dot), name.substring(dot + 1));
+            if (Boolean.TRUE.equals(owned)) {
+                hidden.add(name);
+            }
+        }
+        return hidden;
     }
 }

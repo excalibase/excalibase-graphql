@@ -4,7 +4,6 @@ import io.github.excalibase.access.RuleProblems;
 import io.github.excalibase.metadata.SchemaCheck;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 
-
 /**
  * Judges a document against the schema this replica has loaded, with the engine's own resolver. Until a schema is
  * loaded there is nothing to judge against and the answer is no warnings: a save never waits for it.
@@ -23,7 +22,8 @@ final class AdminSchemaCheck {
         if (state == null) {
             return null;
         }
-        return document -> RuleProblems.find(state.compiler().dialect().permissionDialect(),
+        SchemaCheck rules = document -> RuleProblems.find(state.compiler().dialect().permissionDialect(),
                 state.compiler().schemaInfo(), document);
+        return rules.hiding(schemas::hiddenTables);
     }
 }

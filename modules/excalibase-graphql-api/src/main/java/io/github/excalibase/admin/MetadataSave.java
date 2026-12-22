@@ -13,16 +13,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The checks and answers of {@code PUT /_admin/v1/metadata}, in the order that keeps a bad request from reaching the
  * source: the source must be writable (405), the caller must say which version it started from (428), the document
- * must load with the engine's own rules (422), and only then does the source write conditionally (409 on another
+ * must load with the engine's own rules (422), no rule may name a table the engine hides on purpose (400), and only then does the source write conditionally (409 on another
  * version, 502 when the write fails) and reload. An answer never carries a driver or store message.
  */
 final class MetadataSave {
 
     static final String IF_MATCH = "If-Match";
+    private static final String UNKNOWN_TABLE = "unknown_table";
+    private static final String ERROR = "error";
 
     private MetadataSave() {
     }
@@ -33,8 +36,9 @@ final class MetadataSave {
     }
 
     /**
-     * @param schemaCheck the rules the live schema does not fit, or null when it is not known. It only adds
-     *                    {@code warnings} to a save that succeeded: it never refuses or delays one.
+     * @param schemaCheck the rules the live schema does not fit, or null when it is not known. It adds
+     *                    {@code warnings} to a save that succeeded and never delays one; the one thing it refuses
+     *                    is a rule on a table the engine hides on purpose (400).
      */
     static HttpResponse<Map<String, Object>> respond(AdminMetadataView metadata, AdminConfig.ValidationSettings rules,
                                                      String ifMatch, byte[] document,
@@ -53,7 +57,44 @@ final class MetadataSave {
         if (!checked.valid()) {
             return HttpResponse.<Map<String, Object>>status(HttpStatus.UNPROCESSABLE_ENTITY).body(checked.toMap());
         }
+        List<String> unexposed = schemaCheck != null ? unexposedTables(checked, schemaCheck) : List.of();
+        if (!unexposed.isEmpty()) {
+            return notExposed(unexposed);
+        }
         return withWarnings(answer(metadata.save(new String(document, StandardCharsets.UTF_8), version(ifMatch))), checked);
+    }
+
+    /**
+     * EXC-1158: the tables the document has rules for that the engine hides on purpose (an extension owns them). A
+     * table that is merely not in the loaded schema (missing, or created since it was read) stays a warning: a
+     * save must not fail for a table the engine has not read yet. What is hidden is told by the schema loader
+     * that does the hiding, so there is no second list.
+     */
+    private static List<String> unexposedTables(DocumentValidation.Result checked, SchemaCheck schemaCheck) {
+        List<String> unknown = checked.warnings().stream()
+                .filter(warning -> UNKNOWN_TABLE.equals(warning.code()))
+                .map(DocumentValidation.Warning::table)
+                .distinct()
+                .toList();
+        if (unknown.isEmpty()) {
+            return List.of();
+        }
+        try {
+            Set<String> hidden = schemaCheck.hidden(unknown);
+            return unknown.stream().filter(hidden::contains).toList();
+        } catch (RuntimeException _) {
+            // a database that cannot be asked says nothing: the save goes on with its warning
+            return List.of();
+        }
+    }
+
+    private static HttpResponse<Map<String, Object>> notExposed(List<String> tables) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put(ERROR, "table_not_exposed");
+        body.put("tables", tables);
+        body.put("message", "The engine does not expose " + String.join(", ", tables)
+                + ", so a rule for it can never apply. Remove the rule.");
+        return HttpResponse.<Map<String, Object>>status(HttpStatus.BAD_REQUEST).body(body);
     }
 
     private static HttpResponse<Map<String, Object>> withWarnings(HttpResponse<Map<String, Object>> saved,
@@ -108,7 +149,7 @@ final class MetadataSave {
                 yield HttpResponse.ok(body);
             }
             case SaveOutcome.Conflict(String currentVersion) -> HttpResponse.<Map<String, Object>>status(HttpStatus.CONFLICT)
-                    .body(Map.of("error", "version_conflict", "currentVersion", currentVersion));
+                    .body(Map.of(ERROR, "version_conflict", "currentVersion", currentVersion));
             case SaveOutcome.ReadOnly _ -> failure(HttpStatus.METHOD_NOT_ALLOWED, "source_read_only");
             case SaveOutcome.Invalid(List<String> errors) -> HttpResponse.<Map<String, Object>>status(HttpStatus.UNPROCESSABLE_ENTITY)
                     .body(Map.of("valid", false, "errors", errors));
@@ -118,6 +159,6 @@ final class MetadataSave {
     }
 
     private static HttpResponse<Map<String, Object>> failure(HttpStatus status, String error) {
-        return HttpResponse.<Map<String, Object>>status(status).body(Map.of("error", error));
+        return HttpResponse.<Map<String, Object>>status(status).body(Map.of(ERROR, error));
     }
 }

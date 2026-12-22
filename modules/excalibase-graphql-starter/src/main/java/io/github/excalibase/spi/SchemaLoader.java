@@ -71,4 +71,12 @@ public interface SchemaLoader {
     default String fingerprint(JdbcTemplate jdbc) {
         return null;
     }
+
+    /**
+     * Of the schema-qualified names given, those the loader leaves out on purpose (an extension owns them), as
+     * opposed to names that merely are not there. Empty for a database with no such objects.
+     */
+    default java.util.Set<String> hiddenTables(JdbcTemplate jdbc, java.util.Collection<String> qualified) {
+        return java.util.Set.of();
+    }
 }

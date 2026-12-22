@@ -711,6 +711,30 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         return true;
     }
 
+    /**
+     * EXC-1158: of the table names given, those the engine hides on purpose (an extension owns them), told by the
+     * loader that does the hiding. Empty when the database cannot be asked: a rule is then judged as before.
+     * A name with no schema is read in the default schema.
+     */
+    public java.util.Set<String> hiddenTables(java.util.Collection<String> tables) {
+        Reflection reflection = defaultReflection.get();
+        if (reflection == null || jdbcTemplate == null || tables.isEmpty()) {
+            return java.util.Set.of();
+        }
+        java.util.Map<String, String> qualified = new java.util.LinkedHashMap<>();
+        for (String table : tables) {
+            qualified.put(table.contains(".") || reflection.defaultSchema() == null
+                    ? table : reflection.defaultSchema() + "." + table, table);
+        }
+        try {
+            return reflection.engine().schemaLoader().hiddenTables(bounded(FINGERPRINT_TIMEOUT_SECONDS), qualified.keySet())
+                    .stream().map(qualified::get).collect(java.util.stream.Collectors.toUnmodifiableSet());
+        } catch (RuntimeException e) {
+            log.warn("hidden_tables_check_skipped reason={}", e.getClass().getSimpleName());
+            return java.util.Set.of();
+        }
+    }
+
     private String fingerprint(SqlEngine engine) {
         if (jdbcTemplate == null) {
             return null;

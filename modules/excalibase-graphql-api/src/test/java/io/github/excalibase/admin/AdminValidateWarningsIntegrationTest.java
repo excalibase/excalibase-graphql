@@ -8,6 +8,7 @@ import io.github.excalibase.support.HttpAnswer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.images.builder.Transferable;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,12 +27,17 @@ class AdminValidateWarningsIntegrationTest extends EngineIntegrationTest {
 
     private static final int ADMIN_PORT = FreePort.find();
     private static final Path FILE = AdminTestEngine.documentFile(AdminTestEngine.DOCUMENT);
+    private static final String EXT_DIR = "/usr/local/share/postgresql/extension/";
     private static final PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine")
-            .withInitScript("init-never-expose.sql");
+            .withInitScript("init-never-expose.sql")
+            .withCopyToContainer(Transferable.of("default_version = '1.0'\nrelocatable = true\n"), EXT_DIR + "exc_fixture.control")
+            .withCopyToContainer(Transferable.of("CREATE TABLE ext_ref (id int PRIMARY KEY, label text);\n"),
+                    EXT_DIR + "exc_fixture--1.0.sql");
 
     private static final String HEAD = "format: 1\nprojectId: proj-admin\ntables:\n";
     private static final String FITS = HEAD + "  - table: public.t\n    role: user\n    select:\n      filter: {}\n      columns: [id, label]\n";
     private static final String NO_TABLE = HEAD + "  - table: public.ghosts\n    role: user\n    select:\n      filter: {}\n      columns: \"*\"\n";
+    private static final String EXT_TABLE = HEAD + "  - table: public.ext_ref\n    role: user\n    select:\n      filter: {}\n      columns: \"*\"\n";
     private static final String NO_COLUMN = HEAD + "  - table: public.t\n    role: user\n    select:\n      filter: {}\n      columns: [id, nope]\n";
 
     private final EngineClient admin = AdminTestEngine.on(ADMIN_PORT);
@@ -39,6 +45,15 @@ class AdminValidateWarningsIntegrationTest extends EngineIntegrationTest {
     @Override
     public Map<String, String> getProperties() {
         postgres.start();
+        try {
+            postgres.execInContainer("psql", "-U", postgres.getUsername(), "-d", postgres.getDatabaseName(),
+                    "-c", "CREATE EXTENSION exc_fixture SCHEMA public");
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
         Map<String, String> properties = AdminTestEngine.consoleOn(FILE, -1, ADMIN_PORT);
         properties.put("spring.datasource.url", postgres.getJdbcUrl());
         properties.put("spring.datasource.username", postgres.getUsername());
@@ -109,6 +124,23 @@ class AdminValidateWarningsIntegrationTest extends EngineIntegrationTest {
         assertThat(answer.status()).isEqualTo(200);
         assertThat(answer.json().path("warnings").path(0).path("code").asText()).isEqualTo("unknown_table");
         assertThat(Files.readString(FILE)).isEqualTo(NO_TABLE);
+        assertThat(save(AdminTestEngine.DOCUMENT).status()).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("EXC-1158: a rule on a table an extension owns is a 400 that names it and writes nothing; a missing table still saves")
+    void saveRefusesAnExtensionOwnedTable() throws IOException {
+        String before = Files.readString(FILE);
+
+        HttpAnswer refused = save(EXT_TABLE);
+
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(refused.<String>jsonPath("$.error")).isEqualTo("table_not_exposed");
+        assertThat(refused.json().path("tables").path(0).asText()).isEqualTo("public.ext_ref");
+        assertThat(refused.<String>jsonPath("$.message")).contains("public.ext_ref");
+        assertThat(Files.readString(FILE)).isEqualTo(before);
+
+        assertThat(save(NO_TABLE).status()).isEqualTo(200);
         assertThat(save(AdminTestEngine.DOCUMENT).status()).isEqualTo(200);
     }
 }
