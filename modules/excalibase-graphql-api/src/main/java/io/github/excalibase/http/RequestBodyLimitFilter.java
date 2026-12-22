@@ -35,6 +35,6 @@ public class RequestBodyLimitFilter implements Ordered {
     @Nullable
     public HttpResponse<?> filter(HttpRequest<?> request) {
         long announced = request.getContentLength();
-        return announced > maxBytes ? DefaultErrorBody.response(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE) : null;
+        return announced > maxBytes ? BodyErrorShape.response(request, HttpStatus.REQUEST_ENTITY_TOO_LARGE) : null;
     }
 }

@@ -13,7 +13,8 @@ import jakarta.inject.Singleton;
 import java.util.Map;
 
 /**
- * Renders every error the framework answers, a missing route to an unhandled exception, as {@link DefaultErrorBody},
+ * Renders every error the framework answers, a missing route to an unhandled exception, as {@link DefaultErrorBody}
+ * (a refused request body as {@link BodyErrorShape}),
  * and leaves the exception behind an error on the request so the request's metric and span name it.
  * A 404 the router answers is not an exception of the request.
  */
@@ -31,6 +32,7 @@ public class DefaultErrorBodyProcessor implements ErrorResponseProcessor<Map<Str
         }
         return ((MutableHttpResponse<Map<String, Object>>) response)
                 .contentType(MediaType.APPLICATION_JSON_TYPE)
-                .body(DefaultErrorBody.of(context.getRequest(), response.status()));
+                .body(BodyErrorShape.of(context.getRequest(), response.status())
+                        .orElseGet(() -> DefaultErrorBody.of(context.getRequest(), response.status())));
     }
 }
