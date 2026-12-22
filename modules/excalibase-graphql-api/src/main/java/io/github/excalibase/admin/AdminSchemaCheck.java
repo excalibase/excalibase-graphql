@@ -1,8 +1,12 @@
 package io.github.excalibase.admin;
 
+import io.github.excalibase.access.RuleProblem;
 import io.github.excalibase.access.RuleProblems;
+import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.metadata.SchemaCheck;
 import io.github.excalibase.schema.GraphqlSchemaManager;
+
+import java.util.List;
 
 
 /**
@@ -23,7 +27,17 @@ final class AdminSchemaCheck {
         if (state == null) {
             return null;
         }
-        return document -> RuleProblems.find(state.compiler().dialect().permissionDialect(),
-                state.compiler().schemaInfo(), document);
+        return new SchemaCheck() {
+            @Override
+            public List<RuleProblem> problems(PermissionSet document) {
+                return RuleProblems.find(state.compiler().dialect().permissionDialect(),
+                        state.compiler().schemaInfo(), document);
+            }
+
+            @Override
+            public boolean hasTables() {
+                return !state.compiler().schemaInfo().getTableNames().isEmpty();
+            }
+        };
     }
 }

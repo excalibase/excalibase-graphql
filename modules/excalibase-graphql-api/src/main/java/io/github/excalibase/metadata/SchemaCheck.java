@@ -10,4 +10,12 @@ import java.util.List;
 public interface SchemaCheck {
 
     List<RuleProblem> problems(PermissionSet document);
+
+    /**
+     * False when the schema holds no table at all: that is a schema that has not been read (the database is
+     * unreachable or still starting), not one that serves nothing, so a rule is never refused against it.
+     */
+    default boolean hasTables() {
+        return true;
+    }
 }

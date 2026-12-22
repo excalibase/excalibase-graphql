@@ -17,12 +17,13 @@ import java.util.Optional;
 /**
  * The checks and answers of {@code PUT /_admin/v1/metadata}, in the order that keeps a bad request from reaching the
  * source: the source must be writable (405), the caller must say which version it started from (428), the document
- * must load with the engine's own rules (422), and only then does the source write conditionally (409 on another
+ * must load with the engine's own rules (422), no rule may name a table the engine does not serve (400), and only then does the source write conditionally (409 on another
  * version, 502 when the write fails) and reload. An answer never carries a driver or store message.
  */
 final class MetadataSave {
 
     static final String IF_MATCH = "If-Match";
+    private static final String UNKNOWN_TABLE = "unknown_table";
 
     private MetadataSave() {
     }
@@ -33,8 +34,9 @@ final class MetadataSave {
     }
 
     /**
-     * @param schemaCheck the rules the live schema does not fit, or null when it is not known. It only adds
-     *                    {@code warnings} to a save that succeeded: it never refuses or delays one.
+     * @param schemaCheck the rules the live schema does not fit, or null when it is not known. It adds
+     *                    {@code warnings} to a save that succeeded and never delays one; the one thing it refuses
+     *                    is a rule on a table the engine does not serve (400).
      */
     static HttpResponse<Map<String, Object>> respond(AdminMetadataView metadata, AdminConfig.ValidationSettings rules,
                                                      String ifMatch, byte[] document,
@@ -53,7 +55,33 @@ final class MetadataSave {
         if (!checked.valid()) {
             return HttpResponse.<Map<String, Object>>status(HttpStatus.UNPROCESSABLE_ENTITY).body(checked.toMap());
         }
+        List<String> unexposed = schemaCheck != null && schemaCheck.hasTables() ? unexposedTables(checked) : List.of();
+        if (!unexposed.isEmpty()) {
+            return notExposed(unexposed);
+        }
         return withWarnings(answer(metadata.save(new String(document, StandardCharsets.UTF_8), version(ifMatch))), checked);
+    }
+
+    /**
+     * EXC-1158: the tables the document has rules for that the engine does not serve, found by the schema check that
+     * judges every other rule, so the list of what is served is the schema's own and there is no second one. Empty
+     * when no schema is read yet (null, or no table in it): with nothing to judge against a save never waits.
+     */
+    private static List<String> unexposedTables(DocumentValidation.Result checked) {
+        return checked.warnings().stream()
+                .filter(warning -> UNKNOWN_TABLE.equals(warning.code()))
+                .map(DocumentValidation.Warning::table)
+                .distinct()
+                .toList();
+    }
+
+    private static HttpResponse<Map<String, Object>> notExposed(List<String> tables) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", "table_not_exposed");
+        body.put("tables", tables);
+        body.put("message", "The engine does not serve " + String.join(", ", tables)
+                + ", so a rule for it can never apply. Remove the rule, or create the table first.");
+        return HttpResponse.<Map<String, Object>>status(HttpStatus.BAD_REQUEST).body(body);
     }
 
     private static HttpResponse<Map<String, Object>> withWarnings(HttpResponse<Map<String, Object>> saved,

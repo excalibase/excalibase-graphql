@@ -24,7 +24,10 @@ import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** A rule the database does not fit is told to the caller beside a successful save; it never blocks one. */
+/**
+ * A rule the database does not fit is told to the caller beside a successful save, except a rule on a table the
+ * engine does not expose (EXC-1158): that is refused with a 400 that names the table, and nothing is written.
+ */
 class MetadataSaveWarningsTest {
 
     private static final AdminConfig.ValidationSettings RULES =
@@ -75,7 +78,11 @@ class MetadataSaveWarningsTest {
     }
 
     private static final SchemaCheck ONE_PROBLEM = document -> List.of(
-            new RuleProblem("user", "public.orders", "table", "unknown_table", "no such table"));
+            new RuleProblem("user", "public.orders", "select", "unknown_column", "no such column"));
+    private static final SchemaCheck NOT_EXPOSED = document -> List.of(
+            new RuleProblem("user", "extensions.spatial_ref_sys", "table", "unknown_table", "no such table"),
+            new RuleProblem("anon", "extensions.spatial_ref_sys", "table", "unknown_table", "no such table"),
+            new RuleProblem("user", "public.orders", "select", "unknown_column", "no such column"));
 
     @Test
     void aSaveWithAProblemRuleStillSavesAndCarriesTheWarning() {
@@ -85,6 +92,58 @@ class MetadataSaveWarningsTest {
         assertThat(saves).hasValue(1);
         assertThat(answer.body()).containsEntry("version", 2L).containsKey("warnings");
         assertThat((List<?>) answer.body().get("warnings")).hasSize(1);
+    }
+
+    @Test
+    void aRuleOnATableTheEngineDoesNotExposeIsRefusedByNameAndNothingIsWritten() {
+        HttpResponse<Map<String, Object>> answer = MetadataSave.respond(source(), RULES, "\"v1\"", DOCUMENT, NOT_EXPOSED);
+
+        assertThat(answer.code()).isEqualTo(400);
+        assertThat(saves).hasValue(0);
+        assertThat(answer.body()).containsEntry("error", "table_not_exposed")
+                .containsEntry("tables", List.of("extensions.spatial_ref_sys"));
+        assertThat(String.valueOf(answer.body().get("message"))).contains("extensions.spatial_ref_sys");
+    }
+
+    @Test
+    void aSchemaThatHoldsNoTableIsNotOneToRefuseAgainst() {
+        SchemaCheck unread = new SchemaCheck() {
+            @Override
+            public List<RuleProblem> problems(PermissionSet document) {
+                return NOT_EXPOSED.problems(document);
+            }
+
+            @Override
+            public boolean hasTables() {
+                return false;
+            }
+        };
+
+        HttpResponse<Map<String, Object>> answer = MetadataSave.respond(source(), RULES, "\"v1\"", DOCUMENT, unread);
+
+        assertThat(answer.code()).isEqualTo(200);
+        assertThat(saves).hasValue(1);
+    }
+
+    @Test
+    void aRestoreOfADocumentWithAnUnexposedTableIsRefusedToo() {
+        DocumentHistory history = new DocumentHistory() {
+            @Override
+            public List<Entry> list() {
+                return List.of(new Entry(7, Instant.EPOCH, "h", AdminTestEngine.DOCUMENT));
+            }
+
+            @Override
+            public Optional<Entry> get(long id) {
+                return id == 7 ? Optional.of(list().getFirst()) : Optional.empty();
+            }
+        };
+
+        HttpResponse<Map<String, Object>> answer = MetadataSave.restore(new AdminMetadataView(sourceWith(history)), RULES,
+                "\"v1\"", "7", NOT_EXPOSED);
+
+        assertThat(answer.code()).isEqualTo(400);
+        assertThat(answer.body()).containsEntry("error", "table_not_exposed");
     }
 
     @ParameterizedTest
