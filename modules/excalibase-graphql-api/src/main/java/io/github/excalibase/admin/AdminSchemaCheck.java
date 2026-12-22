@@ -6,7 +6,9 @@ import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.metadata.SchemaCheck;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 
 /**
@@ -35,8 +37,8 @@ final class AdminSchemaCheck {
             }
 
             @Override
-            public boolean hasTables() {
-                return !state.compiler().schemaInfo().getTableNames().isEmpty();
+            public Set<String> hidden(Collection<String> tables) {
+                return schemas.hiddenTables(tables);
             }
         };
     }

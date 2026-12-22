@@ -3,7 +3,9 @@ package io.github.excalibase.metadata;
 import io.github.excalibase.access.RuleProblem;
 import io.github.excalibase.permissions.PermissionSet;
 
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 /** Lists the rules of a parsed document that the loaded schema does not fit. It lives here so the admin layer never names the permission model. */
 @FunctionalInterface
@@ -12,10 +14,10 @@ public interface SchemaCheck {
     List<RuleProblem> problems(PermissionSet document);
 
     /**
-     * False when the schema holds no table at all: that is a schema that has not been read (the database is
-     * unreachable or still starting), not one that serves nothing, so a rule is never refused against it.
+     * Of these table names, the ones the engine hides on purpose (an extension owns them), as opposed to names that
+     * are merely not in the loaded schema yet. Only these are refused on a save; the default hides nothing.
      */
-    default boolean hasTables() {
-        return true;
+    default Set<String> hidden(Collection<String> tables) {
+        return Set.of();
     }
 }
