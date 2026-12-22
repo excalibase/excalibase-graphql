@@ -48,20 +48,6 @@ class DefaultErrorBodyIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    @DisplayName("malformed JSON is a 400 with the default body")
-    void malformedJson() {
-        assertDefaultBody(http.post("/" + PROJECT + "/graphql", "{nope", "Content-Type", "application/json"), 400,
-                "Bad Request", "/" + PROJECT + "/graphql");
-    }
-
-    @Test
-    @DisplayName("a body type the endpoint does not read is a 415")
-    void unsupportedMediaType() {
-        assertDefaultBody(http.post("/" + PROJECT + "/graphql", "{}", "Content-Type", "text/plain"), 415,
-                "Unsupported Media Type", "/" + PROJECT + "/graphql");
-    }
-
-    @Test
     @DisplayName("a GET on the GraphQL endpoint is a 405 naming POST")
     void methodNotAllowed() {
         HttpAnswer answer = http.get("/" + PROJECT + "/graphql?query=%7B__typename%7D");

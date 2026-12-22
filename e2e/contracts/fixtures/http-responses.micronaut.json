@@ -520,10 +520,14 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "timestamp": "<timestamp>",
-      "status": 400,
-      "error": "Bad Request",
-      "path": "/e2e-test/graphql"
+      "errors": [
+        {
+          "message": "Request body is missing, is not valid JSON, or is not the expected JSON type",
+          "extensions": {
+            "code": "bad_request"
+          }
+        }
+      ]
     }
   },
   "graphql get": {
@@ -555,10 +559,14 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "timestamp": "<timestamp>",
-      "status": 415,
-      "error": "Unsupported Media Type",
-      "path": "/e2e-test/graphql"
+      "errors": [
+        {
+          "message": "Content-Type is not one this endpoint reads; send application/json",
+          "extensions": {
+            "code": "unsupported_media_type"
+          }
+        }
+      ]
     }
   },
   "graphql json body of 12 MiB": {
