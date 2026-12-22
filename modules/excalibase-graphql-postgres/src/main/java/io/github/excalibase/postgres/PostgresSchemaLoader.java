@@ -42,32 +42,25 @@ public class PostgresSchemaLoader implements SchemaLoader {
      * USE an extension's type are not members and stay. The schema's name plays no part: a customer's own schema
      * called {@code extensions} is served like any other.
      */
-    private static String notExtensionMember(String catalog, String alias) {
-        return " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = '" + catalog + "'::regclass"
-                + " AND xd.objid = " + alias + ".oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
-    }
-
-    private static final String PG_CLASS = "pg_class";
-    private static final String AND_NOT_EXT_CLASS_C = notExtensionMember(PG_CLASS, "c");
-    private static final String AND_NOT_EXT_CLASS_CL = notExtensionMember(PG_CLASS, "cl");
-    private static final String AND_NOT_EXT_CLASS_CLF = notExtensionMember(PG_CLASS, "clf");
-    private static final String AND_NOT_EXT_TYPE_T = notExtensionMember("pg_type", "t");
-    private static final String AND_NOT_EXT_PROC_P = notExtensionMember("pg_proc", "p");
+    // Each fragment is a compile-time constant (literal text only), so every query that uses it stays a constant.
+    private static final String AND_NOT_EXT_CLASS_C = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
+            + " AND xd.objid = c.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_CLASS_CL = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
+            + " AND xd.objid = cl.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_CLASS_CLF = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
+            + " AND xd.objid = clf.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_TYPE_T = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_type'::regclass"
+            + " AND xd.objid = t.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_PROC_P = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_proc'::regclass"
+            + " AND xd.objid = p.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
 
     /** The information_schema views carry names, not oids: the tables and views an extension owns, by name. */
-    private static final String AND_NOT_EXT_RELATION_BY_NAME = """
-             AND (%s) NOT IN (SELECT xn.nspname, xc.relname FROM pg_depend xd
-                           JOIN pg_class xc ON xc.oid = xd.objid
-                           JOIN pg_namespace xn ON xn.oid = xc.relnamespace
-                          WHERE xd.classid = 'pg_class'::regclass AND xd.refclassid = 'pg_extension'::regclass
-                            AND xd.deptype = 'e')""";
-
-    private static String notExtensionRelation(String schemaColumn, String tableColumn) {
-        return " " + AND_NOT_EXT_RELATION_BY_NAME.formatted(schemaColumn + ", " + tableColumn);
-    }
-
-    private static final String AND_NOT_EXT_REL_TABLE = notExtensionRelation("table_schema", "table_name");
-    private static final String AND_NOT_EXT_REL_TC = notExtensionRelation("tc.table_schema", "tc.table_name");
+    private static final String AND_NOT_EXT_REL_TABLE = " AND (table_schema, table_name) NOT IN (SELECT xn.nspname, xc.relname FROM pg_depend xd"
+            + " JOIN pg_class xc ON xc.oid = xd.objid JOIN pg_namespace xn ON xn.oid = xc.relnamespace"
+            + " WHERE xd.classid = 'pg_class'::regclass AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_REL_TC = " AND (tc.table_schema, tc.table_name) NOT IN (SELECT xn.nspname, xc.relname FROM pg_depend xd"
+            + " JOIN pg_class xc ON xc.oid = xd.objid JOIN pg_namespace xn ON xn.oid = xc.relnamespace"
+            + " WHERE xd.classid = 'pg_class'::regclass AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
 
     /**
      * Count and a sum of row hashes for each catalog the loader reads, over user schemas, privileges included:
