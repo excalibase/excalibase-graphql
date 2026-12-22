@@ -580,10 +580,14 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "timestamp": "<timestamp>",
-      "status": 413,
-      "error": "Payload Too Large",
-      "path": "/e2e-test/graphql"
+      "errors": [
+        {
+          "message": "Request body is too large",
+          "extensions": {
+            "code": "payload_too_large"
+          }
+        }
+      ]
     }
   },
   "graphql json body just under 8 MB": {
@@ -613,10 +617,14 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "timestamp": "<timestamp>",
-      "status": 413,
-      "error": "Payload Too Large",
-      "path": "/e2e-test/graphql"
+      "errors": [
+        {
+          "message": "Request body is too large",
+          "extensions": {
+            "code": "payload_too_large"
+          }
+        }
+      ]
     }
   },
   "graphql request header of 70 KB": {
@@ -839,10 +847,9 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "timestamp": "<timestamp>",
-      "status": 413,
-      "error": "Payload Too Large",
-      "path": "/e2e-test/api/v1/customer"
+      "code": "payload_too_large",
+      "message": "Request body is too large",
+      "error": "Request body is too large"
     }
   },
   "unencoded braces and quotes": {

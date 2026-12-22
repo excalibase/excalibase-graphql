@@ -71,7 +71,7 @@ class RequestBodyLimitIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    @DisplayName("the 413 carries the security headers and Vary of any other error, in the default error body")
+    @DisplayName("the 413 carries the security headers and Vary of any other error, in the GraphQL error shape")
     void refusalLooksLikeOtherErrors() throws Exception {
         HttpResponse<String> response = send("POST", GRAPHQL, "application/json", BodyPublishers.ofString(body(9 * MIB)));
 
@@ -79,7 +79,7 @@ class RequestBodyLimitIntegrationTest extends EngineIntegrationTest {
         assertThat(response.headers().firstValue("x-content-type-options")).contains("nosniff");
         assertThat(response.headers().firstValue("vary").orElse("")).contains("Origin");
         assertThat(response.headers().firstValue("content-type").orElse("")).contains("application/json");
-        assertThat(response.body()).contains("\"status\":413").contains("Payload Too Large");
+        assertThat(response.body()).contains("\"errors\"").contains("payload_too_large");
     }
 
     @Test

@@ -31,7 +31,9 @@ class AdminBodyErrorShapeIntegrationTest extends EngineIntegrationTest {
 
     @Override
     public Map<String, String> getProperties() {
-        return AdminTestEngine.consoleOn(FILE, -1, ADMIN_PORT);
+        Map<String, String> properties = AdminTestEngine.consoleOn(FILE, -1, ADMIN_PORT);
+        properties.put("app.max-request-body", "1MB");
+        return properties;
     }
 
     private HttpAnswer send(String method, String path, String body, String contentType) {
@@ -77,5 +79,23 @@ class AdminBodyErrorShapeIntegrationTest extends EngineIntegrationTest {
         JsonNode json = answer.json();
         assertThat(json.fieldNames()).toIterable().containsExactly("error", "message");
         assertThat(json.get("error").asText()).isEqualTo("bad_request");
+    }
+
+    @ParameterizedTest(name = "{0} {1}")
+    @CsvSource(delimiter = '|', textBlock = """
+            POST  | /_admin/v1/data/proj-admin/graphql     | errors
+            POST  | /_admin/v1/data/proj-admin/rest/orders | code,message,error
+            PATCH | /_admin/v1/data/proj-admin/rest/orders | code,message,error
+            PUT   | /_admin/v1/metadata                    | error,message
+            POST  | /_admin/v1/validate                    | error,message
+            POST  | /_admin/v1/parse                       | error,message
+            """)
+    void tooLarge(String method, String path, String fields) {
+        HttpAnswer answer = send(method, path, "x".repeat(2 * 1024 * 1024), "application/json");
+
+        assertThat(answer.status()).isEqualTo(413);
+        JsonNode json = answer.json();
+        assertThat(json.fieldNames()).toIterable().containsExactly(fields.split(","));
+        assertThat(json.toString()).contains("payload_too_large", "Request body is too large");
     }
 }
