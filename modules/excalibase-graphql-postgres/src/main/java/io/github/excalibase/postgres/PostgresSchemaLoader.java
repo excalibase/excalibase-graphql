@@ -36,6 +36,33 @@ public class PostgresSchemaLoader implements SchemaLoader {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /**
+     * EXC-1083: objects that belong to an extension (postgis's {@code spatial_ref_sys}, pgvector's functions) are
+     * the extension's, not the customer's, wherever the extension was installed. Postgres records membership in
+     * {@code pg_depend} with dependency type {@code e} against {@code pg_extension}. Customer objects that merely
+     * USE an extension's type are not members and stay. The schema's name plays no part: a customer's own schema
+     * called {@code extensions} is served like any other.
+     */
+    // Each fragment is a compile-time constant (literal text only), so every query that uses it stays a constant.
+    private static final String AND_NOT_EXT_CLASS_C = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
+            + " AND xd.objid = c.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_CLASS_CL = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
+            + " AND xd.objid = cl.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_CLASS_CLF = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_class'::regclass"
+            + " AND xd.objid = clf.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_TYPE_T = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_type'::regclass"
+            + " AND xd.objid = t.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_PROC_P = " AND NOT EXISTS (SELECT 1 FROM pg_depend xd WHERE xd.classid = 'pg_proc'::regclass"
+            + " AND xd.objid = p.oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+
+    /** The information_schema views carry names, not oids: the tables and views an extension owns, by name. */
+    private static final String AND_NOT_EXT_REL_TABLE = " AND (table_schema, table_name) NOT IN (SELECT xn.nspname, xc.relname FROM pg_depend xd"
+            + " JOIN pg_class xc ON xc.oid = xd.objid JOIN pg_namespace xn ON xn.oid = xc.relnamespace"
+            + " WHERE xd.classid = 'pg_class'::regclass AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+    private static final String AND_NOT_EXT_REL_TC = " AND (tc.table_schema, tc.table_name) NOT IN (SELECT xn.nspname, xc.relname FROM pg_depend xd"
+            + " JOIN pg_class xc ON xc.oid = xd.objid JOIN pg_namespace xn ON xn.oid = xc.relnamespace"
+            + " WHERE xd.classid = 'pg_class'::regclass AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
+
+    /**
      * Count and a sum of row hashes for each catalog the loader reads, over user schemas, privileges included:
      * what a GRANT or REVOKE changes is what the loader can see. Hashes are of the
      * columns that carry meaning, not of {@code xmin}: ANALYZE and autovacuum rewrite {@code pg_class} rows
@@ -86,7 +113,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 LEFT JOIN pg_type rt ON rt.oid = p.prorettype
                 LEFT JOIN pg_class rc ON rc.oid = rt.typrelid AND rc.relkind IN ('r', 'v', 'm', 'p', 'f')
                 LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-                WHERE n.nspname = ANY(?) AND p.prokind IN ('f', 'p')""";
+                WHERE n.nspname = ANY(?) AND p.prokind IN ('f', 'p')""" + AND_NOT_EXT_PROC_P;
 
     private static final String BULK_INTROSPECTION_QUERY = PlatformSql.WITH + """
               cols AS (
@@ -96,7 +123,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                        NULL::bigint as ordinal, NULL as enum_label, NULL::double precision as sort_order,
                        NULL as proc_name, NULL as args_signature, NULL as return_type, NULL as function_name
                 FROM information_schema.columns
-                WHERE table_schema = ANY(?)
+                WHERE table_schema = ANY(?)""" + AND_NOT_EXT_REL_TABLE + """
+
                 ORDER BY table_schema, table_name, ordinal_position
               ),
               pkeys AS (
@@ -110,7 +138,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                     ON tc.constraint_name = kcu.constraint_name
                     AND tc.table_schema = kcu.table_schema
                     AND tc.table_name = kcu.table_name
-                WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = ANY(?)
+                WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = ANY(?)""" + AND_NOT_EXT_REL_TC + """
+
                 ORDER BY tc.table_schema, tc.table_name, kcu.ordinal_position
               ),
               fkeys AS (
@@ -128,7 +157,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS u(from_attnum, to_attnum, ord)
                 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.from_attnum
                 JOIN pg_attribute af ON af.attrelid = c.confrelid AND af.attnum = u.to_attnum
-                WHERE c.contype = 'f' AND n.nspname = ANY(?)
+                WHERE c.contype = 'f' AND n.nspname = ANY(?)""" + AND_NOT_EXT_CLASS_CL + AND_NOT_EXT_CLASS_CLF + """
+
                 ORDER BY n.nspname, c.conname, u.ord
               ),
               views AS (
@@ -138,7 +168,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                        NULL::bigint as ordinal, NULL as enum_label, NULL::double precision as sort_order,
                        NULL as proc_name, NULL as args_signature, NULL as return_type, NULL as function_name
                 FROM information_schema.views
-                WHERE table_schema = ANY(?)
+                WHERE table_schema = ANY(?)""" + AND_NOT_EXT_REL_TABLE + """
+
               ),
               matviews AS (
                 SELECT 'matview' as kind, n.nspname as table_schema, c.relname as table_name, NULL as column_name,
@@ -148,7 +179,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                        NULL as proc_name, NULL as args_signature, NULL as return_type, NULL as function_name
                 FROM pg_class c
                 JOIN pg_namespace n ON c.relnamespace = n.oid
-                WHERE n.nspname = ANY(?) AND c.relkind = 'm'
+                WHERE n.nspname = ANY(?) AND c.relkind = 'm'""" + AND_NOT_EXT_CLASS_C + """
+
               ),
               matview_cols AS (
                 SELECT 'matview_col' as kind, n.nspname as table_schema, c.relname as table_name,
@@ -161,7 +193,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 FROM pg_class c
                 JOIN pg_namespace n ON c.relnamespace = n.oid
                 JOIN pg_attribute a ON a.attrelid = c.oid
-                WHERE n.nspname = ANY(?) AND c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped
+                WHERE n.nspname = ANY(?) AND c.relkind = 'm' AND a.attnum > 0 AND NOT a.attisdropped""" + AND_NOT_EXT_CLASS_C + """
+
                 ORDER BY n.nspname, c.relname, a.attnum
               ),
               enums AS (
@@ -173,7 +206,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 FROM pg_type t
                 JOIN pg_enum e ON t.oid = e.enumtypid
                 JOIN pg_namespace n ON t.typnamespace = n.oid
-                WHERE n.nspname = ANY(?)
+                WHERE n.nspname = ANY(?)""" + AND_NOT_EXT_TYPE_T + """
+
                 ORDER BY n.nspname, t.typname, e.enumsortorder
               ),
               composites AS (
@@ -188,7 +222,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 JOIN pg_namespace n ON t.typnamespace = n.oid
                 JOIN pg_class c ON c.oid = t.typrelid
                 JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-                WHERE n.nspname = ANY(?) AND t.typtype = 'c' AND c.relkind = 'c'
+                WHERE n.nspname = ANY(?) AND t.typtype = 'c' AND c.relkind = 'c'""" + AND_NOT_EXT_TYPE_T + """
+
                 ORDER BY n.nspname, t.typname, a.attnum
               ),
               functions AS (
@@ -207,7 +242,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 JOIN pg_namespace n ON p.pronamespace = n.oid
                 JOIN pg_type t ON p.proargtypes[0] = t.oid
                 JOIN pg_class c ON t.typrelid = c.oid
-                WHERE n.nspname = ANY(?) AND array_length(p.proargtypes, 1) = 1
+                WHERE n.nspname = ANY(?) AND array_length(p.proargtypes, 1) = 1""" + AND_NOT_EXT_PROC_P + """
+
               ),
               extensions AS (
                 -- Extensions are global to the DB, not scoped to a schema.
@@ -440,7 +476,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
         jdbc.query(PlatformSql.SELECT + """
             table_name, column_name, data_type, udt_name, character_maximum_length
             FROM information_schema.columns
-            WHERE table_schema = ?
+            WHERE table_schema = ?""" + AND_NOT_EXT_REL_TABLE + """
+
             ORDER BY table_name, ordinal_position
             """, rs -> {
             String table = rs.getString(COL_TABLE_NAME);
@@ -467,6 +504,21 @@ public class PostgresSchemaLoader implements SchemaLoader {
     }
 
     @Override
+    public void loadPrimaryKeys(JdbcTemplate jdbc, String schema, SchemaInfo info) {
+        jdbc.query(PlatformSql.SELECT + """
+            tc.table_name, kcu.column_name
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.key_column_usage kcu
+                ON tc.constraint_name = kcu.constraint_name
+                AND tc.table_schema = kcu.table_schema
+                AND tc.table_name = kcu.table_name
+            WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = ?""" + AND_NOT_EXT_REL_TC + """
+
+            ORDER BY tc.table_name, kcu.ordinal_position
+            """, (RowCallbackHandler) rs -> info.addPrimaryKey(rs.getString(COL_TABLE_NAME), rs.getString(COL_COLUMN_NAME)), schema);
+    }
+
+    @Override
     public void loadForeignKeys(JdbcTemplate jdbc, String schema, SchemaInfo info) {
         Map<String, List<String[]>> constraintColumns = new LinkedHashMap<>();
         Map<String, String[]> constraintTables = new HashMap<>();
@@ -485,7 +537,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
             CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS u(from_attnum, to_attnum, ord)
             JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.from_attnum
             JOIN pg_attribute af ON af.attrelid = c.confrelid AND af.attnum = u.to_attnum
-            WHERE c.contype = 'f' AND n.nspname = ? AND clf.relnamespace = c.connamespace
+            WHERE c.contype = 'f' AND n.nspname = ? AND clf.relnamespace = c.connamespace""" + AND_NOT_EXT_CLASS_CL + AND_NOT_EXT_CLASS_CLF + """
+
             ORDER BY c.conname, u.ord
             """, rs -> {
             String constraintName = rs.getString(COL_CONSTRAINT_NAME);
@@ -521,16 +574,14 @@ public class PostgresSchemaLoader implements SchemaLoader {
     public void loadViews(JdbcTemplate jdbc, String schema, SchemaInfo info) {
         jdbc.query(PlatformSql.SELECT + """
             table_name FROM information_schema.views
-            WHERE table_schema = ?
-            """, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
+            WHERE table_schema = ?""" + AND_NOT_EXT_REL_TABLE, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
 
         // Materialized views
         jdbc.query(PlatformSql.SELECT + """
             c.relname AS table_name
             FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace = n.oid
-            WHERE n.nspname = ? AND c.relkind = 'm'
-            """, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
+            WHERE n.nspname = ? AND c.relkind = 'm'""" + AND_NOT_EXT_CLASS_C, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
 
         // Materialized view columns
         jdbc.query(PlatformSql.SELECT + """
@@ -540,7 +591,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
             JOIN pg_namespace n ON c.relnamespace = n.oid
             JOIN pg_attribute a ON a.attrelid = c.oid
             WHERE n.nspname = ? AND c.relkind = 'm'
-              AND a.attnum > 0 AND NOT a.attisdropped
+              AND a.attnum > 0 AND NOT a.attisdropped""" + AND_NOT_EXT_CLASS_C + """
+
             ORDER BY c.relname, a.attnum
             """, rs -> {
             info.addColumn(rs.getString(COL_TABLE_NAME), rs.getString(COL_COLUMN_NAME), rs.getString(COL_DATA_TYPE));
@@ -568,7 +620,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
             FROM pg_type t
             JOIN pg_enum e ON t.oid = e.enumtypid
             JOIN pg_namespace n ON t.typnamespace = n.oid
-            WHERE n.nspname = ?
+            WHERE n.nspname = ?""" + AND_NOT_EXT_TYPE_T + """
+
             ORDER BY t.typname, e.enumsortorder
             """, (RowCallbackHandler) rs -> info.addEnumValue(rs.getString("typname"), rs.getString("enumlabel")), schema);
     }
@@ -581,7 +634,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
             JOIN pg_namespace n ON t.typnamespace = n.oid
             JOIN pg_class c ON c.oid = t.typrelid
             JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-            WHERE n.nspname = ? AND t.typtype = 'c' AND c.relkind = 'c'
+            WHERE n.nspname = ? AND t.typtype = 'c' AND c.relkind = 'c'""" + AND_NOT_EXT_TYPE_T + """
+
             ORDER BY t.typname, a.attnum
             """, (RowCallbackHandler) rs -> info.addCompositeTypeField(rs.getString("typname"), rs.getString("attname"), rs.getString(COL_DATA_TYPE)), schema);
     }
@@ -596,7 +650,6 @@ public class PostgresSchemaLoader implements SchemaLoader {
             JOIN pg_namespace n ON p.pronamespace = n.oid
             JOIN pg_type t ON p.proargtypes[0] = t.oid
             JOIN pg_class c ON t.typrelid = c.oid
-            WHERE n.nspname = ? AND array_length(p.proargtypes, 1) = 1
-            """, (RowCallbackHandler) rs -> info.addComputedField(rs.getString(COL_TABLE_NAME), rs.getString("function_name"), rs.getString("return_type")), schema);
+            WHERE n.nspname = ? AND array_length(p.proargtypes, 1) = 1""" + AND_NOT_EXT_PROC_P, (RowCallbackHandler) rs -> info.addComputedField(rs.getString(COL_TABLE_NAME), rs.getString("function_name"), rs.getString("return_type")), schema);
     }
 }
