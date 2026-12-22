@@ -1,5 +1,7 @@
 package io.github.excalibase.metadata;
 
+import io.github.excalibase.spi.PlatformSql;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -25,7 +27,7 @@ final class DbDocumentLoader implements ReloadingMetadataSource.Loader {
     private static final String CREATE_SCHEMA = "CREATE SCHEMA IF NOT EXISTS excalibase_meta";
     private static final String CREATE_TABLE = "CREATE TABLE IF NOT EXISTS " + TABLE + " (version bigint PRIMARY KEY, "
             + "document text NOT NULL, created_at timestamptz NOT NULL DEFAULT now())";
-    private static final String NEWEST = "SELECT octet_length(document), "
+    private static final String NEWEST = PlatformSql.SELECT + "octet_length(document), "
             + "CASE WHEN octet_length(document) > ? THEN NULL ELSE document END FROM " + TABLE
             + " ORDER BY version DESC LIMIT 1";
     private static final int SOCKET_GRACE_SECONDS = 5;

@@ -1,5 +1,7 @@
 package io.github.excalibase.metadata;
 
+import io.github.excalibase.spi.PlatformSql;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -18,9 +20,9 @@ import java.sql.SQLException;
 final class DbDocumentWriter implements MetadataWriter {
 
     private static final String UNIQUE_VIOLATION = "23505";
-    private static final String NEWEST = "SELECT version, document FROM " + DbDocumentLoader.TABLE
+    private static final String NEWEST = PlatformSql.SELECT + "version, document FROM " + DbDocumentLoader.TABLE
             + " ORDER BY version DESC LIMIT 1";
-    private static final String ADD = "INSERT INTO " + DbDocumentLoader.TABLE + " (version, document) VALUES (?, ?)";
+    private static final String ADD = PlatformSql.INSERT_INTO + DbDocumentLoader.TABLE + " (version, document) VALUES (?, ?)";
 
     private final DbDocumentLoader loader;
 
