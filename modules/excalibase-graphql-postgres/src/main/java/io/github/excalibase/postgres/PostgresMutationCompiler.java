@@ -330,6 +330,9 @@ public class PostgresMutationCompiler implements MutationCompiler {
         if (constraint == null || updateCols.isEmpty()) {
             return "";
         }
+        if (constraint.isEmpty()) {
+            throw new IllegalArgumentException("onConflict constraint must not be empty");
+        }
         if (!shared.permitsUpsert(tableName)) {
             // DO UPDATE rewrites rows that already exist, so onConflict is part of
             // create only for a caller who also holds UPDATE. For anyone else the

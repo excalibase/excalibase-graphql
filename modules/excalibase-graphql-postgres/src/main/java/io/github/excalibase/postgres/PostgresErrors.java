@@ -14,6 +14,11 @@ import java.util.Optional;
  */
 final class PostgresErrors {
 
+    /** 42704 covers any undefined object; only a table's missing constraint is the request's own mistake. */
+    private static final String MISSING_CONSTRAINT_HEAD = "constraint \"";
+    private static final String MISSING_CONSTRAINT_MIDDLE = "\" for table \"";
+    private static final String MISSING_CONSTRAINT_TAIL = "\" does not exist";
+
     private PostgresErrors() {
     }
 
@@ -35,8 +40,20 @@ final class PostgresErrors {
             case "42501" -> DataError.forbidden(message, null);
             // The request named a conflict target the table cannot satisfy, or the same key twice in one merge.
             case "42P10", "21000" -> message.contains("ON CONFLICT") ? DataError.badRequest(DataError.INVALID_VALUE, message) : null;
+            // An onConflict naming no constraint of the table. With a Where context, a function or trigger raised it.
+            case "42704" -> server.getWhere() == null && isMissingConstraint(message)
+                    ? DataError.badRequest(DataError.INVALID_VALUE, message) : null;
             default -> byClass(state, message, constraint, server.getColumn());
         });
+    }
+
+    /** Plain string checks, linear in the message length: the text comes from the database and may carry any name. */
+    static boolean isMissingConstraint(String message) {
+        if (!message.startsWith(MISSING_CONSTRAINT_HEAD) || !message.endsWith(MISSING_CONSTRAINT_TAIL)) {
+            return false;
+        }
+        int middle = message.indexOf(MISSING_CONSTRAINT_MIDDLE, MISSING_CONSTRAINT_HEAD.length());
+        return middle >= 0 && middle + MISSING_CONSTRAINT_MIDDLE.length() <= message.length() - MISSING_CONSTRAINT_TAIL.length();
     }
 
     private static DataError byClass(String state, String message, String constraint, String column) {
