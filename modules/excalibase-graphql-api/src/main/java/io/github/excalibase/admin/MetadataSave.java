@@ -25,6 +25,7 @@ final class MetadataSave {
 
     static final String IF_MATCH = "If-Match";
     private static final String UNKNOWN_TABLE = "unknown_table";
+    private static final String ERROR = "error";
 
     private MetadataSave() {
     }
@@ -81,7 +82,7 @@ final class MetadataSave {
         try {
             Set<String> hidden = schemaCheck.hidden(unknown);
             return unknown.stream().filter(hidden::contains).toList();
-        } catch (RuntimeException e) {
+        } catch (RuntimeException _) {
             // a database that cannot be asked says nothing: the save goes on with its warning
             return List.of();
         }
@@ -89,7 +90,7 @@ final class MetadataSave {
 
     private static HttpResponse<Map<String, Object>> notExposed(List<String> tables) {
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("error", "table_not_exposed");
+        body.put(ERROR, "table_not_exposed");
         body.put("tables", tables);
         body.put("message", "The engine does not expose " + String.join(", ", tables)
                 + ", so a rule for it can never apply. Remove the rule.");
@@ -148,7 +149,7 @@ final class MetadataSave {
                 yield HttpResponse.ok(body);
             }
             case SaveOutcome.Conflict(String currentVersion) -> HttpResponse.<Map<String, Object>>status(HttpStatus.CONFLICT)
-                    .body(Map.of("error", "version_conflict", "currentVersion", currentVersion));
+                    .body(Map.of(ERROR, "version_conflict", "currentVersion", currentVersion));
             case SaveOutcome.ReadOnly _ -> failure(HttpStatus.METHOD_NOT_ALLOWED, "source_read_only");
             case SaveOutcome.Invalid(List<String> errors) -> HttpResponse.<Map<String, Object>>status(HttpStatus.UNPROCESSABLE_ENTITY)
                     .body(Map.of("valid", false, "errors", errors));
@@ -158,6 +159,6 @@ final class MetadataSave {
     }
 
     private static HttpResponse<Map<String, Object>> failure(HttpStatus status, String error) {
-        return HttpResponse.<Map<String, Object>>status(status).body(Map.of("error", error));
+        return HttpResponse.<Map<String, Object>>status(status).body(Map.of(ERROR, error));
     }
 }
