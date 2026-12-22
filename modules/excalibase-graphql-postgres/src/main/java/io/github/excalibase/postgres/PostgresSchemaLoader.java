@@ -3,6 +3,7 @@ package io.github.excalibase.postgres;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.schema.SchemaInfo;
+import io.github.excalibase.spi.PlatformSql;
 import io.github.excalibase.spi.SchemaLoader;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
@@ -40,8 +41,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
      * columns that carry meaning, not of {@code xmin}: ANALYZE and autovacuum rewrite {@code pg_class} rows
      * all day without changing the schema.
      */
-    static final String FINGERPRINT = """
-            WITH ns AS (SELECT oid FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema')
+    static final String FINGERPRINT = PlatformSql.WITH + """
+            ns AS (SELECT oid FROM pg_namespace WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema')
             SELECT concat_ws('|',
               (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', n.oid, n.nspname))::bigint), 0)
                  FROM pg_namespace n WHERE n.oid IN (SELECT oid FROM ns)),
@@ -68,8 +69,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
      * needs: kind, volatility, SECURITY DEFINER, set-ness, the table or view whose row type it
      * returns, its arguments (mode, name, type) and how many routines share its name.
      */
-    static final String FUNCTIONS_SELECT = """
-                SELECT 'function' as kind, n.nspname as table_schema, p.proname as proc_name,
+    static final String FUNCTIONS_SELECT = PlatformSql.SELECT + """
+                'function' as kind, n.nspname as table_schema, p.proname as proc_name,
                        p.prokind as routine_kind, p.provolatile as volatility, p.prosecdef as security_definer,
                        p.proretset as returns_set,
                        CASE WHEN rc.oid IS NULL THEN NULL ELSE rn.nspname || '.' || rc.relname END as return_table,
@@ -87,8 +88,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
                 WHERE n.nspname = ANY(?) AND p.prokind IN ('f', 'p')""";
 
-    private static final String BULK_INTROSPECTION_QUERY = """
-            WITH
+    private static final String BULK_INTROSPECTION_QUERY = PlatformSql.WITH + """
               cols AS (
                 SELECT 'column' as kind, table_schema, table_name, column_name,
                        data_type, udt_name, character_maximum_length,
@@ -437,8 +437,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
     @Override
     public void loadColumns(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query("""
-            SELECT table_name, column_name, data_type, udt_name, character_maximum_length
+        jdbc.query(PlatformSql.SELECT + """
+            table_name, column_name, data_type, udt_name, character_maximum_length
             FROM information_schema.columns
             WHERE table_schema = ?
             ORDER BY table_name, ordinal_position
@@ -471,8 +471,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
         Map<String, List<String[]>> constraintColumns = new LinkedHashMap<>();
         Map<String, String[]> constraintTables = new HashMap<>();
 
-        jdbc.query("""
-            SELECT
+        jdbc.query(PlatformSql.SELECT + """
                 c.conname AS constraint_name,
                 cl.relname AS from_table,
                 a.attname AS from_column,
@@ -520,22 +519,22 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
     @Override
     public void loadViews(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query("""
-            SELECT table_name FROM information_schema.views
+        jdbc.query(PlatformSql.SELECT + """
+            table_name FROM information_schema.views
             WHERE table_schema = ?
             """, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
 
         // Materialized views
-        jdbc.query("""
-            SELECT c.relname AS table_name
+        jdbc.query(PlatformSql.SELECT + """
+            c.relname AS table_name
             FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace = n.oid
             WHERE n.nspname = ? AND c.relkind = 'm'
             """, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
 
         // Materialized view columns
-        jdbc.query("""
-            SELECT c.relname AS table_name, a.attname AS column_name,
+        jdbc.query(PlatformSql.SELECT + """
+            c.relname AS table_name, a.attname AS column_name,
                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type
             FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace = n.oid
@@ -551,7 +550,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
     @Override
     public void loadFunctions(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query("SELECT row_to_json(x) FROM (" + FUNCTIONS_SELECT + ") x",
+        jdbc.query(PlatformSql.SELECT + "row_to_json(x) FROM (" + FUNCTIONS_SELECT + ") x",
                 ps -> ps.setArray(1, ps.getConnection().createArrayOf("text", new String[] {schema})),
                 (RowCallbackHandler) rs -> {
                     try {
@@ -564,8 +563,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
     @Override
     public void loadEnums(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query("""
-            SELECT t.typname, e.enumlabel
+        jdbc.query(PlatformSql.SELECT + """
+            t.typname, e.enumlabel
             FROM pg_type t
             JOIN pg_enum e ON t.oid = e.enumtypid
             JOIN pg_namespace n ON t.typnamespace = n.oid
@@ -576,8 +575,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
     @Override
     public void loadCompositeTypes(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query("""
-            SELECT t.typname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type
+        jdbc.query(PlatformSql.SELECT + """
+            t.typname, a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod) AS data_type
             FROM pg_type t
             JOIN pg_namespace n ON t.typnamespace = n.oid
             JOIN pg_class c ON c.oid = t.typrelid
@@ -589,8 +588,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
     @Override
     public void loadComputedFields(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query("""
-            SELECT p.proname AS function_name,
+        jdbc.query(PlatformSql.SELECT + """
+            p.proname AS function_name,
                    c.relname AS table_name,
                    pg_get_function_result(p.oid) AS return_type
             FROM pg_proc p

@@ -23,6 +23,7 @@ import io.github.excalibase.rls.ProjectCacheEvictor;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.UnknownProjectException;
 import io.github.excalibase.spi.MutationExecutor;
+import io.github.excalibase.spi.PlatformSql;
 import io.github.excalibase.spi.QueryEngineFactory;
 import io.github.excalibase.spi.SchemaLoader;
 import io.github.excalibase.spi.SqlEngine;
@@ -783,10 +784,10 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
             return fixed; // a file has no catalogue to list: its plugin names the schemas
         }
         String sql = MYSQL.equalsIgnoreCase(type)
-                ? "SELECT schema_name FROM information_schema.schemata " +
+                ? PlatformSql.SELECT + "schema_name FROM information_schema.schemata " +
                   "WHERE schema_name NOT IN ('information_schema', 'performance_schema', 'mysql', 'sys') " +
                   "ORDER BY schema_name"
-                : "SELECT schema_name FROM information_schema.schemata " +
+                : PlatformSql.SELECT + "schema_name FROM information_schema.schemata " +
                   "WHERE schema_name NOT LIKE 'pg_%' " +
                   "AND schema_name != 'information_schema' " +
                   "ORDER BY schema_name";

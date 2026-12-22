@@ -37,8 +37,8 @@ public interface SchemaLoader {
 
     /** Load primary keys. Default uses standard information_schema (works for PG + MySQL). */
     default void loadPrimaryKeys(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query("""
-            SELECT tc.table_name, kcu.column_name
+        jdbc.query(PlatformSql.SELECT + """
+            tc.table_name, kcu.column_name
             FROM information_schema.table_constraints tc
             JOIN information_schema.key_column_usage kcu
                 ON tc.constraint_name = kcu.constraint_name
