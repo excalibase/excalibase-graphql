@@ -47,9 +47,10 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 + " AND xd.objid = " + alias + ".oid AND xd.refclassid = 'pg_extension'::regclass AND xd.deptype = 'e')";
     }
 
-    private static final String AND_NOT_EXT_CLASS_C = notExtensionMember("pg_class", "c");
-    private static final String AND_NOT_EXT_CLASS_CL = notExtensionMember("pg_class", "cl");
-    private static final String AND_NOT_EXT_CLASS_CLF = notExtensionMember("pg_class", "clf");
+    private static final String PG_CLASS = "pg_class";
+    private static final String AND_NOT_EXT_CLASS_C = notExtensionMember(PG_CLASS, "c");
+    private static final String AND_NOT_EXT_CLASS_CL = notExtensionMember(PG_CLASS, "cl");
+    private static final String AND_NOT_EXT_CLASS_CLF = notExtensionMember(PG_CLASS, "clf");
     private static final String AND_NOT_EXT_TYPE_T = notExtensionMember("pg_type", "t");
     private static final String AND_NOT_EXT_PROC_P = notExtensionMember("pg_proc", "p");
 
@@ -580,16 +581,14 @@ public class PostgresSchemaLoader implements SchemaLoader {
     public void loadViews(JdbcTemplate jdbc, String schema, SchemaInfo info) {
         jdbc.query(PlatformSql.SELECT + """
             table_name FROM information_schema.views
-            WHERE table_schema = ?""" + AND_NOT_EXT_REL_TABLE + """
-            """, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
+            WHERE table_schema = ?""" + AND_NOT_EXT_REL_TABLE, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
 
         // Materialized views
         jdbc.query(PlatformSql.SELECT + """
             c.relname AS table_name
             FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace = n.oid
-            WHERE n.nspname = ? AND c.relkind = 'm'""" + AND_NOT_EXT_CLASS_C + """
-            """, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
+            WHERE n.nspname = ? AND c.relkind = 'm'""" + AND_NOT_EXT_CLASS_C, (RowCallbackHandler) rs -> info.addView(rs.getString(COL_TABLE_NAME)), schema);
 
         // Materialized view columns
         jdbc.query(PlatformSql.SELECT + """
@@ -658,7 +657,6 @@ public class PostgresSchemaLoader implements SchemaLoader {
             JOIN pg_namespace n ON p.pronamespace = n.oid
             JOIN pg_type t ON p.proargtypes[0] = t.oid
             JOIN pg_class c ON t.typrelid = c.oid
-            WHERE n.nspname = ? AND array_length(p.proargtypes, 1) = 1""" + AND_NOT_EXT_PROC_P + """
-            """, (RowCallbackHandler) rs -> info.addComputedField(rs.getString(COL_TABLE_NAME), rs.getString("function_name"), rs.getString("return_type")), schema);
+            WHERE n.nspname = ? AND array_length(p.proargtypes, 1) = 1""" + AND_NOT_EXT_PROC_P, (RowCallbackHandler) rs -> info.addComputedField(rs.getString(COL_TABLE_NAME), rs.getString("function_name"), rs.getString("return_type")), schema);
     }
 }
