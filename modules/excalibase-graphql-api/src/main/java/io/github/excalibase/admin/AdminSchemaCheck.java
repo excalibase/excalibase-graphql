@@ -1,15 +1,8 @@
 package io.github.excalibase.admin;
 
-import io.github.excalibase.access.RuleProblem;
 import io.github.excalibase.access.RuleProblems;
-import io.github.excalibase.permissions.PermissionSet;
 import io.github.excalibase.metadata.SchemaCheck;
 import io.github.excalibase.schema.GraphqlSchemaManager;
-
-import java.util.Collection;
-import java.util.List;
-import java.util.Set;
-
 
 /**
  * Judges a document against the schema this replica has loaded, with the engine's own resolver. Until a schema is
@@ -29,17 +22,8 @@ final class AdminSchemaCheck {
         if (state == null) {
             return null;
         }
-        return new SchemaCheck() {
-            @Override
-            public List<RuleProblem> problems(PermissionSet document) {
-                return RuleProblems.find(state.compiler().dialect().permissionDialect(),
-                        state.compiler().schemaInfo(), document);
-            }
-
-            @Override
-            public Set<String> hidden(Collection<String> tables) {
-                return schemas.hiddenTables(tables);
-            }
-        };
+        SchemaCheck rules = document -> RuleProblems.find(state.compiler().dialect().permissionDialect(),
+                state.compiler().schemaInfo(), document);
+        return rules.hiding(schemas::hiddenTables);
     }
 }
