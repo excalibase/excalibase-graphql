@@ -15,6 +15,9 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.channel.local.LocalAddress;
 import io.netty.channel.local.LocalChannel;
 import io.netty.channel.local.LocalServerChannel;
+import io.netty.handler.codec.http.DefaultFullHttpResponse;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.websocketx.CloseWebSocketFrame;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
 import java.time.Duration;
@@ -33,8 +36,10 @@ class ClosingHandshakeHandlerTest {
     private static final Duration SHORT_GRACE = Duration.ofMillis(400);
 
     private boolean connectionsFull;
+    private boolean stopping;
 
-    private final EmbeddedChannel channel = new EmbeddedChannel(new ClosingHandshakeHandler(SHORT_GRACE, () -> connectionsFull));
+    private final EmbeddedChannel channel = new EmbeddedChannel(new ClosingHandshakeHandler(SHORT_GRACE, () -> connectionsFull,
+            () -> stopping));
 
     private void sendClose() {
         channel.writeOutbound(new CloseWebSocketFrame(1008, "refused"));
@@ -67,7 +72,7 @@ class ClosingHandshakeHandlerTest {
                     .childHandler(new ChannelInitializer<LocalChannel>() {
                         @Override
                         protected void initChannel(LocalChannel child) {
-                            child.pipeline().addLast(new ClosingHandshakeHandler(SHORT_GRACE, () -> false));
+                            child.pipeline().addLast(new ClosingHandshakeHandler(SHORT_GRACE, () -> false, () -> false));
                             accepted.complete(child);
                         }
                     }).bind(address).sync();
@@ -158,6 +163,51 @@ class ClosingHandshakeHandlerTest {
         ChannelPromise failed = channel.newPromise();
         channel.write(new CloseWebSocketFrame(1008, "refused"), failed);
         failed.tryFailure(new IllegalStateException("write failed"));
+
+        channel.close();
+
+        assertThat(channel.isOpen()).isFalse();
+    }
+
+    private void switchToWebSocket() {
+        channel.writeOutbound(new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.SWITCHING_PROTOCOLS));
+    }
+
+    @Test
+    @DisplayName("a stopping engine's drain does not cut a WebSocket before its close frame has gone")
+    void drainOfAStoppingEngineWaitsForTheCloseFrame() {
+        switchToWebSocket();
+        stopping = true;
+
+        channel.pipeline().close();
+        assertThat(channel.isOpen()).isTrue();
+
+        sendClose();
+        channel.pipeline().close();
+        channel.writeInbound(new CloseWebSocketFrame(1012, "server_restarting"));
+        channel.runPendingTasks();
+
+        assertThat(channel.isOpen()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a close that is held for a stop is made in the end")
+    void heldCloseIsBounded() {
+        channel.freezeTime();
+        switchToWebSocket();
+        stopping = true;
+        channel.pipeline().close();
+
+        channel.advanceTimeBy(ClosingHandshakeHandler.STOP_HOLD.toMillis() + 1, TimeUnit.MILLISECONDS);
+        channel.runScheduledPendingTasks();
+
+        assertThat(channel.isOpen()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a stopping engine still closes an idle HTTP connection at once")
+    void idleHttpConnectionIsNotHeld() {
+        stopping = true;
 
         channel.close();
 

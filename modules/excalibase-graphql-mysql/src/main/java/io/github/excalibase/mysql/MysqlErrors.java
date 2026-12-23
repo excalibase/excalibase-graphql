@@ -32,6 +32,9 @@ final class MysqlErrors {
     private static final int FULL_TEXT_INDEX_MISSING = 1191;
     private static final int LOCK_WAIT_TIMEOUT = 1205;
     private static final int DEADLOCK = 1213;
+    private static final int SERVER_OPTION_PREVENTS_STATEMENT = 1290;
+    private static final int READ_ONLY_TRANSACTION = 1792;
+    private static final int READ_ONLY_MODE = 1836;
     private static final String FULL_TEXT_INDEX_REQUIRED = "full_text_index_required";
 
     private static final Pattern KEY = Pattern.compile("for key '(?:[^'.]*\\.)?([^']*)'");
@@ -79,6 +82,9 @@ final class MysqlErrors {
                     "The write waited too long for a concurrent request; retry it", null);
             case FULL_TEXT_INDEX_MISSING -> DataError.badRequest(FULL_TEXT_INDEX_REQUIRED,
                     "Full-text search needs a FULLTEXT index on the searched column alone");
+            case READ_ONLY_TRANSACTION, READ_ONLY_MODE -> DataError.databaseReadOnly();
+            // 1290 names whichever server option is in the way; only the read-only ones are this.
+            case SERVER_OPTION_PREVENTS_STATEMENT -> message.contains("read-only") ? DataError.databaseReadOnly() : null;
             default -> DataErrors.fromSqlState(failure).orElse(null);
         });
     }

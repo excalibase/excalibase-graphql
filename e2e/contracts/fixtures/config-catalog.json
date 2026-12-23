@@ -384,6 +384,14 @@
       "declaredIn": "yaml"
     },
     {
+      "property": "app.websocket.shutdown-spread-seconds",
+      "default": "5",
+      "envForms": [
+        "APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS"
+      ],
+      "declaredIn": "yaml"
+    },
+    {
       "property": "app.websocket.max-subscriptions-per-session",
       "default": "20",
       "envForms": [

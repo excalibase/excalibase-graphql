@@ -232,4 +232,66 @@ class WsRuntimeTest {
 
         assertThat(wsRuntime.projectsWithSockets()).isEmpty();
     }
+
+    @Test
+    @DisplayName("on stop, changes already queued for a session are sent before its close")
+    void queuedChangesGoBeforeTheRestartClose() throws Exception {
+        List<Runnable> delivery = new java.util.ArrayList<>();
+        runtime = new WsRuntime(limits(10, 10, Duration.ofSeconds(10)), delivery::add);
+        WsSession socket = session("p1", "10.0.0.1");
+        List<String> wire = new java.util.concurrent.CopyOnWriteArrayList<>();
+        org.mockito.Mockito.doAnswer(call -> wire.add("close " + call.<CloseStatus>getArgument(0).code()))
+                .when(socket).close(any());
+        assertThat(runtime.admit(socket)).isTrue();
+        runtime.outbox(socket).submit(() -> wire.add("change 1"));
+        runtime.outbox(socket).submit(() -> wire.add("change 2"));
+
+        runtime.closeForRestart(Duration.ZERO, Duration.ofSeconds(30));
+        await().pollDelay(Duration.ofMillis(200)).until(() -> true);
+        assertThat(wire).isEmpty();
+        List.copyOf(delivery).forEach(Runnable::run);
+
+        await().atMost(Duration.ofSeconds(2)).untilAsserted(
+                () -> assertThat(wire).containsExactly("change 1", "change 2", "close 1012"));
+    }
+
+    @Test
+    @DisplayName("on stop, a session whose queue is never delivered is closed all the same")
+    void stuckQueueIsClosedAllTheSame() throws Exception {
+        runtime = new WsRuntime(limits(10, 10, Duration.ofSeconds(10)), work -> { });
+        WsSession socket = session("p1", "10.0.0.1");
+        runtime.admit(socket);
+        runtime.outbox(socket).submit(() -> { });
+
+        runtime.closeForRestart(Duration.ZERO, Duration.ofMillis(100));
+
+        await().atMost(Duration.ofSeconds(2)).untilAsserted(
+                () -> verify(socket).close(WsClose.SERVER_RESTARTING));
+    }
+
+    @Test
+    @DisplayName("a stopping engine takes no new socket and says it is restarting")
+    void noNewSocketWhileStopping() throws Exception {
+        WsRuntime rt = runtime(limits(10, 10, Duration.ofSeconds(10)));
+
+        var stopped = rt.closeForRestart(Duration.ZERO, Duration.ofMillis(100));
+
+        assertThat(rt.admit(session("p1", "10.0.0.1"))).isFalse();
+        assertThat(rt.refusal()).isEqualTo(WsClose.SERVER_RESTARTING);
+        assertThat(stopped.toCompletableFuture()).isDone();
+    }
+
+    @Test
+    @DisplayName("the stop is complete as soon as the last socket has gone")
+    void stopCompletesWhenTheSocketsAreGone() throws Exception {
+        WsRuntime rt = runtime(limits(10, 10, Duration.ofSeconds(10)));
+        WsSession socket = session("p1", "10.0.0.1");
+        rt.admit(socket);
+
+        var stopped = rt.closeForRestart(Duration.ofSeconds(20), Duration.ofSeconds(20)).toCompletableFuture();
+        assertThat(stopped).isNotDone();
+        rt.release(socket);
+
+        assertThat(stopped).isDone();
+    }
 }

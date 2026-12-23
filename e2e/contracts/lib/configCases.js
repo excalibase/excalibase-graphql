@@ -141,6 +141,13 @@ const CASES = [
     return second.status;
   }), 429],
   ['APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS ends a body that does not arrive', runtime({ ...SINGLE_DATABASE_ENV, APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS: '2' }, READY_APP, async (engine) => statusOfUnfinishedBody(engine.app, `/${P}/graphql`)), 408],
+  ['a stopped container closes its sockets with 1012, over APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS', runtime({ ...SINGLE_DATABASE_ENV, APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS: '2' }, READY_APP, async (engine) => {
+    const session = openSocket(engine.app, service());
+    await waitUntil(() => session.frames.some((frame) => frame.type === 'connection_ack'), { timeoutMs: 30000, label: 'the socket accepted' });
+    docker('stop', engine.name);
+    const { code } = await session.closed;
+    return { code, spread: engine.logs().some((line) => line.includes('over 2000 ms: this engine is stopping')) };
+  }), { code: 1012, spread: true }],
   ['SERVER_PORT moves the public port', runtime({ ...SINGLE_DATABASE_ENV, SERVER_PORT: '10123' }, { readyPort: 10123, readyPath: '/' }, async (engine) => ({
     moved: (await request(engine.app, `/${P}/graphql`, { method: 'POST', headers: service(), body: { query: '{ __typename }' } })).status,
     oldPortClosed: await request(`http://${engine.address}:10000`, '/').then(() => false, (error) => error.code === 'ECONNREFUSED'),

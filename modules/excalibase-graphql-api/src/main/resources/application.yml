@@ -111,6 +111,7 @@ app:
     max-per-project-percent: ${APP_WEBSOCKET_MAX_PER_PROJECT_PERCENT:25}
     max-per-client-percent: ${APP_WEBSOCKET_MAX_PER_CLIENT_PERCENT:5}
     init-timeout-seconds: ${APP_WEBSOCKET_INIT_TIMEOUT_SECONDS:10}
+    shutdown-spread-seconds: ${APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS:5}   # a stopping engine closes its sockets (1012) over this long; at most 20
     max-subscriptions-per-session: ${APP_WEBSOCKET_MAX_SUBSCRIPTIONS_PER_SESSION:20}
     max-subscriptions-per-project-per-cpu: ${APP_WEBSOCKET_MAX_SUBSCRIPTIONS_PER_PROJECT_PER_CPU:250}
     outbox-capacity: ${APP_WEBSOCKET_OUTBOX_CAPACITY:256}

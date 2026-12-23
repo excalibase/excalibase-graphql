@@ -1,6 +1,7 @@
 package io.github.excalibase.config.ws;
 
 import io.github.excalibase.config.ws.WsSession.CloseStatus;
+import io.github.excalibase.http.SocketRestart;
 import io.github.excalibase.rls.ProjectSockets;
 import io.github.excalibase.security.JwtClaims;
 import io.github.excalibase.security.JwtService;
@@ -13,9 +14,15 @@ import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -31,7 +38,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * change, and the per-session delivery queues.
  */
 @Singleton
-public class WsRuntime implements ProjectSockets {
+public class WsRuntime implements ProjectSockets, SocketRestart {
 
     private static final Logger log = LoggerFactory.getLogger(WsRuntime.class);
     static final String SESSION_CLIENT_KEY = "excalibase.clientAddress";
@@ -50,6 +57,9 @@ public class WsRuntime implements ProjectSockets {
     private final Map<String, Set<WsSession>> sessionsByProject = new ConcurrentHashMap<>();
     private final Map<String, AtomicLong> permissionGenerations = new ConcurrentHashMap<>();
     private final Map<String, Long> announcedVersions = new ConcurrentHashMap<>();
+    private final Set<WsSession> admitted = ConcurrentHashMap.newKeySet();
+    private final CompletableFuture<Void> drained = new CompletableFuture<>();
+    private volatile boolean stopping;
 
     @Inject
     public WsRuntime(
@@ -88,7 +98,10 @@ public class WsRuntime implements ProjectSockets {
 
     // -- sockets --
 
-    /** Counts a new socket against its project and client; false (nothing counted) when either is at its cap. */
+    /**
+     * Counts a new socket against its project and client; false (nothing counted) when either is at its cap or this
+     * engine is stopping, and {@link #refusal} says which.
+     */
     boolean admit(WsSession session) {
         Map<String, Object> attributes = session.getAttributes();
         String project = (String) attributes.get(GraphQLWebSocketHandler.SESSION_PROJECT_KEY);
@@ -104,7 +117,18 @@ public class WsRuntime implements ProjectSockets {
         if (project != null) {
             sessionsByProject.computeIfAbsent(project, key -> ConcurrentHashMap.newKeySet()).add(session);
         }
+        admitted.add(session);
+        // Looked at after the session is listed, so a stop that starts meanwhile either closes it or is seen here.
+        if (stopping) {
+            release(session);
+            return false;
+        }
         return true;
+    }
+
+    /** What to close a socket with that {@link #admit} did not take. */
+    CloseStatus refusal() {
+        return stopping ? WsClose.SERVER_RESTARTING : WsClose.LIMIT;
     }
 
     /** Gives back what {@link #admit} counted, stops the session's timers and queue. Safe to call twice. */
@@ -118,6 +142,7 @@ public class WsRuntime implements ProjectSockets {
         if (attributes.remove(ADMITTED_KEY) == null) {
             return;
         }
+        forget(session);
         String project = (String) attributes.get(GraphQLWebSocketHandler.SESSION_PROJECT_KEY);
         drop(socketsByProject, project);
         drop(socketsByClient, (String) attributes.get(SESSION_CLIENT_KEY));
@@ -306,6 +331,53 @@ public class WsRuntime implements ProjectSockets {
     SessionOutbox outbox(WsSession session) {
         return (SessionOutbox) session.getAttributes().computeIfAbsent(OUTBOX_KEY,
                 key -> new SessionOutbox(session, this, delivery, scheduler, limits));
+    }
+
+    // -- stopping --
+
+    @Override
+    public boolean closingSockets() {
+        return stopping;
+    }
+
+    /**
+     * Closes every socket with {@link WsClose#SERVER_RESTARTING}, one after another over {@code spread} so that the
+     * clients do not all come back at once. Changes already queued for a socket are sent before its close, unless the
+     * client does not take them within {@code queueWait}. New sockets are refused from here on. The stage completes
+     * when every socket has gone, and no later than a moment after the last close.
+     */
+    CompletionStage<Void> closeForRestart(Duration spread, Duration queueWait) {
+        stopping = true;
+        List<WsSession> sessions = new ArrayList<>(admitted);
+        Collections.shuffle(sessions);
+        if (sessions.isEmpty()) {
+            drained.complete(null);
+            return drained;
+        }
+        log.info("Closing {} WebSocket sessions over {} ms: this engine is stopping", sessions.size(), spread.toMillis());
+        for (int i = 0; i < sessions.size(); i++) {
+            WsSession session = sessions.get(i);
+            long delay = spread.toMillis() * i / sessions.size();
+            scheduler.schedule(() -> closeAfterQueued(session, queueWait), delay, TimeUnit.MILLISECONDS);
+        }
+        return drained.completeOnTimeout(null, spread.plus(queueWait.multipliedBy(2)).toMillis(), TimeUnit.MILLISECONDS);
+    }
+
+    private void closeAfterQueued(WsSession session, Duration queueWait) {
+        Runnable close = () -> close(session, WsClose.SERVER_RESTARTING);
+        if (session.getAttributes().get(OUTBOX_KEY) instanceof SessionOutbox queue) {
+            queue.finish(close);
+            scheduler.schedule(close, queueWait.toMillis(), TimeUnit.MILLISECONDS);
+        } else {
+            close.run();
+        }
+    }
+
+    private void forget(WsSession session) {
+        admitted.remove(session);
+        if (stopping && admitted.isEmpty()) {
+            drained.complete(null);
+        }
     }
 
     // -- closing --

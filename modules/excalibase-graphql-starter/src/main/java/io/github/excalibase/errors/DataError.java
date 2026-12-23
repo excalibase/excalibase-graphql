@@ -32,6 +32,8 @@ public record DataError(int status, String code, String message, String constrai
     /** The answer is bigger than the database can hand back as one value; a narrower select or a lower limit fits. */
     public static final String RESULT_TOO_LARGE = "result_too_large";
     private static final int PAYLOAD_TOO_LARGE = 413;
+    /** The database takes no writes now: a full disk, a read replica or a read-only transaction. */
+    public static final String DATABASE_READ_ONLY = "database_read_only";
     /** The project is paused on purpose; like {@link #PROJECT_UNAVAILABLE}, it means retry later. */
     public static final String PROJECT_PAUSED = "project_paused";
     /** The project's serverless database was asleep and is being woken; the same request succeeds once it is up. */
@@ -92,6 +94,15 @@ public record DataError(int status, String code, String message, String constrai
     public static DataError unknownRelationshipHint(String relation, String hint) {
         return badRequest(UNKNOWN_RELATIONSHIP_HINT,
                 "No foreign key column '" + hint + "' leads to '" + relation + "'");
+    }
+
+    /**
+     * A write was refused because the database is read-only. The server does not say why, so the message names the
+     * full disk only as what to check: a replica or a transaction opened read-only is refused the same way.
+     */
+    public static DataError databaseReadOnly() {
+        return new DataError(CONFLICT, DATABASE_READ_ONLY, "The database is read-only, so nothing was written. "
+                + "Reading works. If its disk is nearly full, free space or move to a bigger plan.", null, null);
     }
 
     /** The database is not there; says nothing of where it is or what the driver reported. */

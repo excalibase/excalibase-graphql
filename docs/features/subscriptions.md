@@ -289,6 +289,21 @@ Emitted when the CDC stream encounters an error:
 }
 ```
 
+## Reconnecting
+
+The engine closes live sockets itself in some cases, and clients should connect and subscribe again after a random wait:
+
+| Close | When |
+|---|---|
+| `1012` `server_restarting` | this engine copy is stopping (scale-down, update); closes are spread over `app.websocket.shutdown-spread-seconds` (`APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS`, default 5, at most 20). Not with `SERVER_SHUTDOWN=immediate`: there is no graceful stop then, and the connection is cut (`1006`) |
+| `1012` `permissions_changed` | the project's permissions changed |
+| `1013` `websocket_limit` | too many live connections |
+| `1006` (no close frame) | a network fault, or an engine copy that died without stopping |
+
+**Changes made while a client is disconnected are not sent again.** Read the data once after subscribing again. This holds for every live endpoint: GraphQL subscriptions, `/api/v1/realtime`, and DocumentDB change streams through either.
+
+Live connections are limited per engine copy, by default on two CPUs to 128 per project and 25 per client address (`app.websocket.max-per-project-percent` and `max-per-client-percent` of the connection bound). One over is closed with `1013`. After a copy stops, its clients move to the others and count against their limits.
+
 ## Client Implementation
 
 ### JavaScript/TypeScript (graphql-ws)

@@ -33,28 +33,32 @@ public class ProtocolCompatibilityCustomizer implements BeanCreatedEventListener
     private final BeanProvider<HttpServerConfiguration> server;
     private final Duration closeGrace;
     private final ConnectionPressure connections;
+    private final SocketRestart sockets;
 
     public ProtocolCompatibilityCustomizer(BeanProvider<HttpServerConfiguration> server,
                                            @Value("${app.websocket.close-grace-ms:1000}") long closeGraceMillis,
-                                           @Nullable ConnectionPressure connections) {
+                                           @Nullable ConnectionPressure connections,
+                                           @Nullable SocketRestart sockets) {
         this.server = server;
         this.closeGrace = Duration.ofMillis(closeGraceMillis);
         this.connections = connections;
+        this.sockets = sockets;
     }
 
     @Override
     public NettyServerCustomizer.Registry onCreated(BeanCreatedEvent<NettyServerCustomizer.Registry> event) {
         NettyServerCustomizer.Registry registry = event.getBean();
-        registry.register(new Customizer(null, () -> server.get().getMaxRequestSize(), closeGrace, () -> connections != null && connections.isFull()));
+        registry.register(new Customizer(null, () -> server.get().getMaxRequestSize(), closeGrace, () -> connections != null && connections.isFull(),
+                () -> sockets != null && sockets.closingSockets()));
         return registry;
     }
 
     private record Customizer(Channel channel, LongSupplier maxRequestSize, Duration closeGrace,
-                              BooleanSupplier connectionsFull) implements NettyServerCustomizer {
+                              BooleanSupplier connectionsFull, BooleanSupplier stopping) implements NettyServerCustomizer {
 
         @Override
         public NettyServerCustomizer specializeForChannel(Channel channel, ChannelRole role) {
-            return new Customizer(channel, maxRequestSize, closeGrace, connectionsFull);
+            return new Customizer(channel, maxRequestSize, closeGrace, connectionsFull, stopping);
         }
 
         @Override
@@ -66,7 +70,7 @@ public class ProtocolCompatibilityCustomizer implements BeanCreatedEventListener
             channel.pipeline().addAfter(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC, EMPTY_CLOSE,
                     new EmptyCloseFrameHandler());
             channel.pipeline().addAfter(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC, CLOSING_HANDSHAKE,
-                    new ClosingHandshakeHandler(closeGrace, connectionsFull));
+                    new ClosingHandshakeHandler(closeGrace, connectionsFull, stopping));
             channel.pipeline().addAfter(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC, CHUNKED_LIMIT,
                     new ChunkedBodyLimitHandler(maxRequestSize));
             channel.pipeline().addAfter(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC, UNDECODABLE,
