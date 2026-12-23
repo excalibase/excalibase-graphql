@@ -2,10 +2,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net');
 const { request, waitUntil } = require('./http');
 const { stack } = require('./stack');
 const { token, bearer, sign } = require('./tokens');
 const { parseSamples } = require('./prometheus');
+const { spawn } = require('child_process');
 const { docker, startEngine, startFailingEngine, SINGLE_DATABASE_ENV } = require('./containers');
 const { PROFILE, openSocket } = require('./traffic');
 const { observeWithLogs } = require('./engineLogs');
@@ -29,6 +31,17 @@ const READY_PROJECT_QUERY = {
   readyUntil: (response) => response.status === 200,
 };
 const READY_APP = { readyPort: 10000, readyPath: '/', readyUntil: (response) => response.status > 0 };
+
+/** Sends a head that promises 100 bytes and only a few of them; resolves with the status of the answer. */
+function statusOfUnfinishedBody(base, path) {
+  const url = new URL(base);
+  return new Promise((resolve, reject) => {
+    const socket = net.connect(Number(url.port), url.hostname, () => socket.write(`POST ${path} HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{"query":`));
+    socket.setTimeout(20000, () => { socket.destroy(); resolve(0); });
+    socket.once('data', (chunk) => { socket.destroy(); resolve(Number(chunk.toString('latin1').split(' ')[1])); });
+    socket.on('error', reject);
+  });
+}
 
 const ONE_ROW = 'customer_id=eq.1&select=customer_id';
 const rows = (engine, query = 'order=customer_id.asc&select=customer_id') =>
@@ -115,6 +128,19 @@ const CASES = [
     anonymous: (await graphqlAs(engine, '{ __typename }', {})).status, tokenIgnored: (await graphqlAs(engine, '{ __typename }', { Authorization: 'Bearer junk' })).status,
   })), { anonymous: 200, tokenIgnored: 200 }],
   ['an unknown observability level refuses to start', refusal({ ...SINGLE_DATABASE_ENV, EXCALIBASE_OBSERVABILITY_LEVEL: 'bogus' }, 'must be one of full, lite, off'), { refused: true, mentions: true }],
+  ['APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT holds one project to its share of the bound', runtime({ ...MULTI_TENANT_ENV, TENANT_DB_SSLMODE: 'disable', APP_OVERLOAD_MAX_CONNECTIONS_PER_CPU: '4', APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT: '25' }, { ...READY_APP, cpus: 1 }, async (engine) => {
+    const read = () => graphqlAs(engine, '{ hanaCustomer(limit: 1) { customer_id } }');
+    await read();
+    const lock = spawn('docker', ['exec', docker('ps', '-q', '--filter', 'label=com.docker.compose.service=postgres', '--filter', `network=${stack.network}`), 'psql', '-U', 'hana001', '-d', 'hana', '-c', 'BEGIN; LOCK TABLE hana.customer; SELECT pg_sleep(15)'], { stdio: 'ignore' });
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const held = read();
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const second = await read();
+    await held;
+    lock.kill();
+    return second.status;
+  }), 429],
+  ['APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS ends a body that does not arrive', runtime({ ...SINGLE_DATABASE_ENV, APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS: '2' }, READY_APP, async (engine) => statusOfUnfinishedBody(engine.app, `/${P}/graphql`)), 408],
   ['a stopped container closes its sockets with 1012, over APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS', runtime({ ...SINGLE_DATABASE_ENV, APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS: '2' }, READY_APP, async (engine) => {
     const session = openSocket(engine.app, service());
     await waitUntil(() => session.frames.some((frame) => frame.type === 'connection_ack'), { timeoutMs: 30000, label: 'the socket accepted' });

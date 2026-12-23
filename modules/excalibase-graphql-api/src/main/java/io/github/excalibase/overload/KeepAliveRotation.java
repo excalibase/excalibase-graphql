@@ -146,7 +146,8 @@ final class KeepAliveRotation extends ChannelDuplexHandler {
     private void requestFinished(ChannelHandlerContext context) {
         if (finalResponse) {
             context.close();
-        } else {
+        } else if (requests <= responses) {
+            // a request already here and not yet answered is not an idle connection
             waitForRequest(idleMillis);
         }
     }

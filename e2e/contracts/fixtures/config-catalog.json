@@ -344,6 +344,22 @@
       "declaredIn": "yaml"
     },
     {
+      "property": "app.overload.max-project-share-percent",
+      "default": "75",
+      "envForms": [
+        "APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT"
+      ],
+      "declaredIn": "yaml"
+    },
+    {
+      "property": "app.overload.request-body-timeout-seconds",
+      "default": "120",
+      "envForms": [
+        "APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS"
+      ],
+      "declaredIn": "yaml"
+    },
+    {
       "property": "app.websocket.max-per-project-percent",
       "default": "25",
       "envForms": [

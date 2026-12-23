@@ -184,6 +184,7 @@
         "application.started.time",
         "disk.free",
         "disk.total",
+        "excalibase.connections.over.share",
         "excalibase.connections.refused",
         "excalibase.connections.waiting",
         "hikaricp.connections",

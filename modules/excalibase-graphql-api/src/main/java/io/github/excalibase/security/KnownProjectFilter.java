@@ -44,6 +44,7 @@ public class KnownProjectFilter implements Ordered {
     /** The path segment as the client wrote it, set beside the key it resolved to (a db- id and its internal key). */
     public static final String SEGMENT_ATTR = "excalibase.projectSegment";
     public static final int ORDER = -100;
+    private static final String ORIGIN_HEADER = "Origin";
 
     private final KnownProjects knownProjects;
     private final boolean markKnownProjects;
@@ -194,7 +195,7 @@ public class KnownProjectFilter implements Ordered {
 
     private static boolean isPreflight(HttpRequest<?> request) {
         return request.getMethod() == HttpMethod.OPTIONS
-                && request.getHeaders().contains("Origin")
+                && request.getHeaders().contains(ORIGIN_HEADER)
                 && request.getHeaders().contains("Access-Control-Request-Method");
     }
 
@@ -205,14 +206,13 @@ public class KnownProjectFilter implements Ordered {
      */
     private static HttpResponse<String> readableByAskingOrigin(HttpRequest<?> request, HttpResponse<String> refusal) {
         MutableHttpResponse<String> response = (MutableHttpResponse<String>) refusal;
-        response.header("Vary", "Origin");
-        validOrigin(request).ifPresent(origin -> response.header("Access-Control-Allow-Origin", origin));
+        response.header("Vary", ORIGIN_HEADER);
+        bareOrigin(request.getHeaders().get(ORIGIN_HEADER)).ifPresent(origin -> response.header("Access-Control-Allow-Origin", origin));
         return response;
     }
 
-    /** The request's Origin when it is exactly scheme, host and optional port; anything else is not echoed. */
-    private static Optional<String> validOrigin(HttpRequest<?> request) {
-        String origin = request.getHeaders().get("Origin");
+    /** An Origin header value that is exactly scheme, host and optional port; anything else is not to be echoed. */
+    public static Optional<String> bareOrigin(@Nullable String origin) {
         if (origin == null || origin.chars().anyMatch(c -> c <= ' ' || c >= 0x7f)) {
             return Optional.empty();
         }
@@ -234,10 +234,10 @@ public class KnownProjectFilter implements Ordered {
      */
     private static HttpResponse<?> answerPreflight(HttpRequest<?> request) {
         MutableHttpResponse<?> response = HttpResponse.noContent()
-                .header("Vary", "Origin")
+                .header("Vary", ORIGIN_HEADER)
                 .header("Access-Control-Allow-Methods", String.join(",", ProjectCorsConfigurationSource.ALLOWED_METHODS))
                 .header("Access-Control-Max-Age", "0");
-        validOrigin(request).ifPresent(origin -> response.header("Access-Control-Allow-Origin", origin));
+        bareOrigin(request.getHeaders().get(ORIGIN_HEADER)).ifPresent(origin -> response.header("Access-Control-Allow-Origin", origin));
         String requested = request.getHeaders().get("Access-Control-Request-Headers");
         if (requested != null) {
             response.header("Access-Control-Allow-Headers", requested);
