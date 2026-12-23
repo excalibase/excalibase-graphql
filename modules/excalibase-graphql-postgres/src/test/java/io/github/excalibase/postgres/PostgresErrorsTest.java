@@ -77,6 +77,25 @@ class PostgresErrorsTest {
     }
 
     @Test
+    void aValueOfTheWrongTypeForAColumn_isAnInvalidValueNamingTheColumn() {
+        DataError error = describe(server("42804",
+                "column \"qty\" is of type integer but expression is of type character varying"));
+
+        assertThat(error).extracting(DataError::status, DataError::code, DataError::column)
+                .containsExactly(400, DataError.INVALID_VALUE, "qty");
+    }
+
+    @Test
+    void aTypeMismatchThatIsNotAColumnValue_staysUndescribed() {
+        SQLException inUnion = server("42804", "UNION types integer and text cannot be matched");
+        SQLException inFunction = server("42804",
+                "column \"qty\" is of type integer but expression is of type text", "WPL/pgSQL function f() line 3 at SQL statement");
+
+        assertThat(dialect.describeError(inUnion)).isEmpty();
+        assertThat(dialect.describeError(inFunction)).isEmpty();
+    }
+
+    @Test
     void anInsufficientPrivilege_isForbidden() {
         DataError error = describe(server("42501", "permission denied for table secrets"));
 

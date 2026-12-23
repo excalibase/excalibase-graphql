@@ -19,6 +19,9 @@ final class PostgresErrors {
     private static final String MISSING_CONSTRAINT_MIDDLE = "\" for table \"";
     private static final String MISSING_CONSTRAINT_TAIL = "\" does not exist";
 
+    private static final String COLUMN_HEAD = "column \"";
+    private static final String MISMATCHED_TYPE_MIDDLE = "\" is of type ";
+
     private PostgresErrors() {
     }
 
@@ -44,8 +47,19 @@ final class PostgresErrors {
             // An onConflict naming no constraint of the table. With a Where context, a function or trigger raised it.
             case "42704" -> server.getWhere() == null && isMissingConstraint(message)
                     ? DataError.badRequest(DataError.INVALID_VALUE, message) : null;
+            // A value of another type for a column. With a Where context, a function or trigger raised it.
+            case "42804" -> server.getWhere() == null ? mismatchedColumn(message) : null;
             default -> byClass(state, message, constraint, server.getColumn());
         });
+    }
+
+    /** 42804 also covers unions and function results; only a column's value is the request's own mistake. */
+    private static DataError mismatchedColumn(String message) {
+        int end = message.indexOf(MISMATCHED_TYPE_MIDDLE);
+        if (!message.startsWith(COLUMN_HEAD) || end < COLUMN_HEAD.length()) {
+            return null;
+        }
+        return DataError.badRequest(DataError.INVALID_VALUE, message, null, message.substring(COLUMN_HEAD.length(), end));
     }
 
     /** Plain string checks, linear in the message length: the text comes from the database and may carry any name. */
