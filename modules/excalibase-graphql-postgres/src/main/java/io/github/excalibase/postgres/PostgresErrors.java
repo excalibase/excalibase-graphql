@@ -32,7 +32,8 @@ final class PostgresErrors {
         String constraint = server.getConstraint();
         return Optional.ofNullable(switch (state) {
             case "23505" -> DataError.conflict(DataError.UNIQUE_VIOLATION, message, constraint);
-            case "23503" -> DataError.badRequest(DataError.FOREIGN_KEY_VIOLATION, message, constraint, null);
+            // 23001 is Postgres 18's own state for an ON DELETE/UPDATE RESTRICT key.
+            case "23503", "23001" -> DataError.badRequest(DataError.FOREIGN_KEY_VIOLATION, message, constraint, null);
             case "23514" -> DataError.badRequest(DataError.CHECK_VIOLATION, message, constraint, null);
             case "23502" -> DataError.badRequest(DataError.NOT_NULL_VIOLATION, message, null, server.getColumn());
             case "23P01" -> DataError.badRequest(DataError.EXCLUSION_VIOLATION, message, constraint, null);

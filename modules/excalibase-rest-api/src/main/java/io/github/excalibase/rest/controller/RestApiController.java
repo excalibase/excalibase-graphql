@@ -628,9 +628,10 @@ public class RestApiController {
         try {
             return executeDmlTransaction(dml, run);
         } catch (DataAccessException e) {
-            if (!WriteRetry.isLockConflict(e)) throw e;
-            // The commit itself lost a lock (a serialization failure at COMMIT): the database rolled the write back.
-            return run.canRetry(e) ? Optional.empty() : Optional.of(mutationFailed(e, dml));
+            // Only the commit throws here: a lost lock runs again; a refused commit (a key checked at COMMIT) is
+            // answered in the database's own words, as a refused statement is.
+            if (WriteRetry.isLockConflict(e) && run.canRetry(e)) return Optional.empty();
+            return Optional.of(mutationFailed(e, dml));
         }
     }
 

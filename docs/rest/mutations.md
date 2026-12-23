@@ -124,6 +124,23 @@ curl -X DELETE "https://api.example.com/api/v1/issues?status=eq.done&created_at=
   -H "Content-Profile: kanban"
 ```
 
+## Deleting a row other rows point to
+
+The foreign key's `ON DELETE` rule decides, in the database, for REST and GraphQL alike:
+
+| Rule | What happens |
+|---|---|
+| `CASCADE` | The linked rows are deleted too, at every level |
+| `SET NULL`, `SET DEFAULT` (Postgres) | The linked rows stay and their key is changed |
+| `RESTRICT`, `NO ACTION` (the default) | The delete is refused with `foreign_key_violation`; a bulk delete, or a GraphQL mutation with several fields, changes nothing |
+
+The answer lists only the rows the request's own filter matched, and `Prefer: max-affected` counts only those.
+
+**Permissions do not limit the rule.** A role's `delete` permission chooses which rows its request may delete. A
+cascade or `SET NULL` then reaches linked rows the role can neither read nor delete, and Postgres row level security
+does not stop it either. A refusal tells the role that a linked row exists. Choose the foreign key's rule with that in
+mind.
+
 ## Response shape
 
 A write answers `{"data": ...}` when representation is requested
