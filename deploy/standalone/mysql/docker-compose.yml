@@ -19,6 +19,7 @@ services:
       start_period: 20s
 
   engine:
+    stop_grace_period: 45s   # it closes live sockets over a few seconds; Docker's default of 10 s would cut them
     # The all-in-one image serves MySQL. The slim `-mysql` image works too: then drop the two lines
     # APP_DATABASE_TYPE and SPRING_DATASOURCE_DRIVER_CLASS_NAME. See "Which engine image?" in the docs.
     image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:1.9.0}

@@ -117,7 +117,7 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
     @Override
     public void afterConnectionEstablished(WsSession session) {
         if (!runtime.admit(session)) {
-            runtime.close(session, WsClose.LIMIT);
+            runtime.close(session, runtime.refusal());
             return;
         }
         sessionSubscriptions.put(session.getId(), new ConcurrentHashMap<>());

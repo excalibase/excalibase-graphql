@@ -29,6 +29,7 @@ final class SessionOutbox {
     private final Queue<Runnable> queue = new ArrayDeque<>();
     private boolean draining;
     private boolean closed;
+    private boolean finishing;
     private long blockedSince;
 
     SessionOutbox(WsSession session, WsRuntime runtime, Executor executor, ScheduledExecutorService scheduler,
@@ -46,7 +47,7 @@ final class SessionOutbox {
         boolean start = false;
         boolean overflow = false;
         synchronized (this) {
-            if (closed) {
+            if (closed || finishing) {
                 return;
             }
             if (queue.size() >= capacity) {
@@ -62,6 +63,26 @@ final class SessionOutbox {
         if (overflow) {
             runtime.close(session, WsClose.SLOW_CONSUMER);
         } else if (start) {
+            executor.execute(this::drain);
+        }
+    }
+
+    /**
+     * Queues {@code last} behind what is already waiting and takes nothing after it. It does not count against the
+     * capacity: it is the close of the session, which must not be the thing that finds the queue full.
+     */
+    void finish(Runnable last) {
+        boolean start;
+        synchronized (this) {
+            if (closed || finishing) {
+                return;
+            }
+            finishing = true;
+            queue.add(last);
+            start = !draining;
+            draining = true;
+        }
+        if (start) {
             executor.execute(this::drain);
         }
     }

@@ -6,7 +6,7 @@ const { request, waitUntil } = require('./http');
 const { stack } = require('./stack');
 const { token, bearer, sign } = require('./tokens');
 const { parseSamples } = require('./prometheus');
-const { startEngine, startFailingEngine, SINGLE_DATABASE_ENV } = require('./containers');
+const { docker, startEngine, startFailingEngine, SINGLE_DATABASE_ENV } = require('./containers');
 const { PROFILE, openSocket } = require('./traffic');
 const { observeWithLogs } = require('./engineLogs');
 
@@ -115,6 +115,13 @@ const CASES = [
     anonymous: (await graphqlAs(engine, '{ __typename }', {})).status, tokenIgnored: (await graphqlAs(engine, '{ __typename }', { Authorization: 'Bearer junk' })).status,
   })), { anonymous: 200, tokenIgnored: 200 }],
   ['an unknown observability level refuses to start', refusal({ ...SINGLE_DATABASE_ENV, EXCALIBASE_OBSERVABILITY_LEVEL: 'bogus' }, 'must be one of full, lite, off'), { refused: true, mentions: true }],
+  ['a stopped container closes its sockets with 1012, over APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS', runtime({ ...SINGLE_DATABASE_ENV, APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS: '2' }, READY_APP, async (engine) => {
+    const session = openSocket(engine.app, service());
+    await waitUntil(() => session.frames.some((frame) => frame.type === 'connection_ack'), { timeoutMs: 30000, label: 'the socket accepted' });
+    docker('stop', engine.name);
+    const { code } = await session.closed;
+    return { code, spread: engine.logs().some((line) => line.includes('over 2000 ms: this engine is stopping')) };
+  }), { code: 1012, spread: true }],
   ['SERVER_PORT moves the public port', runtime({ ...SINGLE_DATABASE_ENV, SERVER_PORT: '10123' }, { readyPort: 10123, readyPath: '/' }, async (engine) => ({
     moved: (await request(engine.app, `/${P}/graphql`, { method: 'POST', headers: service(), body: { query: '{ __typename }' } })).status,
     oldPortClosed: await request(`http://${engine.address}:10000`, '/').then(() => false, (error) => error.code === 'ECONNREFUSED'),

@@ -17,6 +17,8 @@ final class WsClose {
     static final CloseStatus PERMISSIONS_CHANGED = new CloseStatus(1012, "permissions_changed");
     /** The project is no longer served (suspended): its change streams stop, and a reconnect is refused. */
     static final CloseStatus PROJECT_UNAVAILABLE = new CloseStatus(4503, "project_unavailable");
+    /** This engine copy is stopping (scale-down or update): connect again, to another copy. */
+    static final CloseStatus SERVER_RESTARTING = new CloseStatus(1012, "server_restarting");
     /** Too many sockets for this client or this project. */
     static final CloseStatus LIMIT = new CloseStatus(1013, "websocket_limit");
 
