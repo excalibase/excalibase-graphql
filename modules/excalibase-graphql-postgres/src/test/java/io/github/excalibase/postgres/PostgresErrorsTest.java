@@ -160,4 +160,13 @@ class PostgresErrorsTest {
         assertThat(error.status()).isEqualTo(409);
         assertThat(error.message()).doesNotContain("Where");
     }
+
+    @Test
+    void aWriteInAReadOnlyTransaction_isAConflictInTheEnginesOwnWords() {
+        DataError error = describe(server("25006", "cannot execute INSERT in a read-only transaction"));
+
+        assertThat(error.status()).isEqualTo(409);
+        assertThat(error.code()).isEqualTo(DataError.DATABASE_READ_ONLY);
+        assertThat(error.message()).doesNotContain("INSERT");
+    }
 }

@@ -121,4 +121,19 @@ class MysqlErrorsTest {
         assertThat(error.status()).isEqualTo(409);
         assertThat(error.code()).isEqualTo("lock_timeout");
     }
+
+    @Test
+    void aWriteOnAReadOnlyServerOrTransaction_isDatabaseReadOnly() {
+        for (SQLException refused : new SQLException[] {
+                new SQLException("The MySQL server is running with the --read-only option so it cannot execute this statement", "HY000", 1290),
+                new SQLException("The MySQL server is running with the --super-read-only option so it cannot execute this statement", "HY000", 1290),
+                new SQLException("Cannot execute statement in a READ ONLY transaction.", "25006", 1792),
+                new SQLException("Running in read-only mode", "HY000", 1836)}) {
+            assertThat(describe(refused)).extracting(DataError::status, DataError::code)
+                    .containsExactly(409, DataError.DATABASE_READ_ONLY);
+        }
+        assertThat(dialect.describeError(new SQLException(
+                "The MySQL server is running with the --secure-file-priv option so it cannot execute this statement",
+                "HY000", 1290))).isEmpty();
+    }
 }
