@@ -137,7 +137,7 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         log.debug("WebSocket connection established: {}", session.getId());
         if (!runtime.admit(session)) {
             log.info("WS session {} refused: {}", session.getId(), WsClose.LIMIT.reason());
-            runtime.close(session, WsClose.LIMIT);
+            runtime.close(session, runtime.refusal());
             return;
         }
         sessionSubscriptions.put(session.getId(), new ConcurrentHashMap<>());
