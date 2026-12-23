@@ -35,7 +35,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 
 /**
  * The engine as it runs: its own process, stopped with SIGTERM as a container is. Stopping the application context
- * from a test takes another path through the framework than the process's shutdown hook does (EXC-1197).
+ * from a test takes another path through the framework than the process's shutdown hook does (EXC-1197). Only the
+ * socket test fails with the framework's own hook; the other three hold what a change of the way the engine stops
+ * must not lose.
  */
 @Timeout(value = 180, unit = TimeUnit.SECONDS)
 class ProcessStopIntegrationTest {
@@ -51,7 +53,7 @@ class ProcessStopIntegrationTest {
     private final HttpClient client = HttpClient.newHttpClient();
 
     @Test
-    @DisplayName("SIGTERM, even twice: the request in flight is answered, nothing new is served, then the process ends")
+    @DisplayName("kept: after SIGTERM, even twice, the request in flight is answered, nothing new is served, the process ends")
     void requestInFlightIsAnsweredThenTheProcessEnds(@TempDir Path directory) throws Exception {
         Map<String, String> properties = EngineProperties.postgres(database, "test-proj");
         properties.put("app.schemas", "tenant");
@@ -81,7 +83,7 @@ class ProcessStopIntegrationTest {
     }
 
     @Test
-    @DisplayName("a request that never finishes does not keep the process alive past the graceful stop")
+    @DisplayName("kept: a request that never finishes does not keep the process alive past the graceful stop")
     void stuckRequestDoesNotHoldTheProcess(@TempDir Path directory) throws Exception {
         Map<String, String> properties = EngineProperties.postgres(database, "test-proj");
         properties.put("app.schemas", "tenant");
@@ -103,7 +105,7 @@ class ProcessStopIntegrationTest {
     }
 
     @Test
-    @DisplayName("SIGTERM while the engine is still starting ends it")
+    @DisplayName("kept: SIGTERM while the engine is still starting ends it")
     void stopDuringStartUp(@TempDir Path directory) throws Exception {
         File log = directory.resolve("engine.log").toFile();
         int port = FreePort.find();

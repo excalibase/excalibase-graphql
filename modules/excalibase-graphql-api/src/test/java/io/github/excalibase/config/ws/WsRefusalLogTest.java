@@ -137,6 +137,7 @@ class WsRefusalLogTest {
     void limitRefusalIsLogged() throws Exception {
         WsRuntime full = mock(WsRuntime.class);
         when(full.admit(any())).thenReturn(false);
+        when(full.refusal()).thenReturn(WsClose.LIMIT);
 
         handler(false, false, null, full).afterConnectionEstablished(session("sess-limit"));
 
@@ -144,6 +145,19 @@ class WsRefusalLogTest {
                 event.getFormattedMessage().contains("sess-limit")
                         && event.getFormattedMessage().contains("refused")
                         && event.getFormattedMessage().contains(WsClose.LIMIT.reason()));
+    }
+
+    @Test
+    @DisplayName("a connection refused because the engine is stopping is not logged as the socket limit")
+    void stoppingRefusalIsLoggedAsSuch() throws Exception {
+        WsRuntime stopping = mock(WsRuntime.class);
+        when(stopping.admit(any())).thenReturn(false);
+        when(stopping.refusal()).thenReturn(WsClose.SERVER_RESTARTING);
+
+        handler(false, false, null, stopping).afterConnectionEstablished(session("sess-stop"));
+
+        assertThat(logged(Level.INFO)).anyMatch(event -> event.getFormattedMessage().contains("server_restarting"))
+                .noneMatch(event -> event.getFormattedMessage().contains(WsClose.LIMIT.reason()));
     }
 
     private static WebSocketSession micronautSession(String id) {

@@ -295,7 +295,7 @@ The engine closes live sockets itself in some cases, and clients should connect 
 
 | Close | When |
 |---|---|
-| `1012` `server_restarting` | this engine copy is stopping (scale-down, update); closes are spread over `app.websocket.shutdown-spread-seconds` (`APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS`, default 5, at most 20) |
+| `1012` `server_restarting` | this engine copy is stopping (scale-down, update); closes are spread over `app.websocket.shutdown-spread-seconds` (`APP_WEBSOCKET_SHUTDOWN_SPREAD_SECONDS`, default 5, at most 20). Not with `SERVER_SHUTDOWN=immediate`: there is no graceful stop then, and the connection is cut (`1006`) |
 | `1012` `permissions_changed` | the project's permissions changed |
 | `1013` `websocket_limit` | too many live connections |
 | `1006` (no close frame) | a network fault, or an engine copy that died without stopping |

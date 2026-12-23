@@ -42,7 +42,8 @@ public class ExcalibaseGraphqlApplication {
             stopOnShutdown(context);
             log.info("Startup completed in {}ms. Server Running: {}",
                     Duration.ofNanos(System.nanoTime() - started).toMillis(), server.getURL());
-        } catch (RuntimeException failure) {
+        } catch (Throwable failure) {
+            // Errors too, as the framework's own start did: an engine that could not start must exit.
             log.error("Error starting the engine", failure);
             System.exit(1);
         }

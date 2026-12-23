@@ -33,7 +33,7 @@ services:
     restart: unless-stopped
 
   excalibase-app:
-    stop_grace_period: 35s   # it closes live sockets over a few seconds; Docker's default of 10 s would cut them
+    stop_grace_period: 45s   # it closes live sockets over a few seconds; Docker's default of 10 s would cut them
     image: excalibase/excalibase-graphql:native
     container_name: excalibase-graphql-native
     environment:

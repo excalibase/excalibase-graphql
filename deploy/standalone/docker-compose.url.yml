@@ -22,7 +22,7 @@ services:
       - ./metadata:/usr/share/nginx/html:ro
 
   engine:
-    stop_grace_period: 35s   # it closes live sockets over a few seconds; Docker's default of 10 s would cut them
+    stop_grace_period: 45s   # it closes live sockets over a few seconds; Docker's default of 10 s would cut them
     # Needs an engine release from 1.9.0 on (`metadata.source`); ENGINE_IMAGE picks another.
     image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:1.9.0}
     depends_on:
