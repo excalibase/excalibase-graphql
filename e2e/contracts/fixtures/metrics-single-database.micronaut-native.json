@@ -16,6 +16,7 @@
   "excalibase_permissions_stale_seconds": [
     "project"
   ],
+  "excalibase_requests_over_share_requests_total": [],
   "graphql_request_active_seconds_count": [
     "operation_type"
   ],

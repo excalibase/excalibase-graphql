@@ -1,0 +1,268 @@
+package io.github.excalibase.overload;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelHandlerContext;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.http.DefaultFullHttpResponse;
+import io.netty.handler.codec.http.DefaultHttpContent;
+import io.netty.handler.codec.http.DefaultHttpRequest;
+import io.netty.handler.codec.http.FullHttpResponse;
+import io.netty.handler.codec.http.HttpMethod;
+import io.netty.handler.codec.http.HttpRequest;
+import io.netty.handler.codec.http.HttpResponseStatus;
+import io.netty.handler.codec.http.HttpUtil;
+import io.netty.handler.codec.http.HttpVersion;
+import io.netty.handler.codec.http.LastHttpContent;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class ProjectShareHandlerTest {
+
+    private static final String PROJECT = "proj-busy";
+    private static final String PATH = "/" + PROJECT + "/graphql";
+
+    private final ProjectShare share = new ProjectShare(4, 75);
+    private boolean connectionsScarce;
+
+    private EmbeddedChannel connection() {
+        return new EmbeddedChannel(new ProjectShareHandler(share, () -> connectionsScarce));
+    }
+
+    private static HttpRequest request(HttpMethod method, String path) {
+        return new DefaultHttpRequest(HttpVersion.HTTP_1_1, method, path);
+    }
+
+    private static void send(EmbeddedChannel channel, HttpRequest request) {
+        channel.writeInbound(request, LastHttpContent.EMPTY_LAST_CONTENT);
+    }
+
+    private static void answer(EmbeddedChannel channel, HttpResponseStatus status) {
+        channel.writeOutbound(new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, status));
+    }
+
+    private void fill() {
+        for (int i = 0; i < 10 && share.tryAcquire(PROJECT); i++) {
+            // until the project is at its share: 3 of 4
+        }
+    }
+
+    private static FullHttpResponse written(EmbeddedChannel channel) {
+        return channel.readOutbound();
+    }
+
+    @Test
+    @DisplayName("a request is counted for the project in its path until the answer is written")
+    void countedUntilAnswered() {
+        EmbeddedChannel channel = connection();
+
+        send(channel, request(HttpMethod.POST, PATH + "?x=1"));
+        assertThat(share.inFlight()).isOne();
+        answer(channel, HttpResponseStatus.OK);
+
+        assertThat(share.inFlight()).isZero();
+    }
+
+    @Test
+    @DisplayName("an interim 100 Continue does not end the request")
+    void interimAnswerKeepsTheCount() {
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.POST, PATH));
+
+        answer(channel, HttpResponseStatus.CONTINUE);
+
+        assertThat(share.inFlight()).isOne();
+    }
+
+    @Test
+    @DisplayName("a connection closed while its request runs gives the place back")
+    void closeReleases() {
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.GET, PATH));
+
+        channel.close();
+
+        assertThat(share.inFlight()).isZero();
+    }
+
+    @Test
+    @DisplayName("over the share: 429 with Retry-After, nothing reaches the server, the connection is kept")
+    void overShareIsRefused() {
+        fill();
+        EmbeddedChannel channel = connection();
+
+        send(channel, request(HttpMethod.POST, PATH));
+
+        FullHttpResponse refusal = written(channel);
+        assertThat(refusal.status()).isEqualTo(HttpResponseStatus.TOO_MANY_REQUESTS);
+        assertThat(Integer.parseInt(refusal.headers().get("Retry-After"))).isBetween(1, 3);
+        assertThat(refusal.content().toString(StandardCharsets.UTF_8))
+                .contains("PROJECT_OVER_SHARE").contains("over its share");
+        assertThat(HttpUtil.isKeepAlive(refusal)).isTrue();
+        assertThat((Object) channel.readInbound()).isNull();
+        assertThat(channel.isOpen()).isTrue();
+        assertThat(share.inFlight()).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("the next request on a refused connection is judged anew")
+    void refusedConnectionServesTheNextRequest() {
+        fill();
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.POST, PATH));
+
+        send(channel, request(HttpMethod.GET, "/proj-calm/graphql"));
+
+        assertThat((Object) channel.readInbound()).isInstanceOf(HttpRequest.class);
+    }
+
+    @Test
+    @DisplayName("when connections are scarce the refused connection is closed")
+    void refusalClosesWhenConnectionsAreScarce() {
+        fill();
+        connectionsScarce = true;
+        EmbeddedChannel channel = connection();
+        channel.freezeTime();
+
+        send(channel, request(HttpMethod.POST, PATH));
+
+        assertThat(HttpUtil.isKeepAlive(written(channel))).isFalse();
+        channel.advanceTimeBy(1, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        assertThat(channel.isOpen()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a refused request whose body is still to come is discarded, released and read past")
+    void refusedBodyIsDiscarded() {
+        fill();
+        AtomicInteger reads = new AtomicInteger();
+        EmbeddedChannel channel = new EmbeddedChannel(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void read(ChannelHandlerContext context) {
+                reads.incrementAndGet();
+                context.read();
+            }
+        }, new ProjectShareHandler(share, () -> false));
+        channel.config().setAutoRead(false);
+        HttpRequest post = request(HttpMethod.POST, PATH);
+        HttpUtil.setContentLength(post, 4);
+        DefaultHttpContent body = new DefaultHttpContent(Unpooled.copiedBuffer("body", StandardCharsets.US_ASCII));
+        int before = reads.get();
+
+        channel.writeInbound(post, body);
+
+        assertThat((Object) channel.readInbound()).isNull();
+        assertThat(body.refCnt()).isZero();
+        assertThat(reads.get()).isGreaterThan(before);
+    }
+
+    @Test
+    @DisplayName("a refused upload too large to read past closes the connection")
+    void largeRefusedBodyCloses() {
+        fill();
+        EmbeddedChannel channel = connection();
+        HttpRequest post = request(HttpMethod.POST, PATH);
+        HttpUtil.setContentLength(post, 5_000_000);
+
+        channel.writeInbound(post);
+
+        assertThat(HttpUtil.isKeepAlive(written(channel))).isFalse();
+    }
+
+    @Test
+    @DisplayName("a browser can read the refusal: a bare origin is echoed, anything else is not")
+    void originIsEchoedOnlyWhenBare() {
+        fill();
+        EmbeddedChannel channel = connection();
+        HttpRequest post = request(HttpMethod.POST, PATH);
+        post.headers().set("Origin", "https://app.example.test");
+        send(channel, post);
+        assertThat(written(channel).headers().get("Access-Control-Allow-Origin"))
+                .isEqualTo("https://app.example.test");
+
+        HttpRequest odd = request(HttpMethod.POST, PATH);
+        odd.headers().set("Origin", "https://app.example.test/path");
+        send(channel, odd);
+        assertThat(written(channel).headers().get("Access-Control-Allow-Origin")).isNull();
+    }
+
+    @Test
+    @DisplayName("WebSocket upgrades and preflights are neither counted nor refused")
+    void upgradeAndPreflightPass() {
+        fill();
+        HttpRequest upgrade = request(HttpMethod.GET, "/" + PROJECT + "/api/v1/realtime");
+        upgrade.headers().set("Upgrade", "websocket");
+        HttpRequest preflight = request(HttpMethod.OPTIONS, PATH);
+        for (HttpRequest passing : new HttpRequest[] {upgrade, preflight}) {
+            EmbeddedChannel channel = connection();
+
+            send(channel, passing);
+
+            assertThat((Object) channel.readInbound()).isSameAs(passing);
+            assertThat(share.inFlight()).isEqualTo(3);
+        }
+    }
+
+    @Test
+    @DisplayName("an Upgrade header does not take an ordinary request out of the share")
+    void upgradeHeaderOnOrdinaryRequestIsStillRefused() {
+        fill();
+        HttpRequest rest = request(HttpMethod.GET, "/" + PROJECT + "/api/v1/orders");
+        rest.headers().set("Upgrade", "websocket");
+        EmbeddedChannel channel = connection();
+
+        send(channel, rest);
+
+        assertThat(written(channel).status()).isEqualTo(HttpResponseStatus.TOO_MANY_REQUESTS);
+    }
+
+    @Test
+    @DisplayName("after the switch to a WebSocket nothing is counted or refused")
+    void switchedConnectionIsLeftAlone() {
+        EmbeddedChannel channel = connection();
+        HttpRequest upgrade = request(HttpMethod.GET, PATH);
+        upgrade.headers().set("Upgrade", "websocket");
+        send(channel, upgrade);
+        answer(channel, HttpResponseStatus.SWITCHING_PROTOCOLS);
+        fill();
+
+        channel.writeInbound("frame");
+
+        assertThat((Object) channel.readInbound()).isInstanceOf(HttpRequest.class);
+        assertThat((Object) channel.readInbound()).isInstanceOf(LastHttpContent.class);
+        assertThat((Object) channel.readInbound()).isEqualTo("frame");
+    }
+
+    @Test
+    @DisplayName("pipelined requests keep the connection counted until the last is answered, and are never refused")
+    void pipelinedRequests() {
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.GET, PATH));
+        send(channel, request(HttpMethod.GET, PATH));
+        assertThat(share.inFlight()).isOne();
+
+        answer(channel, HttpResponseStatus.OK);
+        assertThat(share.inFlight()).isOne();
+        answer(channel, HttpResponseStatus.OK);
+        assertThat(share.inFlight()).isZero();
+    }
+
+    @Test
+    @DisplayName("a request behind an unanswered preflight is counted but not refused: its answer could not go first")
+    void pipelinedBehindAnUncountedRequestIsNotRefused() {
+        fill();
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.OPTIONS, PATH));
+
+        send(channel, request(HttpMethod.POST, PATH));
+
+        assertThat((Object) channel.readOutbound()).isNull();
+        assertThat(share.inFlight()).isEqualTo(4);
+    }
+}

@@ -1,5 +1,6 @@
 package io.github.excalibase.overload;
 
+import io.github.excalibase.http.RequestThreads;
 import io.micronaut.context.annotation.Context;
 import io.micronaut.context.annotation.Factory;
 import io.micronaut.context.annotation.Requires;
@@ -51,6 +52,26 @@ public class OverloadConfig {
         return new ConnectionGate(bound.maxConnections(), bound.maxWaiting());
     }
 
+    /**
+     * One project's share of the requests served at once. Its capacity is the connection bound, or the handler pool
+     * when that is a smaller one of platform threads. An engine that serves a single project has nobody to protect,
+     * so it keeps the whole of it.
+     */
+    @Singleton
+    ProjectShare projectShare(ConnectionBound bound, RequestThreads threads,
+            @Value("${app.overload.max-project-share-percent:75}") int maxSharePercent,
+            @Value("${app.security.multi-tenant.provisioning-url:}") String provisioningUrl) {
+        int capacity = threads.pool() == null ? bound.maxConnections()
+                : Math.min(bound.maxConnections(), threads.pool().getMaximumPoolSize());
+        ProjectShare share = new ProjectShare(capacity, maxSharePercent);
+        if (provisioningUrl.isBlank()) {
+            return new ProjectShare(capacity, ProjectShare.UNLIMITED_PERCENT);
+        }
+        log.info("Project share of requests in flight: capacity={}, maxProjectSharePercent={}", capacity,
+                maxSharePercent);
+        return share;
+    }
+
     /** Puts the bound on every connection of the main port. */
     @Singleton
     @Requires(property = "app.overload.enabled", notEquals = "false")
@@ -58,13 +79,17 @@ public class OverloadConfig {
 
         private final ConnectionBoundCustomizer customizer;
 
-        BoundRegistration(ConnectionGate gate, ConnectionBound bound,
+        BoundRegistration(ConnectionGate gate, ConnectionBound bound, ProjectShare share,
                 @Value("${server.tomcat.connection-timeout:20000}") long firstRequestMillis,
                 @Value("${endpoints.all.port:-1}") int managementPort,
                 @Value("${excalibase.console.enabled:false}") String console,
                 @Value("${excalibase.admin.port:10001}") int adminPort) {
-            this.customizer = new ConnectionBoundCustomizer(gate, bound, firstRequestMillis, Set.of(managementPort),
-                    "true".equalsIgnoreCase(console) ? adminPort : -1);
+            // Refused connections are closed once they would eat into what is kept for other projects.
+            long scarceAt = share.portionOf(bound.maxConnections());
+            this.customizer = new ConnectionBoundCustomizer(gate, bound, firstRequestMillis,
+                    new ConnectionBoundCustomizer.Ports(Set.of(managementPort),
+                            "true".equalsIgnoreCase(console) ? adminPort : -1),
+                    () -> new ProjectShareHandler(share, () -> gate.open() >= scarceAt));
         }
 
         @Override
@@ -75,8 +100,8 @@ public class OverloadConfig {
     }
 
     @Singleton
-    MeterBinder connectionMetrics(ConnectionGate gate, ConnectionBound bound) {
-        return registry -> ConnectionMetrics.register(registry, gate, bound);
+    MeterBinder connectionMetrics(ConnectionGate gate, ConnectionBound bound, ProjectShare share) {
+        return registry -> ConnectionMetrics.register(registry, gate, bound, share);
     }
 
     /** The accept backlog follows the CPUs too; it only absorbs a burst, since a connection over the bound is accepted and refused. */
