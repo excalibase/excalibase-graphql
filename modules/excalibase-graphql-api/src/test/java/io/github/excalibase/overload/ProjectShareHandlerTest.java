@@ -195,20 +195,6 @@ class ProjectShareHandlerTest {
     }
 
     @Test
-    @DisplayName("a slow body pipelined behind a preflight holds no share either")
-    void pipelinedSlowBodyHoldsNoShare() {
-        EmbeddedChannel channel = connection();
-        send(channel, request(HttpMethod.OPTIONS, PATH));
-
-        channel.writeInbound(post(8), part(4));
-        assertThat(share.inFlight()).isZero();
-        answer(channel, HttpResponseStatus.OK);
-        channel.writeInbound(new DefaultLastHttpContent());
-
-        assertThat(share.inFlight()).isOne();
-    }
-
-    @Test
     @DisplayName("over the share at the end of a small body: 429, nothing reaches the server, the connection is kept")
     void smallBodyRefusedWhenComplete() {
         fill();
@@ -366,35 +352,121 @@ class ProjectShareHandlerTest {
 
         channel.writeInbound("frame");
 
-        assertThat((Object) channel.readInbound()).isInstanceOf(HttpRequest.class);
-        assertThat((Object) channel.readInbound()).isInstanceOf(LastHttpContent.class);
-        assertThat((Object) channel.readInbound()).isEqualTo("frame");
+        assertThat(passedOn(channel)).containsExactly(upgrade, LastHttpContent.EMPTY_LAST_CONTENT, "frame");
     }
 
     @Test
-    @DisplayName("pipelined requests keep the connection counted until the last is answered, and are never refused")
-    void pipelinedRequests() {
+    @DisplayName("the next request waits until the one ahead is answered, then is counted for its own project")
+    void nextRequestWaitsForTheAnswer() {
         EmbeddedChannel channel = connection();
-        send(channel, request(HttpMethod.GET, PATH));
-        send(channel, request(HttpMethod.GET, PATH));
-        assertThat(share.inFlight()).isOne();
+        HttpRequest first = request(HttpMethod.GET, PATH);
+        HttpRequest second = request(HttpMethod.GET, "/proj-calm/graphql");
+        send(channel, first);
+        send(channel, second);
+        assertThat(passedOn(channel)).hasSize(2).startsWith(first);
+        fill();
 
         answer(channel, HttpResponseStatus.OK);
-        assertThat(share.inFlight()).isOne();
+        channel.runPendingTasks();
+
+        assertThat(passedOn(channel)).hasSize(2).startsWith(second);
+        assertThat(share.inFlight()).isEqualTo(3);
         answer(channel, HttpResponseStatus.OK);
+        assertThat(share.inFlight()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("a request behind another is refused over the share like any other, after the answer owed")
+    void waitingRequestCanBeRefused() {
+        fill();
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.OPTIONS, PATH));
+        send(channel, request(HttpMethod.POST, PATH));
+        assertThat((Object) channel.readOutbound()).isNull();
+        assertThat(share.inFlight()).isEqualTo(3);
+
+        answer(channel, HttpResponseStatus.NO_CONTENT);
+        channel.runPendingTasks();
+
+        assertThat(written(channel).status()).isEqualTo(HttpResponseStatus.NO_CONTENT);
+        assertThat(written(channel).status()).isEqualTo(HttpResponseStatus.TOO_MANY_REQUESTS);
+    }
+
+    @Test
+    @DisplayName("a body deadline starts when its request is taken up, so a 408 never goes before an answer owed")
+    void noTimeoutAnswerBeforeAnAnswerOwed() {
+        EmbeddedChannel channel = connection();
+        channel.freezeTime();
+        send(channel, request(HttpMethod.GET, PATH));
+        DefaultHttpContent body = part(4);
+        channel.writeInbound(post(1000), body);
+
+        channel.advanceTimeBy(121, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        assertThat((Object) channel.readOutbound()).isNull();
+        answer(channel, HttpResponseStatus.OK);
+        channel.runPendingTasks();
+        channel.advanceTimeBy(121, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+
+        assertThat(written(channel).status()).isEqualTo(HttpResponseStatus.OK);
+        assertThat(written(channel).status()).isEqualTo(HttpResponseStatus.REQUEST_TIMEOUT);
+    }
+
+    @Test
+    @DisplayName("nothing more is read while a request waits, and a closed connection releases it")
+    void waitingStopsReadingAndIsReleased() {
+        AtomicInteger reads = new AtomicInteger();
+        EmbeddedChannel channel = new EmbeddedChannel(new ChannelOutboundHandlerAdapter() {
+            @Override
+            public void read(ChannelHandlerContext context) {
+                reads.incrementAndGet();
+                context.read();
+            }
+        }, new ProjectShareHandler(share, () -> false, 120_000));
+        channel.config().setAutoRead(false);
+        send(channel, request(HttpMethod.GET, PATH));
+        DefaultHttpContent body = part(4);
+        channel.writeInbound(post(4), body);
+        int before = reads.get();
+
+        channel.read();
+        assertThat(reads.get()).isEqualTo(before);
+        channel.close();
+
+        assertThat(body.refCnt()).isZero();
         assertThat(share.inFlight()).isZero();
     }
 
     @Test
-    @DisplayName("a request behind an unanswered preflight is counted but not refused: its answer could not go first")
-    void pipelinedBehindAnUncountedRequestIsNotRefused() {
-        fill();
+    @DisplayName("what waits behind an answer that closes the connection is not served")
+    void nothingIsServedAfterAClosingAnswer() {
         EmbeddedChannel channel = connection();
-        send(channel, request(HttpMethod.OPTIONS, PATH));
+        send(channel, request(HttpMethod.GET, PATH));
+        send(channel, request(HttpMethod.GET, PATH));
+        passedOn(channel);
+        DefaultFullHttpResponse closing = new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK);
+        HttpUtil.setKeepAlive(closing, false);
 
-        send(channel, request(HttpMethod.POST, PATH));
+        channel.writeOutbound(closing);
+        channel.runPendingTasks();
 
-        assertThat((Object) channel.readOutbound()).isNull();
-        assertThat(share.inFlight()).isEqualTo(4);
+        assertThat(passedOn(channel)).isEmpty();
+        assertThat(share.inFlight()).isZero();
+    }
+
+    @Test
+    @DisplayName("a connection that sends far more than one read behind an unanswered request is closed")
+    void tooMuchWaitingClosesTheConnection() {
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.GET, PATH));
+        channel.writeInbound(post(1_000_000));
+        DefaultHttpContent large = part(300_000);
+
+        channel.writeInbound(large);
+
+        assertThat(channel.isOpen()).isFalse();
+        assertThat(large.refCnt()).isZero();
+        assertThat(share.inFlight()).isZero();
     }
 }

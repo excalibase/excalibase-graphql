@@ -66,19 +66,6 @@ class ProjectShareTest {
     }
 
     @Test
-    @DisplayName("a request that may not be refused is still counted")
-    void acquireCountsWithoutRefusing() {
-        ProjectShare share = new ProjectShare(4, 75);
-        fill(share, BUSY);
-
-        share.acquire(BUSY);
-        share.release(BUSY);
-
-        assertThat(share.tryAcquire(BUSY)).isFalse();
-        assertThat(share.inFlight()).isEqualTo(3);
-    }
-
-    @Test
     @DisplayName("a share of 100 percent refuses nothing")
     void fullShareIsUnlimited() {
         ProjectShare share = new ProjectShare(2, 100);

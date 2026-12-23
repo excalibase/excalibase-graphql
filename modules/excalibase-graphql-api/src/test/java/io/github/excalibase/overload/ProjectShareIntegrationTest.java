@@ -10,7 +10,9 @@ import com.sun.net.httpserver.HttpServer;
 import io.github.excalibase.PermissionDocs;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
+import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -25,11 +27,14 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -131,6 +136,16 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
         provisioning.stop(0);
     }
 
+    /** What an earlier test left waiting on the locked table has given its places and its connections back. */
+    @BeforeEach
+    void nothingInFlight() {
+        ProjectShare share = server.getApplicationContext().getBean(ProjectShare.class);
+        ConnectionGate gate = server.getApplicationContext().getBean(ConnectionGate.class);
+        // a few stay open between requests: the test's own HTTP client keeps them
+        Awaitility.await().atMost(Duration.ofSeconds(60))
+                .until(() -> share.inFlight() == 0 && gate.open() <= BOUND / 16);
+    }
+
     private HttpRequest query(String project) {
         return HttpRequest.newBuilder(URI.create(server.getURL() + "/" + project + "/graphql"))
                 .timeout(Duration.ofSeconds(30))
@@ -180,25 +195,203 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
     @DisplayName("slow bodies to a project, chunked ones too, do not take its share; dropping them leaves nothing behind")
     void slowBodies_doNotUseTheShare() throws Exception {
         assertThat(ask(BUSY).body()).contains(ROWS);
-        URI engine = server.getURL().toURI();
-        List<Socket> slow = new ArrayList<>();
-        try {
+        try (Connections connections = new Connections(server.getURL().toURI())) {
             // more than the project's share of the bound, short of the bound itself
             for (int i = 0; i < BOUND * 85 / 100; i++) {
-                Socket socket = new Socket(engine.getHost(), engine.getPort());
-                slow.add(socket);
-                String framing = i % 2 == 0 ? "Content-Length: 100\r\n\r\n{\"que" : "Transfer-Encoding: chunked\r\n\r\n5\r\n{\"que\r\n";
-                socket.getOutputStream().write(("POST /" + BUSY + "/graphql HTTP/1.1\r\nHost: localhost\r\n"
-                        + "Content-Type: application/json\r\n" + framing).getBytes(StandardCharsets.US_ASCII));
+                String framing = i % 2 == 0 ? "Content-Length: 100\r\n\r\n{\"que"
+                        : "Transfer-Encoding: chunked\r\n\r\n5\r\n{\"que\r\n";
+                connections.open().send("POST /" + BUSY + "/graphql HTTP/1.1\r\nHost: localhost\r\n"
+                        + "Content-Type: application/json\r\n" + framing);
             }
             for (int i = 0; i < 10; i++) {
                 assertThat(ask(BUSY).body()).contains(ROWS);
             }
-        } finally {
-            for (Socket socket : slow) {
+        }
+        assertThat(ask(BUSY).body()).contains(ROWS);
+    }
+
+    private static final String QUERY = "{\"query\":\"{ tenantProducts { id } }\"}";
+
+    /** A request answered at once: there is no such table. */
+    private static String cheap(String project) {
+        return "GET /" + project + "/api/v1/nothing HTTP/1.1\r\nHost: localhost\r\n\r\n";
+    }
+
+    /** A request that is never counted against a share. */
+    private static String preflight(String project) {
+        return "OPTIONS /" + project + "/graphql HTTP/1.1\r\nHost: localhost\r\nOrigin: http://app.example\r\n"
+                + "Access-Control-Request-Method: POST\r\n\r\n";
+    }
+
+    private static String slow(String project) {
+        return "POST /" + project + "/graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                + "Content-Length: " + QUERY.length() + "\r\n\r\n" + QUERY;
+    }
+
+    @Test
+    @DisplayName("a request holds a place for its own project only: one ahead of it on the connection keeps none")
+    void aRequestAheadHoldsNoPlaceForItsProject() throws Exception {
+        assertThat(ask(BUSY).body()).contains(ROWS);
+        assertThat(ask(CALM).body()).contains(ROWS);
+        try (Connection lock = connect(database.getJdbcUrl()); Statement statement = lock.createStatement();
+                Connections connections = new Connections(server.getURL().toURI())) {
+            lock.setAutoCommit(false);
+            statement.execute("LOCK TABLE tenant.products IN ACCESS EXCLUSIVE MODE");
+            // all sent before any answer is read: the held requests only wait until their database gives up
+            for (Client connection : connections.openAndSend(BOUND * 80 / 100, cheap(CALM) + slow(BUSY))) {
+                connection.reply();
+            }
+
+            for (int i = 0; i < 10; i++) {
+                assertThat(ask(CALM).statusCode()).isEqualTo(200);
+            }
+            lock.rollback();
+        }
+    }
+
+    @Test
+    @DisplayName("a request behind another on its connection is held to the share like any other")
+    void aRequestBehindAnotherIsRefusedOverTheShare() throws Exception {
+        assertThat(ask(BUSY).body()).contains(ROWS);
+        assertThat(ask(CALM).body()).contains(ROWS);
+        int sent = BOUND * 90 / 100;
+        try (Connection lock = connect(database.getJdbcUrl()); Statement statement = lock.createStatement();
+                Connections connections = new Connections(server.getURL().toURI())) {
+            lock.setAutoCommit(false);
+            statement.execute("LOCK TABLE tenant.products IN ACCESS EXCLUSIVE MODE");
+            List<Client> waiting = connections.openAndSend(sent, preflight(BUSY) + slow(BUSY));
+            for (Client connection : waiting) {
+                connection.reply();
+            }
+
+            Awaitility.await().atMost(Duration.ofSeconds(20))
+                    .until(() -> waiting.stream().filter(Client::answered).count() >= sent - BOUND * 3L / 4);
+            Reply refused = waiting.stream().filter(Client::answered).findFirst().orElseThrow().reply();
+            assertThat(refused.body()).contains("PROJECT_OVER_SHARE");
+            assertThat(refused.status()).isEqualTo(429);
+            assertThat(ask(CALM).statusCode()).isEqualTo(200);
+            lock.rollback();
+        }
+    }
+
+    @Test
+    @DisplayName("requests sent together on one connection are answered in turn")
+    void requestsSentTogetherAreAnsweredInTurn() throws Exception {
+        assertThat(ask(CALM).body()).contains(ROWS);
+        try (Connections connections = new Connections(server.getURL().toURI())) {
+            Client connection = connections.open();
+
+            connection.send(slow(CALM) + cheap(BUSY) + slow(BUSY));
+
+            assertThat(connection.reply().body()).contains(ROWS);
+            assertThat(connection.reply().status()).isEqualTo(404);
+            assertThat(connection.reply().body()).contains(ROWS);
+        }
+    }
+
+    @Test
+    @DisplayName("a WebSocket upgrade sent behind a request on its connection is still switched")
+    void upgradeBehindARequest() throws Exception {
+        assertThat(ask(CALM).body()).contains(ROWS);
+        try (Connections connections = new Connections(server.getURL().toURI())) {
+            Client connection = connections.open();
+
+            connection.send(slow(CALM) + "GET /" + CALM + "/graphql HTTP/1.1\r\nHost: localhost\r\n"
+                    + "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: "
+                    + Base64.getEncoder().encodeToString(new byte[16]) + "\r\n"
+                    + "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: graphql-transport-ws\r\n\r\n");
+
+            assertThat(connection.reply().status()).isEqualTo(200);
+            assertThat(connection.reply().status()).isEqualTo(101);
+        }
+    }
+
+    private record Reply(int status, String body) {
+    }
+
+    /** One connection written byte for byte, so several requests can leave in one packet. */
+    private record Client(Socket socket, InputStream in) {
+
+        void send(String bytes) throws IOException {
+            socket.getOutputStream().write(bytes.getBytes(StandardCharsets.US_ASCII));
+        }
+
+        boolean answered() {
+            try {
+                return in.available() > 0;
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        }
+
+        Reply reply() throws IOException {
+            int status = Integer.parseInt(line().split(" ")[1]);
+            int length = 0;
+            boolean chunked = false;
+            for (String header = line(); !header.isEmpty(); header = line()) {
+                String lower = header.toLowerCase(Locale.ROOT);
+                if (lower.startsWith("content-length:")) {
+                    length = Integer.parseInt(lower.substring("content-length:".length()).strip());
+                }
+                chunked |= lower.startsWith("transfer-encoding:") && lower.contains("chunked");
+            }
+            if (!chunked) {
+                return new Reply(status, new String(in.readNBytes(length), StandardCharsets.UTF_8));
+            }
+            StringBuilder body = new StringBuilder();
+            for (int size = Integer.parseInt(line(), 16); size > 0; size = Integer.parseInt(line(), 16)) {
+                body.append(new String(in.readNBytes(size), StandardCharsets.UTF_8));
+                line();
+            }
+            line();
+            return new Reply(status, body.toString());
+        }
+
+        private String line() throws IOException {
+            StringBuilder line = new StringBuilder();
+            for (int next = in.read(); next != '\n'; next = in.read()) {
+                if (next < 0) {
+                    throw new IOException("closed before an answer");
+                }
+                if (next != '\r') {
+                    line.append((char) next);
+                }
+            }
+            return line.toString();
+        }
+    }
+
+    private static final class Connections implements AutoCloseable {
+
+        private final URI engine;
+        private final List<Socket> sockets = new ArrayList<>();
+
+        private Connections(URI engine) {
+            this.engine = engine;
+        }
+
+        Client open() throws IOException {
+            Socket socket = new Socket(engine.getHost(), engine.getPort());
+            sockets.add(socket);
+            socket.setSoTimeout(30_000);
+            return new Client(socket, new BufferedInputStream(socket.getInputStream()));
+        }
+
+        List<Client> openAndSend(int count, String bytes) throws IOException {
+            List<Client> clients = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                Client client = open();
+                client.send(bytes);
+                clients.add(client);
+            }
+            return clients;
+        }
+
+        @Override
+        public void close() throws IOException {
+            for (Socket socket : sockets) {
                 socket.close();
             }
         }
-        assertThat(ask(BUSY).body()).contains(ROWS);
     }
 }

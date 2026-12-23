@@ -25,7 +25,9 @@ import io.netty.util.ReferenceCountUtil;
 import io.netty.handler.codec.http.HttpObject;
 import io.netty.util.concurrent.ScheduledFuture;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -42,8 +44,11 @@ import java.util.regex.Pattern;
  * reaches a handler. A larger one (or one that waits for {@code 100 Continue}) is passed on as it comes, and a
  * refusal at its end withholds the last part and closes the connection, so it is not run either.
  *
- * <p>Every body has one deadline from its head to its last byte. A connection counts once while it has a request in
- * progress. WebSockets have caps of their own and are not counted.
+ * <p>One request at a time: while a request is unanswered, what follows it on the connection waits here, nothing
+ * more is read, and it is then taken as a fresh request, counted for its own project and refusable like any other.
+ *
+ * <p>Every body has one deadline from the moment its request is taken up to its last byte. WebSockets have caps of
+ * their own and are not counted.
  */
 final class ProjectShareHandler extends ChannelDuplexHandler {
 
@@ -54,6 +59,9 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
     /** A refused body up to this size is read and dropped so the connection can be used again. */
     private static final long MAX_DISCARDED_BYTES = 64L * 1024;
     private static final int MAX_HELD_BYTES = 64 * 1024;
+    // Far above what one read delivers: nothing more is read while a request waits.
+    private static final int MAX_WAITING_BYTES = 256 * 1024;
+    private static final int MAX_WAITING_PARTS = 8192;
     private static final String LATE_BODY = "{\"errors\":[{\"message\":\"The request body did not arrive in time\","
             + "\"extensions\":{\"code\":\"REQUEST_BODY_TIMEOUT\"}}]}";
     private static final Pattern WEB_SOCKET_ROUTE = Pattern.compile("/[^/]+/(graphql|api/v1/realtime)");
@@ -62,11 +70,13 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
     private final BooleanSupplier connectionsScarce;
     private final long bodyTimeoutMillis;
     private final List<HttpObject> held = new ArrayList<>();
+    /** What arrived behind an unanswered request; one read's worth at most, as nothing more is read meanwhile. */
+    private final Deque<Object> waiting = new ArrayDeque<>();
+    private int waitingBytes;
     private String counted;
     /** The project of a request whose body is still arriving: counted when it is complete. */
     private String arriving;
     private HttpRequest arrivingRequest;
-    private boolean arrivingPipelined;
     private int heldBytes;
     private boolean holding;
     private ScheduledFuture<?> bodyDeadline;
@@ -88,15 +98,69 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
     public void channelRead(ChannelHandlerContext context, Object message) {
         if (upgraded) {
             context.fireChannelRead(message);
+        } else if (!closing && (!waiting.isEmpty() || unanswered > 0 && message instanceof HttpRequest)) {
+            await(context, message);
+        } else {
+            take(context, message);
+        }
+    }
+
+    private void await(ChannelHandlerContext context, Object message) {
+        waiting.add(message);
+        if (message instanceof HttpContent content) {
+            waitingBytes += content.content().readableBytes();
+        }
+        if (waitingBytes > MAX_WAITING_BYTES || waiting.size() > MAX_WAITING_PARTS) {
+            releaseWaiting();
+            context.close();
+        }
+    }
+
+    private void take(ChannelHandlerContext context, Object message) {
+        switch (message) {
+            case HttpRequest request when !closing -> begin(context, request);
+            case HttpContent content when !closing && !discarding -> body(context, content);
+            default -> drop(message);
+        }
+    }
+
+    /** Nothing is read while a request waits its turn, whoever asks. */
+    @Override
+    public void read(ChannelHandlerContext context) {
+        if (waiting.isEmpty()) {
+            context.read();
+        }
+    }
+
+    /** The answer owed is written: what waited behind it is taken up, up to the next request. */
+    private void serveWaiting(ChannelHandlerContext context) {
+        if (waiting.isEmpty()) {
             return;
         }
-        if (message instanceof HttpRequest request && !closing) {
-            begin(context, request);
-        } else if (message instanceof HttpContent content && !closing && !discarding) {
-            body(context, content);
-        } else {
-            drop(message);
+        if (closing || upgraded || !context.channel().isActive()) {
+            releaseWaiting();
+            return;
         }
+        while (!waiting.isEmpty() && !(unanswered > 0 && waiting.peek() instanceof HttpRequest)) {
+            Object next = waiting.poll();
+            if (next instanceof HttpContent content) {
+                waitingBytes -= content.content().readableBytes();
+            }
+            take(context, next);
+        }
+        context.fireChannelReadComplete();
+        if (waiting.isEmpty()) {
+            swallowed = false;
+            if (!context.channel().config().isAutoRead()) {
+                context.read();
+            }
+        }
+    }
+
+    private void releaseWaiting() {
+        waiting.forEach(ReferenceCountUtil::release);
+        waiting.clear();
+        waitingBytes = 0;
     }
 
     private void begin(ChannelHandlerContext context, HttpRequest request) {
@@ -109,22 +173,16 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
         String path = path(request.uri());
         String project = ProjectPath.leadingSegment(path);
         if (project != null && counted == null && !passesUncounted(request, path)) {
-            // A pipelined request cannot be answered before the ones ahead of it, so it is counted, never refused.
-            boolean pipelined = unanswered > 0;
             if (hasBody) {
                 arriving = project;
                 arrivingRequest = request;
-                arrivingPipelined = pipelined;
-                holding = !pipelined && !HttpUtil.is100ContinueExpected(request)
+                holding = !HttpUtil.is100ContinueExpected(request)
                         && HttpUtil.getContentLength(request, 0L) <= MAX_HELD_BYTES;
                 if (holding) {
                     held.add(request);
                     swallowed = true;
                     return;
                 }
-            } else if (pipelined) {
-                share.acquire(project);
-                counted = project;
             } else if (share.tryAcquire(project)) {
                 counted = project;
             } else {
@@ -175,9 +233,7 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
     private void admitAtEnd(ChannelHandlerContext context, HttpContent last) {
         String project = arriving;
         arriving = null;
-        if (arrivingPipelined && !answered) {
-            share.acquire(project);
-        } else if (!answered && !share.tryAcquire(project)) {
+        if (!answered && !share.tryAcquire(project)) {
             refuse(context, arrivingRequest, false);
             drop(last);
             return;
@@ -256,7 +312,7 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
     @Override
     public void channelReadComplete(ChannelHandlerContext context) {
         context.fireChannelReadComplete();
-        if (swallowed) {
+        if (swallowed && waiting.isEmpty()) {
             swallowed = false;
             if (!context.channel().config().isAutoRead()) {
                 context.read();
@@ -336,23 +392,29 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
             return;
         }
         if (!upgraded) {
-            trackAnswer(message);
+            trackAnswer(context, message);
         }
         super.write(context, message, promise);
     }
 
-    private void trackAnswer(Object message) {
+    private void trackAnswer(ChannelHandlerContext context, Object message) {
         if (message instanceof HttpResponse response) {
             upgraded = HttpResponseStatus.SWITCHING_PROTOCOLS.equals(response.status());
             interim = !upgraded && response.status().codeClass() == HttpStatusClass.INFORMATIONAL;
-            // An answer to a request ahead in the pipeline says nothing about the one still arriving.
-            answered |= !interim && unanswered <= 1;
+            answered |= !interim;
+            if (!interim && !upgraded && !HttpUtil.isKeepAlive(response)) {
+                releaseWaiting();   // nothing more is served on a connection that was told to close
+            }
         }
         boolean finished = upgraded || (message instanceof HttpContent && message instanceof LastHttpContent && !interim);
         if (finished && unanswered > 0) {
             unanswered = upgraded ? 0 : unanswered - 1;
             if (unanswered == 0) {
                 releaseCounted();
+                if (!waiting.isEmpty()) {
+                    // after this write, so the next answer cannot get ahead of it
+                    context.executor().execute(() -> serveWaiting(context));
+                }
             }
         }
     }
@@ -368,6 +430,7 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
     public void channelInactive(ChannelHandlerContext context) throws Exception {
         cancelBodyDeadline();
         releaseHeld();
+        releaseWaiting();
         arriving = null;
         releaseCounted();
         super.channelInactive(context);
