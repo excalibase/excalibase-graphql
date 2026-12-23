@@ -30,6 +30,7 @@ class SlowBodyIntegrationTest extends EngineIntegrationTest {
                 Map.entry("app.security.insecure-dev-mode", "true"),
                 Map.entry("app.database-type", "postgres"),
                 Map.entry("server.tomcat.connection-timeout", Long.toString(READ_TIMEOUT_MILLIS)),
+                Map.entry("test.slow-endpoint", "true"),
                 Map.entry("endpoints.all.port", "-1"));
     }
 
@@ -72,6 +73,19 @@ class SlowBodyIntegrationTest extends EngineIntegrationTest {
             byte[] answer = new byte[8];
             assertThat(socket.getInputStream().readNBytes(answer, 0, 8)).isEqualTo(8);
             assertThat(new String(answer, StandardCharsets.UTF_8)).isEqualTo("HTTP/1.1");
+        }
+    }
+
+    @Test
+    @DisplayName("half a second request does not cost the first its answer, however long the first takes")
+    void unfinishedSecondRequestKeepsTheFirstAnswer() throws Exception {
+        try (Socket socket = new Socket("localhost", server.getPort())) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream().write(("GET /" + PROJECT + "/slow/long HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                    + HEAD + "{\"query\":").getBytes(StandardCharsets.UTF_8));
+            socket.getOutputStream().flush();
+            byte[] answer = socket.getInputStream().readNBytes(12);
+            assertThat(new String(answer, StandardCharsets.UTF_8)).isEqualTo("HTTP/1.1 200");
         }
     }
 

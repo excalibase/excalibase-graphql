@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Sits behind the HTTP codec. A connection is closed after serving a fixed number of requests (the last
  * answer says {@code Connection: close}) so queued clients get a turn, and one that stays idle between
  * requests gives its slot back. A request body that stops arriving closes the connection after the same
- * wait as the first request (Tomcat's connection timeout), counted from the last piece received. A WebSocket, once upgraded, is neither rotated nor timed out.
+ * wait as the first request (Tomcat's connection timeout), counted from the last piece received, and never while the
+ * answer to an earlier request is still owed. A WebSocket, once upgraded, is neither rotated nor timed out.
  */
 final class KeepAliveRotation extends ChannelDuplexHandler {
 
@@ -92,9 +93,20 @@ final class KeepAliveRotation extends ChannelDuplexHandler {
         if (message instanceof LastHttpContent) {
             return;
         }
-        bodyTimeout = context.executor().schedule(
-                () -> context.close().addListener(ChannelFutureListener.CLOSE_ON_FAILURE),
-                firstRequestMillis, TimeUnit.MILLISECONDS);
+        startBodyClock();
+    }
+
+    private void startBodyClock() {
+        bodyTimeout = context.executor().schedule(this::bodyStalled, firstRequestMillis, TimeUnit.MILLISECONDS);
+    }
+
+    private void bodyStalled() {
+        if (requests - responses > 1) {
+            // An earlier answer is still owed and closing would lose it; nothing may be read until it is written.
+            startBodyClock();
+            return;
+        }
+        context.close().addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
     }
 
     private void stopBodyClock() {

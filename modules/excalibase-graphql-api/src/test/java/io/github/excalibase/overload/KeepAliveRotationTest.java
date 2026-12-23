@@ -38,4 +38,25 @@ class KeepAliveRotationTest {
         channel.runScheduledPendingTasks();
         assertThat(channel.isOpen()).isFalse();
     }
+
+    @Test
+    @DisplayName("a second body that stalls waits for the first answer, then has the read timeout to arrive")
+    void stalledBodyBehindAnUnansweredRequest() {
+        KeepAliveRotation rotation = new KeepAliveRotation(new ConnectionBound(1, 8, 8, 100, 5_000), 20_000,
+                new AtomicInteger());
+        EmbeddedChannel channel = new EmbeddedChannel(rotation);
+        channel.freezeTime();
+        channel.writeInbound(new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/p/graphql"),
+                LastHttpContent.EMPTY_LAST_CONTENT);
+        channel.writeInbound(new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.POST, "/p/graphql"));
+
+        channel.advanceTimeBy(45, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        assertThat(channel.isOpen()).isTrue();
+
+        channel.writeOutbound(new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK));
+        channel.advanceTimeBy(21, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        assertThat(channel.isOpen()).isFalse();
+    }
 }
