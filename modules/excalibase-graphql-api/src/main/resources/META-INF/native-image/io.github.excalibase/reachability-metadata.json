@@ -672,6 +672,9 @@
         },
         {
           "name": "wsAuthRequired"
+        },
+        {
+          "name": "natsEnabled"
         }
       ]
     },
@@ -683,6 +686,9 @@
         },
         {
           "name": "wsAuthRequired"
+        },
+        {
+          "name": "natsEnabled"
         }
       ]
     },

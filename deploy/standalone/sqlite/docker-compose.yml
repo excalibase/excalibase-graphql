@@ -1,6 +1,7 @@
 # The engine on a SQLite file: no database server. One replica only (a file has one writer).
 services:
   engine:
+    stop_grace_period: 35s   # it closes live sockets over a few seconds; Docker's default of 10 s would cut them
     image: ${ENGINE_IMAGE:-excalibase/excalibase-graphql:1.9.0}
     ports:
       - "10000:10000"
