@@ -12,6 +12,7 @@ The engine limits open connections to what the CPUs it has can serve. Past the l
 | `app.overload.admission-wait-ms` (`APP_OVERLOAD_ADMISSION_WAIT_MS`) | `250` | how long a connection over the bound waits for a slot before the 503; `0` refuses at once |
 | `app.overload.keep-alive-timeout-ms` (`APP_OVERLOAD_KEEP_ALIVE_TIMEOUT_MS`) | `5000` | idle time before a connection gives its slot back |
 | `app.overload.max-project-share-percent` (`APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT`) | `75` | multi-tenant only: most of the bound one project's requests may hold; `100` = no limit |
+| `app.overload.request-body-timeout-seconds` (`APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS`) | `120` | the whole body of a request has this long to arrive, then `408` and the connection is closed; `0` = no deadline |
 
 The effective values and the CPU count are logged once at startup. `server.tomcat.max-connections` and `server.tomcat.accept-count` no longer have an effect while the bound is enabled; use the per-CPU settings.
 
@@ -19,7 +20,13 @@ The effective values and the CPU count are logged once at startup. `server.tomca
 
 On an engine that serves several projects, a busy project (or one whose database has stopped answering) would otherwise hold every slot with requests that only wait, and the others would get the 503. Each project is therefore held to a share of the requests being served at once: it may start another while it has fewer in flight than a multiple of what is still free. At the default 75, one busy project alone stops at 75% of the bound, two at about 43% each, four at about 23% each, and something is always free for a project that asks for little.
 
-A request over the share is answered `429 Too Many Requests` with `Retry-After` and `{"errors":[{"message":"This project is over its share of the server, retry shortly","extensions":{"code":"PROJECT_OVER_SHARE"}}]}`. It is answered before the project is looked up or a token is checked, and nothing of it is run, so a refused write was not applied. WebSockets keep their own caps and are not counted. The share is per engine copy; copies do not coordinate. Refusals are counted in `excalibase.requests.over.share`.
+A request over the share is answered `429 Too Many Requests` with `Retry-After` and `{"errors":[{"message":"This project is over its share of the server, retry shortly","extensions":{"code":"PROJECT_OVER_SHARE"}}]}`. A request counts only once its whole body has arrived; while a body is on its way it holds its connection's place in the global bound and nothing of the share. A refused request is answered before the project is looked up or a token is checked, and is not run, so a refused write was not applied. A refusal of a body over 64 KB, or one sent with `Expect: 100-continue`, closes the connection. WebSockets keep their own caps and are not counted. The share is per engine copy; copies do not coordinate. Refusals are counted in `excalibase.connections.over.share`.
+
+At the default 120 seconds the largest body accepted (`app.max-request-body`, 8 MB) needs about 70 KB/s (0.56 Mbit/s) from the sender; raise the deadline together with the size limit.
+
+Requests sent under a database's `db-` id and under its internal id (`app.canonical-db-ids`) are counted as two projects, so such a database can hold up to two shares.
+
+Which project is refused is logged (`project_over_share`, with the count), at most once a minute for each.
 
 A single-project engine has no share. If the handler pool is platform threads (`spring.threads.virtual.enabled=false`) and smaller than the bound, the share is of the pool.
 

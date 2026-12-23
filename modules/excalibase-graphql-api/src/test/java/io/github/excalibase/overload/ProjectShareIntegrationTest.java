@@ -13,6 +13,7 @@ import io.github.excalibase.support.EngineProperties;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -173,5 +174,31 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
             // 503: the first burst is larger than the connection bound itself, which answers for its own excess.
             assertThat(response.get().statusCode()).isIn(200, 429, 503);
         }
+    }
+
+    @Test
+    @DisplayName("slow bodies to a project, chunked ones too, do not take its share; dropping them leaves nothing behind")
+    void slowBodies_doNotUseTheShare() throws Exception {
+        assertThat(ask(BUSY).body()).contains(ROWS);
+        URI engine = server.getURL().toURI();
+        List<Socket> slow = new ArrayList<>();
+        try {
+            // more than the project's share of the bound, short of the bound itself
+            for (int i = 0; i < BOUND * 85 / 100; i++) {
+                Socket socket = new Socket(engine.getHost(), engine.getPort());
+                slow.add(socket);
+                String framing = i % 2 == 0 ? "Content-Length: 100\r\n\r\n{\"que" : "Transfer-Encoding: chunked\r\n\r\n5\r\n{\"que\r\n";
+                socket.getOutputStream().write(("POST /" + BUSY + "/graphql HTTP/1.1\r\nHost: localhost\r\n"
+                        + "Content-Type: application/json\r\n" + framing).getBytes(StandardCharsets.US_ASCII));
+            }
+            for (int i = 0; i < 10; i++) {
+                assertThat(ask(BUSY).body()).contains(ROWS);
+            }
+        } finally {
+            for (Socket socket : slow) {
+                socket.close();
+            }
+        }
+        assertThat(ask(BUSY).body()).contains(ROWS);
     }
 }

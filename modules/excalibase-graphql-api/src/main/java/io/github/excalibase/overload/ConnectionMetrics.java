@@ -25,7 +25,7 @@ final class ConnectionMetrics {
         FunctionCounter.builder("excalibase.connections.refused", gate, ConnectionGate::refused)
                 .description("Connections refused because the server was over its connection bound: a 503 answer, or a silent drop past the cap on refusals in flight")
                 .baseUnit("connections").register(registry);
-        FunctionCounter.builder("excalibase.requests.over.share", share, ProjectShare::refused)
+        FunctionCounter.builder("excalibase.connections.over.share", share, ProjectShare::refused)
                 .description("Requests refused with a 429 because their project was over its share of the server")
                 .baseUnit("requests").register(registry);
     }

@@ -1,5 +1,7 @@
 package io.github.excalibase.overload;
 
+import io.github.excalibase.http.RequestThreads;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -99,5 +101,16 @@ class ProjectShareTest {
         assertThatThrownBy(() -> new ProjectShare(10, percent))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("app.overload.max-project-share-percent");
+    }
+
+    @Test
+    @DisplayName("a single-project engine refuses nothing, however much of the bound its project holds")
+    void singleProjectEngineIsUnlimited() {
+        ProjectShare share = new OverloadConfig().projectShare(new ConnectionBound(8, 8, 8, 8, 8),
+                new RequestThreads(null, null), 75, "");
+
+        for (int i = 0; i < 100; i++) {
+            assertThat(share.tryAcquire("only")).isTrue();
+        }
     }
 }

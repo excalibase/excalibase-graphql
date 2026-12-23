@@ -105,6 +105,7 @@ app:
     wait-queue-per-cpu: ${APP_OVERLOAD_WAIT_QUEUE_PER_CPU:-1}   # connections over the bound allowed to wait at once; -1 = same as max-connections-per-cpu
     admission-wait-ms: ${APP_OVERLOAD_ADMISSION_WAIT_MS:250}   # a connection over the bound waits this long for a slot, then gets 503 + Retry-After
     max-project-share-percent: ${APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT:75}   # multi-tenant: most of the connection bound one project's requests may hold; over it 429; 100 = no limit
+    request-body-timeout-seconds: ${APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS:120}   # the whole body has this long to arrive, then 408; 0 = no deadline
   websocket:
     # Socket caps are percent of the connection bound (max-connections-per-cpu x CPUs).
     max-per-project-percent: ${APP_WEBSOCKET_MAX_PER_PROJECT_PERCENT:25}

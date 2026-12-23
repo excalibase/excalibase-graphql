@@ -8,6 +8,7 @@ import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.DefaultFullHttpResponse;
 import io.netty.handler.codec.http.DefaultHttpContent;
+import io.netty.handler.codec.http.DefaultLastHttpContent;
 import io.netty.handler.codec.http.DefaultHttpRequest;
 import io.netty.handler.codec.http.FullHttpResponse;
 import io.netty.handler.codec.http.HttpMethod;
@@ -17,6 +18,8 @@ import io.netty.handler.codec.http.HttpUtil;
 import io.netty.handler.codec.http.HttpVersion;
 import io.netty.handler.codec.http.LastHttpContent;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
@@ -31,7 +34,7 @@ class ProjectShareHandlerTest {
     private boolean connectionsScarce;
 
     private EmbeddedChannel connection() {
-        return new EmbeddedChannel(new ProjectShareHandler(share, () -> connectionsScarce));
+        return new EmbeddedChannel(new ProjectShareHandler(share, () -> connectionsScarce, 120_000));
     }
 
     private static HttpRequest request(HttpMethod method, String path) {
@@ -137,10 +140,157 @@ class ProjectShareHandlerTest {
         assertThat(channel.isOpen()).isFalse();
     }
 
+    private static HttpRequest post(int length) {
+        HttpRequest post = request(HttpMethod.POST, PATH);
+        HttpUtil.setContentLength(post, length);
+        return post;
+    }
+
+    private static HttpRequest chunked() {
+        HttpRequest post = request(HttpMethod.POST, PATH);
+        HttpUtil.setTransferEncodingChunked(post, true);
+        return post;
+    }
+
+    private static DefaultHttpContent part(int bytes) {
+        return new DefaultHttpContent(Unpooled.wrappedBuffer(new byte[bytes]));
+    }
+
+    private static List<Object> passedOn(EmbeddedChannel channel) {
+        List<Object> passed = new ArrayList<>();
+        for (Object next = channel.readInbound(); next != null; next = channel.readInbound()) {
+            passed.add(next);
+        }
+        return passed;
+    }
+
     @Test
-    @DisplayName("a refused request whose body is still to come is discarded, released and read past")
-    void refusedBodyIsDiscarded() {
+    @DisplayName("a body still arriving holds no share; the request is counted and passed on when it is complete")
+    void countedOnlyWhenTheBodyIsComplete() {
+        EmbeddedChannel channel = connection();
+        HttpRequest post = post(8);
+        DefaultHttpContent first = part(4);
+
+        channel.writeInbound(post, first);
+        assertThat(share.inFlight()).isZero();
+        assertThat(passedOn(channel)).isEmpty();
+        channel.writeInbound(new DefaultLastHttpContent());
+
+        assertThat(share.inFlight()).isOne();
+        assertThat(passedOn(channel)).hasSize(3).startsWith(post, first);
+    }
+
+    @Test
+    @DisplayName("slow bodies of one project do not use its share up")
+    void slowBodiesDoNotUseTheShare() {
+        for (int i = 0; i < 20; i++) {
+            connection().writeInbound(i % 2 == 0 ? post(8) : chunked(), part(4));
+        }
+        EmbeddedChannel normal = connection();
+
+        send(normal, request(HttpMethod.POST, PATH));
+
+        assertThat((Object) normal.readOutbound()).isNull();
+        assertThat(share.inFlight()).isOne();
+    }
+
+    @Test
+    @DisplayName("a slow body pipelined behind a preflight holds no share either")
+    void pipelinedSlowBodyHoldsNoShare() {
+        EmbeddedChannel channel = connection();
+        send(channel, request(HttpMethod.OPTIONS, PATH));
+
+        channel.writeInbound(post(8), part(4));
+        assertThat(share.inFlight()).isZero();
+        answer(channel, HttpResponseStatus.OK);
+        channel.writeInbound(new DefaultLastHttpContent());
+
+        assertThat(share.inFlight()).isOne();
+    }
+
+    @Test
+    @DisplayName("over the share at the end of a small body: 429, nothing reaches the server, the connection is kept")
+    void smallBodyRefusedWhenComplete() {
         fill();
+        EmbeddedChannel channel = connection();
+        DefaultHttpContent body = part(4);
+
+        channel.writeInbound(chunked(), body, new DefaultLastHttpContent());
+
+        FullHttpResponse refusal = written(channel);
+        assertThat(refusal.status()).isEqualTo(HttpResponseStatus.TOO_MANY_REQUESTS);
+        assertThat(HttpUtil.isKeepAlive(refusal)).isTrue();
+        assertThat(passedOn(channel)).isEmpty();
+        assertThat(body.refCnt()).isZero();
+    }
+
+    @Test
+    @DisplayName("over the share at the end of a large body: the last part is withheld and the connection closed")
+    void largeBodyRefusedWhenCompleteIsNotRun() {
+        fill();
+        EmbeddedChannel channel = connection();
+
+        channel.writeInbound(post(100_000), part(50_000), part(50_000));
+        assertThat((Object) channel.readOutbound()).isNull();
+        channel.writeInbound(new DefaultLastHttpContent());
+
+        assertThat(HttpUtil.isKeepAlive(written(channel))).isFalse();
+        assertThat(passedOn(channel)).hasSize(3).noneMatch(LastHttpContent.class::isInstance);
+        channel.writeOutbound(new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.BAD_REQUEST));
+        assertThat((Object) channel.readOutbound()).as("no second answer").isNull();
+    }
+
+    @Test
+    @DisplayName("a chunked body past what is held is passed on as it comes, and still counted at its end")
+    void longChunkedBodyIsStreamed() {
+        EmbeddedChannel channel = connection();
+
+        channel.writeInbound(chunked(), part(70_000));
+        assertThat(passedOn(channel)).hasSize(2);
+        assertThat(share.inFlight()).isZero();
+        channel.writeInbound(new DefaultLastHttpContent());
+
+        assertThat(share.inFlight()).isOne();
+    }
+
+    @Test
+    @DisplayName("a connection dropped in the middle of a body releases what was held and counts nothing")
+    void abortedBodyReleases() {
+        EmbeddedChannel channel = connection();
+        DefaultHttpContent body = part(4);
+        channel.writeInbound(post(8), body);
+
+        channel.close();
+
+        assertThat(body.refCnt()).isZero();
+        assertThat(share.inFlight()).isZero();
+    }
+
+    @Test
+    @DisplayName("a body that does not arrive whole in time is answered 408 and the connection closed")
+    void lateBodyIsRefused() {
+        EmbeddedChannel channel = connection();
+        channel.freezeTime();
+        DefaultHttpContent body = part(4);
+        channel.writeInbound(post(1000), body);
+
+        channel.advanceTimeBy(119, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        assertThat((Object) channel.readOutbound()).isNull();
+        channel.writeInbound(part(4));
+        channel.advanceTimeBy(2, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+
+        assertThat(written(channel).status()).isEqualTo(HttpResponseStatus.REQUEST_TIMEOUT);
+        assertThat(body.refCnt()).isZero();
+        channel.advanceTimeBy(1, TimeUnit.SECONDS);
+        channel.runScheduledPendingTasks();
+        assertThat(channel.isOpen()).isFalse();
+    }
+
+    @Test
+    @DisplayName("a held body asks for the rest itself: the server has not heard of the request yet")
+    void heldBodyKeepsReading() {
         AtomicInteger reads = new AtomicInteger();
         EmbeddedChannel channel = new EmbeddedChannel(new ChannelOutboundHandlerAdapter() {
             @Override
@@ -148,31 +298,13 @@ class ProjectShareHandlerTest {
                 reads.incrementAndGet();
                 context.read();
             }
-        }, new ProjectShareHandler(share, () -> false));
+        }, new ProjectShareHandler(share, () -> false, 120_000));
         channel.config().setAutoRead(false);
-        HttpRequest post = request(HttpMethod.POST, PATH);
-        HttpUtil.setContentLength(post, 4);
-        DefaultHttpContent body = new DefaultHttpContent(Unpooled.copiedBuffer("body", StandardCharsets.US_ASCII));
         int before = reads.get();
 
-        channel.writeInbound(post, body);
+        channel.writeInbound(post(8), part(4));
 
-        assertThat((Object) channel.readInbound()).isNull();
-        assertThat(body.refCnt()).isZero();
         assertThat(reads.get()).isGreaterThan(before);
-    }
-
-    @Test
-    @DisplayName("a refused upload too large to read past closes the connection")
-    void largeRefusedBodyCloses() {
-        fill();
-        EmbeddedChannel channel = connection();
-        HttpRequest post = request(HttpMethod.POST, PATH);
-        HttpUtil.setContentLength(post, 5_000_000);
-
-        channel.writeInbound(post);
-
-        assertThat(HttpUtil.isKeepAlive(written(channel))).isFalse();
     }
 
     @Test

@@ -12,6 +12,7 @@ import io.micronaut.http.server.netty.configuration.NettyHttpServerConfiguration
 import io.micrometer.core.instrument.binder.MeterBinder;
 import io.netty.channel.ChannelOption;
 import jakarta.inject.Singleton;
+import java.util.concurrent.TimeUnit;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -83,13 +84,15 @@ public class OverloadConfig {
                 @Value("${server.tomcat.connection-timeout:20000}") long firstRequestMillis,
                 @Value("${endpoints.all.port:-1}") int managementPort,
                 @Value("${excalibase.console.enabled:false}") String console,
-                @Value("${excalibase.admin.port:10001}") int adminPort) {
+                @Value("${excalibase.admin.port:10001}") int adminPort,
+                @Value("${app.overload.request-body-timeout-seconds:120}") long bodyTimeoutSeconds) {
             // Refused connections are closed once they would eat into what is kept for other projects.
             long scarceAt = share.portionOf(bound.maxConnections());
             this.customizer = new ConnectionBoundCustomizer(gate, bound, firstRequestMillis,
                     new ConnectionBoundCustomizer.Ports(Set.of(managementPort),
                             "true".equalsIgnoreCase(console) ? adminPort : -1),
-                    () -> new ProjectShareHandler(share, () -> gate.open() >= scarceAt));
+                    () -> new ProjectShareHandler(share, () -> gate.open() >= scarceAt,
+                            TimeUnit.SECONDS.toMillis(Math.max(0, bodyTimeoutSeconds))));
         }
 
         @Override
