@@ -410,12 +410,16 @@ final class ProjectShareHandler extends ChannelDuplexHandler {
         if (finished && unanswered > 0) {
             unanswered = upgraded ? 0 : unanswered - 1;
             if (unanswered == 0) {
-                releaseCounted();
-                if (!waiting.isEmpty()) {
-                    // after this write, so the next answer cannot get ahead of it
-                    context.executor().execute(() -> serveWaiting(context));
-                }
+                nothingOwed(context);
             }
+        }
+    }
+
+    private void nothingOwed(ChannelHandlerContext context) {
+        releaseCounted();
+        if (!waiting.isEmpty()) {
+            // after this write, so the next answer cannot get ahead of it
+            context.executor().execute(() -> serveWaiting(context));
         }
     }
 
