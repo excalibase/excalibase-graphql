@@ -209,11 +209,13 @@ mutation {
 
 ### Delete
 
-Delete returns the deleted row so you can update your UI without a separate fetch:
+Delete takes a `where` filter and returns every row it matched, so you can update your UI without a separate fetch.
+Rows changed by a foreign key's `ON DELETE` rule are not returned: see
+[Deleting a row other rows point to](../rest/mutations.md#deleting-a-row-other-rows-point-to).
 
 ```graphql
 mutation {
-  deleteHanaCustomer(input: { customer_id: 1 }) {
+  deleteHanaCustomer(where: { customer_id: { eq: 1 } }) {
     customer_id
     first_name
     last_name
@@ -450,7 +452,7 @@ mutation {
 
 # Delete — all PK columns required
 mutation {
-  deleteHanaOrderItems(input: { order_id: 1, product_id: 2 }) {
+  deleteHanaOrderItems(where: { order_id: { eq: 1 }, product_id: { eq: 2 } }) {
     order_id product_id
   }
 }
