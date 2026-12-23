@@ -68,7 +68,7 @@ final class Backend {
         try {
             probe.insertOne(new Document());
             return false;
-        } catch (MongoNotPrimaryException e) {
+        } catch (MongoNotPrimaryException _) {
             return true;
         }
     }
