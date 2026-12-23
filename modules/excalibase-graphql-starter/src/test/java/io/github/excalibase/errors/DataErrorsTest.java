@@ -220,4 +220,14 @@ class DataErrorsTest {
 
         assertThat(DataErrors.describe(wrapped, generic)).map(DataError::code).contains(DataError.DATABASE_WAKING);
     }
+
+    @Test
+    @DisplayName("a write on a read-only database is a 409 that says reading works, without claiming why")
+    void readOnlyTransaction() {
+        DataError error = DataErrors.describe(state("25006"), generic).orElseThrow();
+
+        assertThat(error.status()).isEqualTo(409);
+        assertThat(error.code()).isEqualTo("database_read_only");
+        assertThat(error.message()).contains("Reading works").contains("If its disk is nearly full");
+    }
 }

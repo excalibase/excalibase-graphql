@@ -57,6 +57,7 @@ public final class DataErrors {
             case "23502" -> DataError.badRequest(DataError.NOT_NULL_VIOLATION, "Value violates a not-null constraint");
             case "23P01" -> DataError.badRequest(DataError.EXCLUSION_VIOLATION,
                     "Value violates an exclusion constraint");
+            case "25006" -> DataError.databaseReadOnly();
             default -> byClass(state);
         });
     }
