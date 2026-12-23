@@ -13,6 +13,7 @@ import graphql.execution.instrumentation.ChainedInstrumentation;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
+import io.github.excalibase.errors.DataError;
 import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.UserContext;
@@ -319,6 +320,13 @@ final class MongoQueryEngine implements QueryEngine {
                 var unavailable = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())
                         .message(Outage.MESSAGE).extensions(Map.of("code", Outage.CODE)).build();
                 return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(unavailable).build());
+            }
+            if (NotWritable.is(cause)) {
+                log.warn("MongoDB takes no writes now: {}", cause.getClass().getSimpleName());
+                DataError refused = DataError.databaseNotWritable();
+                var notWritable = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())
+                        .message(refused.message()).extensions(Map.of("code", refused.code())).build();
+                return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(notWritable).build());
             }
             if (cause instanceof RequestException) {
                 message = cause.getMessage();

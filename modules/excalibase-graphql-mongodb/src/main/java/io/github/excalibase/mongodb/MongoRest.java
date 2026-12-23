@@ -1,5 +1,6 @@
 package io.github.excalibase.mongodb;
 
+import io.github.excalibase.errors.DataError;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.security.PermissionErrors;
 import io.github.excalibase.spi.DocumentRestRequest;
@@ -98,6 +99,10 @@ final class MongoRest {
         } catch (RequestException e) {
             return failure(400, BAD_REQUEST, e.getMessage());
         } catch (RuntimeException e) {
+            if (NotWritable.is(e)) {
+                log.warn("MongoDB takes no writes now: {}", e.getClass().getSimpleName());
+                return notWritable();
+            }
             if (Outage.is(e)) {
                 log.warn("MongoDB out of reach: {}", e.getClass().getSimpleName());
                 return failure(503, Outage.CODE, Outage.MESSAGE);
@@ -287,6 +292,9 @@ final class MongoRest {
         if (extensions instanceof Map<?, ?> map && Outage.CODE.equals(map.get("code"))) {
             return failure(503, Outage.CODE, Outage.MESSAGE);
         }
+        if (extensions instanceof Map<?, ?> map && DataError.DATABASE_NOT_WRITABLE.equals(map.get("code"))) {
+            return notWritable();
+        }
         if (INTERNAL_MESSAGE.equals(message)) {
             return failure(500, INTERNAL, message);
         }
@@ -298,6 +306,12 @@ final class MongoRest {
 
     private static DocumentRestResponse denied() {
         return failure(403, DENIED, "This role may not do that to this collection");
+    }
+
+    private static DocumentRestResponse notWritable() {
+        DataError refused = DataError.databaseNotWritable();
+        return new DocumentRestResponse(refused.status(), PermissionErrors.restBody(refused.code(), refused.message()),
+                refused.retryAfterSeconds().orElseThrow());
     }
 
     private static DocumentRestResponse failure(int status, String code, String message) {

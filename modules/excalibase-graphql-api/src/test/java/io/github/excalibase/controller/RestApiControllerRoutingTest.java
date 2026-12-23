@@ -82,6 +82,15 @@ class RestApiControllerRoutingTest {
     }
 
     @Test
+    void aRefusalAShortWaitMayCure_carriesRetryAfter() {
+        when(documents.handle(eq(DOCUMENT_PROJECT), any(), any())).thenReturn(new DocumentRestResponse(503, Map.of(), 5));
+
+        HttpResponse<Object> answer = list(get(DOCUMENT_PROJECT, DOCUMENT_PROJECT));
+
+        assertThat(answer.getHeaders().get("Retry-After")).isEqualTo("5");
+    }
+
+    @Test
     void theCheckedProject_isTheOneServed_evenWhenThePathSaysAnother() {
         list(get(SQL_PROJECT, DOCUMENT_PROJECT));
 

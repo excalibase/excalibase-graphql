@@ -34,6 +34,9 @@ public record DataError(int status, String code, String message, String constrai
     private static final int PAYLOAD_TOO_LARGE = 413;
     /** The database takes no writes now: a full disk, a read replica or a read-only transaction. */
     public static final String DATABASE_READ_ONLY = "database_read_only";
+    /** A write was not taken, and it is not known whether waiting helps: see {@link #databaseNotWritable()}. */
+    public static final String DATABASE_NOT_WRITABLE = "database_not_writable";
+    private static final int NOT_WRITABLE_RETRY_AFTER_SECONDS = 5;
     /** The project is paused on purpose; like {@link #PROJECT_UNAVAILABLE}, it means retry later. */
     public static final String PROJECT_PAUSED = "project_paused";
     /** The project's serverless database was asleep and is being woken; the same request succeeds once it is up. */
@@ -105,6 +108,15 @@ public record DataError(int status, String code, String message, String constrai
                 + "Reading works. If its disk is nearly full, free space or move to a bigger plan.", null, null);
     }
 
+    /**
+     * The database did not take a write and cannot say why: MongoDB's NotWritablePrimary is the answer both for a
+     * database made read-only and for one whose primary is changing. So it says what is true of both, and to retry.
+     */
+    public static DataError databaseNotWritable() {
+        return new DataError(SERVICE_UNAVAILABLE, DATABASE_NOT_WRITABLE, "The database is not accepting writes right now. "
+                + "Try again shortly. If this goes on, check whether the database's disk is nearly full.", null, null);
+    }
+
     /** The database is not there; says nothing of where it is or what the driver reported. */
     public static DataError projectUnavailable() {
         return new DataError(SERVICE_UNAVAILABLE, PROJECT_UNAVAILABLE, "Project unavailable", null, null);
@@ -122,7 +134,11 @@ public record DataError(int status, String code, String message, String constrai
 
     /** Seconds the client should wait before asking again, for the {@code Retry-After} header; empty when no wait helps. */
     public OptionalInt retryAfterSeconds() {
-        return DATABASE_WAKING.equals(code) ? OptionalInt.of(WAKING_RETRY_AFTER_SECONDS) : OptionalInt.empty();
+        return switch (code) {
+            case DATABASE_WAKING -> OptionalInt.of(WAKING_RETRY_AFTER_SECONDS);
+            case DATABASE_NOT_WRITABLE -> OptionalInt.of(NOT_WRITABLE_RETRY_AFTER_SECONDS);
+            default -> OptionalInt.empty();
+        };
     }
 
     /** A read whose rows the database could not return as one value (MySQL's max_allowed_packet). */
