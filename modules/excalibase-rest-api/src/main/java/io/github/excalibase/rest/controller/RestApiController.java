@@ -484,6 +484,9 @@ public class RestApiController {
         DocumentRestResponse answer = documents.handle(project.get(),
                 new DocumentRestRequest(method, collection, params, body, representation), getPrincipal(request));
         var response = Reply.status(answer.status());
+        if (answer.retryAfterSeconds() != null) {
+            response.header("Retry-After", Integer.toString(answer.retryAfterSeconds()));
+        }
         return Optional.of(answer.body() == null ? response : response.body(answer.body()));
     }
 
