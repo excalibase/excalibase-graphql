@@ -106,7 +106,7 @@ class PostgresErrorsTest {
     @Test
     void aServerFault_isNoClientError() {
         assertThat(dialect.describeError(server("XX000", "could not open file \"base/1/2\": No such file"))).isEmpty();
-        assertThat(dialect.describeError(server("42P01", "relation \"x\" does not exist"))).isEmpty();
+        assertThat(dialect.describeError(server("42P07", "relation \"x\" already exists"))).isEmpty();
     }
 
     @Test
@@ -168,5 +168,38 @@ class PostgresErrorsTest {
         assertThat(error.status()).isEqualTo(409);
         assertThat(error.code()).isEqualTo(DataError.DATABASE_READ_ONLY);
         assertThat(error.message()).doesNotContain("INSERT");
+    }
+
+    @Test
+    void aNameTheStatementUsesAndTheDatabaseLacks_isABadRequestInOurWords() {
+        DataError error = describe(server("42703", "column t.zzraw does not exist"));
+
+        assertThat(error).extracting(DataError::status, DataError::code, DataError::databaseCode)
+                .containsExactly(400, "unknown_column", "42703");
+        assertThat(error.restBody().toString()).doesNotContain("zzraw");
+        for (String state : new String[] {"42702", "42P01", "42883", "42725", "42846"}) {
+            assertThat(describe(server(state, "zzraw"))).as(state).satisfies(refused -> {
+                assertThat(refused.status()).isEqualTo(400);
+                assertThat(refused.databaseCode()).isEqualTo(state);
+                assertThat(refused.message()).doesNotContain("zzraw");
+            });
+        }
+    }
+
+    @Test
+    void theSameCodeRaisedInsideAFunction_isNotTheRequests() {
+        assertThat(dialect.describeError(server("42703", "column t.x does not exist",
+                "WPL/pgSQL function f() line 3 at SQL statement"))).isEmpty();
+        assertThat(dialect.describeError(server("42601", "syntax error in tsquery: \"a b\"",
+                "WPL/pgSQL function f() line 3 at SQL statement"))).isEmpty();
+    }
+
+    @Test
+    void aSyntaxOrGroupingError_isTheEnginesUnlessTheSearchTextCausedIt() {
+        assertThat(dialect.describeError(server("42601", "syntax error at or near \"FORM\""))).isEmpty();
+        assertThat(dialect.describeError(server("42803", "column must appear in the GROUP BY clause"))).isEmpty();
+        assertThat(describe(server("42601", "syntax error in tsquery: \"a b\"")))
+                .extracting(DataError::status, DataError::code, DataError::message)
+                .containsExactly(400, DataError.INVALID_VALUE, "The full-text search expression is not valid");
     }
 }

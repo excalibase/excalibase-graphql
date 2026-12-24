@@ -13,6 +13,7 @@ import io.github.excalibase.compiler.QueryRejectedException;
 import io.github.excalibase.compiler.SqlCompiler;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
+import io.github.excalibase.errors.RefusedStatements;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.config.GraphQLObservabilityInstrumentation;
 import io.github.excalibase.document.DocumentGateway;
@@ -35,6 +36,7 @@ import io.github.excalibase.service.VaultCredentialException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.excalibase.http.Reply;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.MutableHttpResponse;
 import io.micronaut.http.HttpStatus;
@@ -82,6 +84,7 @@ public class GraphqlController {
     private final boolean requestMetricsOn;
     private final ParsedQueries parsedQueries;
     private final DocumentGateway documentEngines;
+    private MeterRegistry meters;
 
     public GraphqlController(GraphqlSchemaManager schemaManager,
                              QueryExecutionService queryExecutor,
@@ -104,6 +107,11 @@ public class GraphqlController {
         this.observability = observability;
         this.requestMetricsOn = requestMetrics != null;
         this.parsedQueries = parsedQueries;
+    }
+
+    @Inject
+    public void countRefusals(MeterRegistry registry) {
+        this.meters = registry;
     }
 
     /**
@@ -245,7 +253,7 @@ public class GraphqlController {
      * malformed value, a column it may not write) carries its code too; a request the compiler rejects
      * keeps its message; anything else is the server's fault, logged here and answered 500 without detail.
      */
-    private static HttpResponse<Object> errorResponse(Exception e, SqlDialect dialect, Principal principal) {
+    private HttpResponse<Object> errorResponse(Exception e, SqlDialect dialect, Principal principal) {
         if (e instanceof PermissionsUnavailableException) {
             return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
                     PermissionErrors.graphqlError(PermissionsUnavailableException.CODE, "Permissions unavailable"))));
@@ -276,6 +284,7 @@ public class GraphqlController {
         Optional<DataError> dataError = DataErrors.describe(e, dialect);
         if (dataError.isPresent()) {
             log.info("GraphQL request refused: {}", dataError.get().code());
+            RefusedStatements.record(dataError.get(), e, meters);
             Map<String, Object> body = Map.of(ERRORS_KEY, List.of(dataError.get().graphqlError()));
             MutableHttpResponse<Object> answer = dataError.get().status() >= HttpStatus.INTERNAL_SERVER_ERROR.getCode()
                     ? Reply.status(HttpStatus.valueOf(dataError.get().status())).body(body)

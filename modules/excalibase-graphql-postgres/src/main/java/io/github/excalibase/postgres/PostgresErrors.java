@@ -19,6 +19,9 @@ final class PostgresErrors {
     private static final String MISSING_CONSTRAINT_MIDDLE = "\" for table \"";
     private static final String MISSING_CONSTRAINT_TAIL = "\" does not exist";
 
+    /** {@code to_tsquery} given text it cannot parse: the one syntax error a request's own value causes. */
+    private static final String BAD_TSQUERY_HEAD = "syntax error in tsquery";
+
     private static final String COLUMN_HEAD = "column \"";
     private static final String MISMATCHED_TYPE_MIDDLE = "\" is of type ";
 
@@ -50,8 +53,25 @@ final class PostgresErrors {
                     ? DataError.badRequest(DataError.INVALID_VALUE, message) : null;
             // A value of another type for a column. With a Where context, a function or trigger raised it.
             case "42804" -> server.getWhere() == null ? mismatchedColumn(message) : null;
+            // What a statement names, when the statement is the engine's own: with a Where context, a function or
+            // trigger of the database's raised it. Any other syntax error is the engine's fault.
+            case "42703", "42702", "42P01", "42883", "42725", "42846" -> server.getWhere() == null
+                    ? refusedName(state) : null;
+            case "42601" -> server.getWhere() == null && message.startsWith(BAD_TSQUERY_HEAD)
+                    ? DataError.invalidSearch(state) : null;
             default -> byClass(state, message, constraint, server.getColumn());
         });
+    }
+
+    private static DataError refusedName(String state) {
+        return switch (state) {
+            case "42703" -> DataError.unknownColumn(state);
+            case "42702" -> DataError.ambiguousColumn(state);
+            case "42P01" -> DataError.unknownTable(state);
+            case "42883" -> DataError.unknownFunction(state);
+            case "42725" -> DataError.ambiguousFunction(state);
+            default -> DataError.cannotConvert(state);
+        };
     }
 
     /** 42804 also covers unions and function results; only a column's value is the request's own mistake. */

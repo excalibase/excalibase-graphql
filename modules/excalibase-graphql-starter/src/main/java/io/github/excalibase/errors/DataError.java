@@ -11,7 +11,8 @@ import java.util.OptionalInt;
  * code, a message that names no SQL, file or line, and the constraint or column it is about when known.
  * The REST and GraphQL surfaces render it with {@link #restBody()} and {@link #graphqlError()}.
  */
-public record DataError(int status, String code, String message, String constraint, String column) {
+public record DataError(int status, String code, String message, String constraint, String column,
+                        String databaseCode) {
 
     public static final String UNIQUE_VIOLATION = "unique_violation";
     public static final String FOREIGN_KEY_VIOLATION = "foreign_key_violation";
@@ -64,6 +65,46 @@ public record DataError(int status, String code, String message, String constrai
     public DataError {
         Objects.requireNonNull(code, "code");
         Objects.requireNonNull(message, "message");
+    }
+
+    public DataError(int status, String code, String message, String constraint, String column) {
+        this(status, code, message, constraint, column, null);
+    }
+
+    public static DataError unknownColumn(String databaseCode) {
+        return refusedStatement("unknown_column", "A column this request uses does not exist", databaseCode);
+    }
+
+    public static DataError ambiguousColumn(String databaseCode) {
+        return refusedStatement("ambiguous_column", "A column this request uses is ambiguous", databaseCode);
+    }
+
+    public static DataError unknownTable(String databaseCode) {
+        return refusedStatement("unknown_table", "A table this request uses does not exist", databaseCode);
+    }
+
+    public static DataError unknownFunction(String databaseCode) {
+        return refusedStatement("unknown_function", "No function or operator fits the values in this request",
+                databaseCode);
+    }
+
+    public static DataError ambiguousFunction(String databaseCode) {
+        return refusedStatement("ambiguous_function", "More than one function fits the values in this request",
+                databaseCode);
+    }
+
+    public static DataError cannotConvert(String databaseCode) {
+        return refusedStatement(INVALID_VALUE, "A value in this request cannot be converted to the type it is used as",
+                databaseCode);
+    }
+
+    public static DataError invalidSearch(String databaseCode) {
+        return refusedStatement(INVALID_VALUE, "The full-text search expression is not valid", databaseCode);
+    }
+
+    /** A statement refused for what it names: a sentence of ours, and the database's code to count it by. */
+    private static DataError refusedStatement(String code, String message, String databaseCode) {
+        return new DataError(BAD_REQUEST, code, message, null, null, databaseCode);
     }
 
     public static DataError conflict(String code, String message, String constraint) {
@@ -182,7 +223,8 @@ public record DataError(int status, String code, String message, String constrai
         if (column != null || name == null) {
             return this;
         }
-        return new DataError(status, code, "Invalid value for column '" + name + "': " + message, constraint, name);
+        return new DataError(status, code, "Invalid value for column '" + name + "': " + message, constraint, name,
+                databaseCode);
     }
 
     /** REST body: {@code code}, {@code message}, the {@code error} key every REST error carries, and what it names. */
