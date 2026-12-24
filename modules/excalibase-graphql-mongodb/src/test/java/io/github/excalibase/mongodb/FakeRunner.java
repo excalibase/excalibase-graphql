@@ -18,6 +18,10 @@ final class FakeRunner implements PipelineRunner {
     long matched = 1;
     Optional<Document> removed = Optional.empty();
     boolean closed;
+    /** Thrown by every write after it is recorded, as a write whose answer never came. */
+    RuntimeException lost;
+    /** How many writes are answered before {@link #lost} starts. */
+    int answered;
 
     @Override
     public List<Document> run(String collection, List<Document> pipeline) {
@@ -28,23 +32,27 @@ final class FakeRunner implements PipelineRunner {
     @Override
     public void insertOne(String collection, Document document) {
         inserted.add(document);
+        lose();
     }
 
     @Override
     public void insertMany(String collection, List<Document> documents) {
         inserted.addAll(documents);
+        lose();
     }
 
     @Override
     public long updateOne(String collection, Document filter, Document set) {
         updateFilters.add(filter);
         updateSets.add(set);
+        lose();
         return matched;
     }
 
     @Override
     public Optional<Document> deleteOne(String collection, Document filter) {
         deleteFilters.add(filter);
+        lose();
         return removed;
     }
 
@@ -55,5 +63,11 @@ final class FakeRunner implements PipelineRunner {
     @Override
     public void close() {
         closed = true;
+    }
+
+    private void lose() {
+        if (lost != null && answered-- <= 0) {
+            throw lost;
+        }
     }
 }

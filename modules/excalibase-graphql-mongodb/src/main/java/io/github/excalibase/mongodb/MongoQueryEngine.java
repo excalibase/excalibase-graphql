@@ -10,6 +10,7 @@ import graphql.execution.DataFetcherExceptionHandler;
 import graphql.execution.DataFetcherExceptionHandlerParameters;
 import graphql.execution.DataFetcherExceptionHandlerResult;
 import graphql.execution.instrumentation.ChainedInstrumentation;
+import graphql.language.OperationDefinition;
 import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
@@ -310,6 +311,11 @@ final class MongoQueryEngine implements QueryEngine {
 
     /** A refusal of the request shows its message; anything else is logged here and shown as a generic failure. */
     private static final class SafeErrors implements DataFetcherExceptionHandler {
+        private static boolean isMutation(DataFetcherExceptionHandlerParameters parameters) {
+            return parameters.getDataFetchingEnvironment().getOperationDefinition().getOperation()
+                    == OperationDefinition.Operation.MUTATION;
+        }
+
         @Override
         public CompletableFuture<DataFetcherExceptionHandlerResult> handleException(
                 DataFetcherExceptionHandlerParameters parameters) {
@@ -318,7 +324,8 @@ final class MongoQueryEngine implements QueryEngine {
             if (Outage.is(cause)) {
                 log.warn("MongoDB out of reach: {}", cause.getClass().getSimpleName());
                 var unavailable = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())
-                        .message(Outage.MESSAGE).extensions(Map.of("code", Outage.CODE)).build();
+                        .message(Outage.message(cause, isMutation(parameters)))
+                        .extensions(Map.of("code", Outage.CODE)).build();
                 return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(unavailable).build());
             }
             if (NotWritable.is(cause)) {

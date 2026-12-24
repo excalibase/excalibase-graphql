@@ -155,7 +155,13 @@ final class MongoWrites {
         for (Document before : reached) {
             Object stored = before.get(CollectionDef.MONGO_ID);
             Cond unchanged = Cond.and(List.of(filter, Cond.of(new Document(CollectionDef.MONGO_ID, stored)), asRead(def, before)));
-            if (runner.updateOne(def.name(), unchanged.doc(), new Document(changes)) == 0) {
+            long matched;
+            try {
+                matched = runner.updateOne(def.name(), unchanged.doc(), new Document(changes));
+            } catch (RuntimeException e) {
+                throw Outage.after(ids.size(), e);
+            }
+            if (matched == 0) {
                 throw new RequestException("A document changed while it was being updated, and the documents before it were already changed: "
                         + "send the same request again, it is safe to repeat because it sets the same values");
             }
@@ -176,7 +182,11 @@ final class MongoWrites {
         List<Document> removed = new ArrayList<>();
         for (Document found : reached(def, filter, user, cap)) {
             Cond one = Cond.and(List.of(filter, user, Cond.of(new Document(CollectionDef.MONGO_ID, found.get(CollectionDef.MONGO_ID)))));
-            runner.deleteOne(def.name(), one.doc()).ifPresent(removed::add);
+            try {
+                runner.deleteOne(def.name(), one.doc()).ifPresent(removed::add);
+            } catch (RuntimeException e) {
+                throw Outage.after(removed.size(), e);
+            }
         }
         return removed;
     }

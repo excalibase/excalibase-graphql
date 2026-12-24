@@ -1,5 +1,10 @@
 package io.github.excalibase.mongodb;
 
+import com.mongodb.MongoSocketOpenException;
+import com.mongodb.MongoSocketReadException;
+import com.mongodb.MongoSocketReadTimeoutException;
+import com.mongodb.MongoSocketWriteException;
+import com.mongodb.ServerAddress;
 import io.github.excalibase.permissions.BoolExp;
 import io.github.excalibase.permissions.BoolExp.ColumnCompare;
 import io.github.excalibase.permissions.ColumnSet;
@@ -199,6 +204,89 @@ class MongoWritesTest {
 
         assertThat(runner.deleteFilters).singleElement().satisfies(filter -> assertThat(filter.toJson())
                 .contains("u1").contains(ID).contains(STATUS).contains("open"));
+    }
+
+    private static final String HIDDEN_HOST = "gw.ns-b.svc";
+    private static final String UNSURE =
+            "The change may or may not have been applied. Reload and check before doing it again.";
+
+    private static FakeRunner losing(RuntimeException failure) {
+        FakeRunner runner = new FakeRunner();
+        runner.found = List.of(stored("u1", "open"));
+        runner.lost = failure;
+        return runner;
+    }
+
+    private static List<RuntimeException> noAnswer() {
+        var address = new ServerAddress(HIDDEN_HOST, 10260);
+        return List.of(new MongoSocketReadException("Prematurely reached end of stream", address),
+                new MongoSocketReadTimeoutException("Timeout while receiving message", address, null),
+                new MongoSocketWriteException("Exception sending message", address, null));
+    }
+
+    @Test
+    void aWriteThatGotNoAnswer_saysItMayHaveBeenApplied() {
+        for (RuntimeException failure : noAnswer()) {
+            for (String mutation : List.of(CREATE, UPDATE, DELETE)) {
+                var response = engine(losing(failure), owner()).execute(mutation, Map.of(), user("u1"));
+
+                assertThat(response.toString()).as(mutation).contains(UNSURE).contains("project_unavailable")
+                        .doesNotContain(HIDDEN_HOST);
+            }
+        }
+    }
+
+    @Test
+    void aRestWriteThatGotNoAnswer_saysItMayHaveBeenApplied() {
+        var post = new DocumentRestRequest(Method.POST, ORDERS, Map.of(), Map.of(STATUS, "open"), false);
+        var delete = new DocumentRestRequest(Method.DELETE, ORDERS, Map.of(STATUS, List.of("eq.open")), null, false);
+        for (DocumentRestRequest request : List.of(post, delete)) {
+            var response = engine(losing(noAnswer().getFirst()), owner()).rest(request, user("u1"));
+
+            assertThat(response.status()).isEqualTo(503);
+            assertThat(String.valueOf(response.body())).as(request.method().name()).contains(UNSURE);
+        }
+    }
+
+    @Test
+    void aWriteThatNeverLeft_isOnlyTheProjectUnavailable() {
+        var unsent = new MongoSocketOpenException("Exception opening socket", new ServerAddress(HIDDEN_HOST, 10260));
+
+        var response = engine(losing(unsent), owner()).execute(CREATE, Map.of(), user("u1"));
+
+        assertThat(response.toString()).contains("Project unavailable").doesNotContain(UNSURE);
+    }
+
+    /** The bulk forms write one document at a time, so an outage between two leaves the earlier ones written. */
+    @Test
+    void aBulkWriteThatStoppedPartWay_saysItMayHaveBeenApplied() {
+        var patch = new DocumentRestRequest(Method.PATCH, ORDERS, Map.of(STATUS, List.of("eq.open")),
+                Map.of(STATUS, "closed"), false);
+        var delete = new DocumentRestRequest(Method.DELETE, ORDERS, Map.of(STATUS, List.of("eq.open")), null, false);
+        for (DocumentRestRequest request : List.of(patch, delete)) {
+            FakeRunner runner = losing(
+                    new MongoSocketOpenException("Exception opening socket", new ServerAddress(HIDDEN_HOST, 10260)));
+            runner.found = List.of(stored("u1", "open"), stored("u1", "open"));
+            runner.removed = Optional.of(stored("u1", "open"));
+            runner.answered = 1;
+
+            var response = engine(runner, owner()).rest(request, user("u1"));
+
+            assertThat(response.status()).as(request.method().name()).isEqualTo(503);
+            assertThat(String.valueOf(response.body())).as(request.method().name()).contains(UNSURE)
+                    .doesNotContain(HIDDEN_HOST);
+        }
+    }
+
+    @Test
+    void aBulkWriteThatStoppedBeforeTheFirst_isOnlyTheProjectUnavailable() {
+        var delete = new DocumentRestRequest(Method.DELETE, ORDERS, Map.of(STATUS, List.of("eq.open")), null, false);
+        FakeRunner runner = losing(
+                new MongoSocketOpenException("Exception opening socket", new ServerAddress(HIDDEN_HOST, 10260)));
+
+        var response = engine(runner, owner()).rest(delete, user("u1"));
+
+        assertThat(String.valueOf(response.body())).contains("Project unavailable").doesNotContain(UNSURE);
     }
 
     @Test

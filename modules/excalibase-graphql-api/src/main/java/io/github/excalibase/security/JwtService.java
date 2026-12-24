@@ -50,6 +50,9 @@ public class JwtService {
 
     private Supplier<TokenVerifier> documentVerifier = () -> null;
 
+    /** Null when there is no platform to read the revoked API keys from. */
+    private RevokedKeys revokedKeys;
+
     // Expected token issuer (iss). null = don't validate (back-compat / standalone).
     // When set, a token whose `iss` claim differs is rejected — stops tokens minted
     // by a different issuer whose key happens to be trusted.
@@ -172,6 +175,24 @@ public class JwtService {
         return this;
     }
 
+    /** Refuses the tokens of revoked API keys (EXC-1221). */
+    public JwtService revokedKeys(RevokedKeys keys) {
+        this.revokedKeys = keys;
+        return this;
+    }
+
+    /** The revoked key list this service was given, or null. */
+    public RevokedKeys revokedKeys() {
+        return revokedKeys;
+    }
+
+    /** Ends the reading of the revoked key list, if there is one. */
+    public void close() {
+        if (revokedKeys != null) {
+            revokedKeys.close();
+        }
+    }
+
     /**
      * Configures audience binding. When {@code requireAud} is true (the
      * default), {@link #verify(String, String)} rejects any token whose
@@ -206,7 +227,9 @@ public class JwtService {
     public JwtClaims verify(String token, String expectedProjectId) {
         TokenVerifier fromDocument = documentVerifier.get();
         if (fromDocument != null) {
-            return fromDocument.verify(token, expectedProjectId);
+            JwtClaims fromKeys = fromDocument.verify(token, expectedProjectId);
+            refuseRevokedKey(fromKeys);
+            return fromKeys;
         }
         if (keys == null && hmacSecret == null) {
             throw new JwtVerificationException("No JWT verifier is configured: the metadata document has no jwt section");
@@ -227,7 +250,9 @@ public class JwtService {
             validateTokenUse(claims);
             validateAudience(claims, expectedProjectId != null ? expectedProjectId : projectId);
 
-            return toJwtClaims(claims, projectId);
+            JwtClaims verified = toJwtClaims(claims, projectId);
+            refuseRevokedKey(verified);
+            return verified;
 
         } catch (JwtVerificationException e) {
             throw e;
@@ -239,6 +264,12 @@ public class JwtService {
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
+
+    private void refuseRevokedKey(JwtClaims claims) throws JwtVerificationException {
+        if (revokedKeys != null && revokedKeys.revoked(claims)) {
+            throw new JwtVerificationException("The API key of this token has been revoked");
+        }
+    }
 
     /**
      * Validates the time window ({@code exp}, {@code nbf}) and issuer binding. Every token

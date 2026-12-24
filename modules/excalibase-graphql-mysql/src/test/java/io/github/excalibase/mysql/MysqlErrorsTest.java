@@ -93,7 +93,7 @@ class MysqlErrorsTest {
 
     @Test
     void aServerFault_isNoClientError() {
-        assertThat(dialect.describeError(new SQLException("Table 'x' doesn't exist", "42S02", 1146))).isEmpty();
+        assertThat(dialect.describeError(new SQLException("Table 'x' already exists", "42S01", 1050))).isEmpty();
     }
 
     @Test
@@ -135,5 +135,32 @@ class MysqlErrorsTest {
         assertThat(dialect.describeError(new SQLException(
                 "The MySQL server is running with the --secure-file-priv option so it cannot execute this statement",
                 "HY000", 1290))).isEmpty();
+    }
+
+    @Test
+    void anUnknownColumnOrTable_isABadRequestInOurWords() {
+        assertThat(describe(new SQLException("Unknown column 'zzraw' in 'field list'", "42S22", 1054)))
+                .extracting(DataError::status, DataError::code, DataError::databaseCode, DataError::message)
+                .containsExactly(400, "unknown_column", "1054", "A column this request uses does not exist");
+        assertThat(describe(new SQLException("Table 'appdb.zzraw' doesn't exist", "42S02", 1146)))
+                .extracting(DataError::status, DataError::code, DataError::databaseCode, DataError::message)
+                .containsExactly(400, "unknown_table", "1146", "A table this request uses does not exist");
+    }
+
+    @Test
+    void theMissingNameIsReadWithoutItsDatabaseOrAlias() {
+        assertThat(describe(new SQLException("Unknown column 'c.zzraw' in 'field list'", "42S22", 1054))
+                .missingName()).isEqualTo("zzraw");
+        assertThat(describe(new SQLException("Table 'appdb.zzraw' doesn't exist", "42S02", 1146)).missingName())
+                .isEqualTo("zzraw");
+    }
+
+    @Test
+    void aParseError_isTheEnginesUnlessTheSearchTextCausedIt() {
+        assertThat(dialect.describeError(new SQLException(
+                "You have an error in your SQL syntax; check the manual", "42000", 1064))).isEmpty();
+        assertThat(describe(new SQLException("syntax error, unexpected '+'", "42000", 1064)))
+                .extracting(DataError::status, DataError::code, DataError::databaseCode)
+                .containsExactly(400, DataError.INVALID_VALUE, "1064");
     }
 }

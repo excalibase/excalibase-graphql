@@ -1,6 +1,7 @@
 package io.github.excalibase.postgres;
 
 import io.github.excalibase.errors.DataError;
+import io.github.excalibase.errors.RefusedStatements;
 import org.junit.jupiter.api.Test;
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
@@ -106,7 +107,7 @@ class PostgresErrorsTest {
     @Test
     void aServerFault_isNoClientError() {
         assertThat(dialect.describeError(server("XX000", "could not open file \"base/1/2\": No such file"))).isEmpty();
-        assertThat(dialect.describeError(server("42P01", "relation \"x\" does not exist"))).isEmpty();
+        assertThat(dialect.describeError(server("42P07", "relation \"x\" already exists"))).isEmpty();
     }
 
     @Test
@@ -168,5 +169,51 @@ class PostgresErrorsTest {
         assertThat(error.status()).isEqualTo(409);
         assertThat(error.code()).isEqualTo(DataError.DATABASE_READ_ONLY);
         assertThat(error.message()).doesNotContain("INSERT");
+    }
+
+    @Test
+    void aNameTheStatementUsesAndTheDatabaseLacks_isABadRequestInOurWords() {
+        DataError error = describe(server("42703", "column t.zzraw does not exist"));
+
+        assertThat(error).extracting(DataError::status, DataError::code, DataError::databaseCode)
+                .containsExactly(400, "unknown_column", "42703");
+        assertThat(error.restBody().toString()).doesNotContain("zzraw");
+        assertThat(RefusedStatements.CODES).containsExactlyInAnyOrder("42703", "42P01", "42601", "1054", "1146",
+                "1064");
+    }
+
+    @Test
+    void theMissingNameIsReadWithoutItsSchemaOrAlias() {
+        assertThat(describe(server("42703", "column t.zzraw does not exist")).missingName()).isEqualTo("zzraw");
+        assertThat(describe(server("42703", "column \"zz raw\" of relation \"t\" does not exist")).missingName())
+                .isEqualTo("zz raw");
+        assertThat(describe(server("42P01", "relation \"public.zzraw\" does not exist")).missingName())
+                .isEqualTo("zzraw");
+    }
+
+    @Test
+    void aMistakeOnlyTheEnginesSqlCanMake_isNoRefusalOfTheRequest() {
+        assertThat(dialect.describeError(server("42P01", "missing FROM-clause entry for table \"c\""))).isEmpty();
+        assertThat(dialect.describeError(server("42702", "column reference \"id\" is ambiguous"))).isEmpty();
+        assertThat(dialect.describeError(server("42883", "operator does not exist: integer ~ unknown"))).isEmpty();
+        assertThat(dialect.describeError(server("42725", "function f(unknown) is not unique"))).isEmpty();
+        assertThat(dialect.describeError(server("42846", "cannot cast type integer to point"))).isEmpty();
+    }
+
+    @Test
+    void theSameCodeRaisedInsideAFunction_isNotTheRequests() {
+        assertThat(dialect.describeError(server("42703", "column t.x does not exist",
+                "WPL/pgSQL function f() line 3 at SQL statement"))).isEmpty();
+        assertThat(dialect.describeError(server("42601", "syntax error in tsquery: \"a b\"",
+                "WPL/pgSQL function f() line 3 at SQL statement"))).isEmpty();
+    }
+
+    @Test
+    void aSyntaxOrGroupingError_isTheEnginesUnlessTheSearchTextCausedIt() {
+        assertThat(dialect.describeError(server("42601", "syntax error at or near \"FORM\""))).isEmpty();
+        assertThat(dialect.describeError(server("42803", "column must appear in the GROUP BY clause"))).isEmpty();
+        assertThat(describe(server("42601", "syntax error in tsquery: \"a b\"")))
+                .extracting(DataError::status, DataError::code, DataError::message)
+                .containsExactly(400, DataError.INVALID_VALUE, "The full-text search expression is not valid");
     }
 }

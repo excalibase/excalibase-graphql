@@ -105,7 +105,7 @@ final class MongoRest {
             }
             if (Outage.is(e)) {
                 log.warn("MongoDB out of reach: {}", e.getClass().getSimpleName());
-                return failure(503, Outage.CODE, Outage.MESSAGE);
+                return failure(503, Outage.CODE, Outage.message(e, request.method() != DocumentRestRequest.Method.GET));
             }
             log.error("MongoDB REST request failed", e);
             return failure(500, INTERNAL, INTERNAL_MESSAGE);
@@ -290,7 +290,8 @@ final class MongoRest {
             return failure(403, PermissionCheckException.CODE, message);
         }
         if (extensions instanceof Map<?, ?> map && Outage.CODE.equals(map.get("code"))) {
-            return failure(503, Outage.CODE, Outage.MESSAGE);
+            // one of Outage's own fixed messages
+            return failure(503, Outage.CODE, message);
         }
         if (extensions instanceof Map<?, ?> map && DataError.DATABASE_NOT_WRITABLE.equals(map.get("code"))) {
             return notWritable();

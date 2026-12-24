@@ -88,7 +88,9 @@ final class MongoConnection {
         }
         boolean direct = !Boolean.FALSE.equals(settings.get("directConnection"));
         int poolSize = poolSize(settings);
+        // The gateway does not deduplicate a resent write: a lost answer would apply it again (EXC-1263).
         builder.credential(credential(settings))
+                .retryWrites(false)
                 .applyToClusterSettings(cluster -> cluster.hosts(List.of(address))
                         .mode(direct ? ClusterConnectionMode.SINGLE : ClusterConnectionMode.MULTIPLE))
                 .applyToSslSettings(ssl -> ssl.enabled(true).invalidHostNameAllowed(false).context(context))

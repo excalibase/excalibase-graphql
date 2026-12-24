@@ -1,5 +1,14 @@
 package io.github.excalibase.config;
 
+import java.nio.charset.StandardCharsets;
+import java.net.InetSocketAddress;
+import com.sun.net.httpserver.HttpServer;
+import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
+import com.nimbusds.jose.jwk.Curve;
+import com.nimbusds.jose.jwk.JWKSet;
+import io.github.excalibase.metadata.EngineAuth;
+import io.github.excalibase.security.JwtService;
+import io.github.excalibase.security.TokenFileSource;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -104,5 +113,32 @@ class JwtSecurityConfigTest {
         assertThatThrownBy(() -> ApplicationContext.run(engine(Map.of(
                 "app.security.auth.hmac-secret", SECRET, "app.tenant-db.sslmode", "require"))).close())
                 .hasStackTraceContaining("TENANT_DB_SSLMODE");
+    }
+
+    @Test
+    void theHostedEngineHoldsTheRevokedKeyList() throws Exception {
+        byte[] jwks = new JWKSet(new ECKeyGenerator(Curve.P_256).keyID("k1").generate().toPublicJWK())
+                .toString().getBytes(StandardCharsets.UTF_8);
+        HttpServer platform = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        platform.createContext("/", exchange -> {
+            exchange.sendResponseHeaders(200, jwks.length);
+            exchange.getResponseBody().write(jwks);
+            exchange.close();
+        });
+        platform.start();
+        try {
+            String url = "http://127.0.0.1:" + platform.getAddress().getPort();
+            SecurityProperties props = new SecurityProperties(true,
+                    new SecurityProperties.Auth(url + "/jwks.json", null, null, null, null),
+                    new SecurityProperties.MultiTenant(url + "/api", "pat", null));
+            TokenFileSource token = new TokenFileSource(null, "pat");
+
+            JwtService service = new AppConfig().jwtService(props, 30, null, EngineAuth.NONE, "", "", token, null);
+
+            assertThat(service.revokedKeys()).isNotNull();
+            service.revokedKeys().close();
+        } finally {
+            platform.stop(0);
+        }
     }
 }

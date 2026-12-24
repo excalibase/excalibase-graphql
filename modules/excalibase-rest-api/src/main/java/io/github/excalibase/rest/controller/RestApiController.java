@@ -34,6 +34,7 @@ import io.github.excalibase.spi.DocumentRestRequest;
 import io.github.excalibase.spi.DocumentRestResponse;
 import io.github.excalibase.http.Accepts;
 import io.github.excalibase.http.Reply;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micronaut.context.annotation.Value;
 import io.micronaut.core.annotation.Nullable;
 import io.micronaut.http.HttpRequest;
@@ -108,6 +109,7 @@ public class RestApiController {
     private final boolean capNestedLists;
     private final boolean strictSelectNames;
     private DocumentRestGateway documents;
+    private MeterRegistry meters;
 
     public RestApiController(SchemaProvider schemaProvider, NamedParameterJdbcTemplate namedJdbc,
                              TransactionTemplate txTemplate, ObjectMapper mapper,
@@ -127,6 +129,11 @@ public class RestApiController {
     @Inject
     public void serveDocuments(@Nullable DocumentRestGateway gateway) {
         this.documents = gateway;
+    }
+
+    @Inject
+    public void countRefusals(MeterRegistry registry) {
+        this.meters = registry;
     }
 
     @Get(produces = "application/openapi+json")
@@ -597,7 +604,7 @@ public class RestApiController {
                 return handler.handle(rows);
             } catch (Exception e) {
                 status.setRollbackOnly();
-                return RestErrors.of(e, scope.dialect(), scope.filters(), "Query execution failed");
+                return RestErrors.of(e, scope.dialect(), scope.filters(), "Query execution failed", meters);
             }
         }, commitLost);
     }
@@ -691,7 +698,8 @@ public class RestApiController {
     }
 
     private HttpResponse<Object> mutationFailed(Exception e, Dml dml) {
-        return RestErrors.of(e, dml.scope().dialect(), dml.scope().filters(), "Mutation execution failed");
+        return RestErrors.of(e, dml.scope().dialect(), dml.scope().filters(), "Mutation execution failed",
+                    meters);
     }
 
     private String executeDmlQuery(RestQueryCompiler.CompiledResult compiled, boolean represent) {

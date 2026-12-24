@@ -3,6 +3,8 @@ package io.github.excalibase.rest.controller;
 import io.github.excalibase.SqlDialect;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
+import io.github.excalibase.errors.RefusedStatements;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.github.excalibase.rest.compiler.RestQueryCompiler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,14 +37,23 @@ final class RestErrors {
     /**
      * @param filters the request's filters, to name the column a malformed value was meant for
      * @param serverFault what the 500 says when the failure is the server's own
+     * @param meters counts a refused statement; null when the server has no registry
      */
     static HttpResponse<Object> of(Exception failure, SqlDialect dialect,
-                                     List<RestQueryCompiler.FilterSpec> filters, String serverFault) {
+                                     List<RestQueryCompiler.FilterSpec> filters, String serverFault,
+                                     MeterRegistry meters) {
         return DataErrors.describe(failure, dialect)
+                .filter(error -> RefusedStatements.namedByCaller(error, failure, CurrentRequest.text()))
+                .map(error -> {
+                    RefusedStatements.record(error, CurrentRequest.project(), meters);
+                    return error;
+                })
                 .map(error -> attribute(error, filters))
                 .map(RestErrors::response)
                 .orElseGet(() -> {
-                    log.error("rest_request_failed", failure);
+                    RefusedStatements.codeOnly(failure).ifPresentOrElse(
+                            code -> log.error("rest_request_failed code={}", code),
+                            () -> log.error("rest_request_failed", failure));
                     return Reply.status(HttpStatus.INTERNAL_SERVER_ERROR)
                             .body(Map.of("error", serverFault, "code", "internal_error"));
                 });

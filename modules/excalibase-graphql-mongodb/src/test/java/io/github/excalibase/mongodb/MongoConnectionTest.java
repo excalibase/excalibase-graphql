@@ -76,6 +76,14 @@ class MongoConnectionTest {
         assertThat(client.getClusterSettings().getMode()).isEqualTo(ClusterConnectionMode.MULTIPLE);
     }
 
+    /** The gateway does not deduplicate a resent write, so the driver must send it once (EXC-1263). */
+    @Test
+    void namedSettings_neverSendAWriteASecondTime() throws Exception {
+        MongoClientSettings client = MongoConnection.settings(explicit(), 5_000);
+
+        assertThat(client.getRetryWrites()).isFalse();
+    }
+
     @Test
     void aUriBesideNamedSettings_isRefused() throws Exception {
         Map<String, Object> settings = explicit();

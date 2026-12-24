@@ -35,8 +35,15 @@ final class MysqlErrors {
     private static final int SERVER_OPTION_PREVENTS_STATEMENT = 1290;
     private static final int READ_ONLY_TRANSACTION = 1792;
     private static final int READ_ONLY_MODE = 1836;
+    private static final int UNKNOWN_COLUMN = 1054;
+    private static final int PARSE_ERROR = 1064;
+    private static final int NO_SUCH_TABLE = 1146;
+    /** The full-text parser's own words; the server's SQL parser begins "You have an error in your SQL syntax". */
+    private static final String BAD_SEARCH_HEAD = "syntax error,";
     private static final String FULL_TEXT_INDEX_REQUIRED = "full_text_index_required";
 
+    private static final Pattern MISSING_COLUMN = Pattern.compile("^Unknown column '([^']+)'");
+    private static final Pattern MISSING_TABLE = Pattern.compile("^Table '([^']+)' doesn't exist");
     private static final Pattern KEY = Pattern.compile("for key '(?:[^'.]*\\.)?([^']*)'");
     private static final Pattern FOREIGN_KEY = Pattern.compile("CONSTRAINT `([^`]*)`");
     private static final Pattern QUOTED_CONSTRAINT = Pattern.compile("constraint '([^']*)'", Pattern.CASE_INSENSITIVE);
@@ -85,6 +92,12 @@ final class MysqlErrors {
             case READ_ONLY_TRANSACTION, READ_ONLY_MODE -> DataError.databaseReadOnly();
             // 1290 names whichever server option is in the way; only the read-only ones are this.
             case SERVER_OPTION_PREVENTS_STATEMENT -> message.contains("read-only") ? DataError.databaseReadOnly() : null;
+            case UNKNOWN_COLUMN -> missing(DataError.unknownColumn(Integer.toString(UNKNOWN_COLUMN)),
+                    MISSING_COLUMN, message);
+            case NO_SUCH_TABLE -> missing(DataError.unknownTable(Integer.toString(NO_SUCH_TABLE)),
+                    MISSING_TABLE, message);
+            case PARSE_ERROR -> message.startsWith(BAD_SEARCH_HEAD)
+                    ? DataError.invalidSearch(Integer.toString(PARSE_ERROR)) : null;
             default -> DataErrors.fromSqlState(failure).orElse(null);
         });
     }
@@ -93,4 +106,15 @@ final class MysqlErrors {
         Matcher matcher = pattern.matcher(message);
         return matcher.find() ? matcher.group(1) : null;
     }
+
+    /** The name without its database or alias, so it can be looked for in the request. */
+    private static DataError missing(DataError refusal, Pattern sentence, String message) {
+        Matcher found = sentence.matcher(message);
+        if (!found.find()) {
+            return null;
+        }
+        String name = found.group(1);
+        return refusal.naming(name.substring(name.lastIndexOf('.') + 1));
+    }
+
 }
