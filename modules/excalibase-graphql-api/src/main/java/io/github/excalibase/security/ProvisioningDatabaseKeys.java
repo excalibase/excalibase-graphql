@@ -15,7 +15,7 @@ import java.util.Optional;
 
 /**
  * Asks the platform which internal key a db- id names: {@code GET {base}/projects/{db-id}/info}, whose
- * {@code projectId} is the key (the platform resolves its own alias table before it routes). Only a 404 means
+ * {@code projectId} is the key (the platform resolves its own alias table before it routes). Only an unmarked 404 means
  * "no such database"; any other answer, a failed call or an unreadable body is a failure, never a miss.
  */
 public final class ProvisioningDatabaseKeys implements CachedDatabaseIds.Lookup {
@@ -57,7 +57,10 @@ public final class ProvisioningDatabaseKeys implements CachedDatabaseIds.Lookup 
 
     private Optional<String> answer(HttpResponse<String> response, String path) throws IOException {
         if (response.statusCode() == 404) {
-            return Optional.empty();
+            // A database that is down keeps its key, so it is then answered as unavailable, not as unknown.
+            return response.headers().firstValue("X-Excalibase-Project-State").isPresent()
+                    ? response.headers().firstValue("X-Excalibase-Project-Key")
+                    : Optional.empty();
         }
         if (response.statusCode() != 200) {
             throw new DatabaseIdLookupException("provisioning returned HTTP " + response.statusCode() + " for " + path, null);

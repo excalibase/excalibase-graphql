@@ -28,6 +28,11 @@ public class ProjectPausedException extends DataErrorException {
         return new ProjectPausedException(projectId, DataError.projectRestoring());
     }
 
+    /** The database is down with no promise of when it is back, as after a restore that failed and stopped. */
+    public static ProjectPausedException unavailable(String projectId) {
+        return new ProjectPausedException(projectId, DataError.projectUnavailable());
+    }
+
     private final transient String projectId;
 
     public String projectId() {
