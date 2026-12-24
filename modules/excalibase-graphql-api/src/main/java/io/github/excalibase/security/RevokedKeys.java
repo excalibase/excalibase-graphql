@@ -122,7 +122,7 @@ public class RevokedKeys implements AutoCloseable {
                 return;
             }
             readAt = clock.getAsLong();
-        } catch (InterruptedException e) {
+        } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
         } catch (IOException | RuntimeException e) {
             warn(e.getMessage());
