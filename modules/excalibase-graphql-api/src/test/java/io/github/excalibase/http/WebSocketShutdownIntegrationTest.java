@@ -52,8 +52,9 @@ class WebSocketShutdownIntegrationTest {
 
             long start = System.nanoTime();
             CompletableFuture<Void> stopping = CompletableFuture.runAsync(context::stop);
+            // One reader per socket: with fewer, a close is noticed only when its reader is free.
             List<CompletableFuture<Long>> closedAt = sockets.stream().map(socket -> CompletableFuture.supplyAsync(
-                    () -> millisToRestartClose(socket, start))).toList();
+                    () -> millisToRestartClose(socket, start), Thread::startVirtualThread)).toList();
 
             List<Long> times = closedAt.stream().map(CompletableFuture::join).sorted().toList();
             assertThat(times.getLast() - times.getFirst()).as("closes are spread").isGreaterThan(1000);
