@@ -1,6 +1,7 @@
 package io.github.excalibase.postgres;
 
 import io.github.excalibase.errors.DataError;
+import io.github.excalibase.errors.RefusedStatements;
 import org.junit.jupiter.api.Test;
 import org.postgresql.util.PSQLException;
 import org.postgresql.util.ServerErrorMessage;
@@ -177,6 +178,7 @@ class PostgresErrorsTest {
         assertThat(error).extracting(DataError::status, DataError::code, DataError::databaseCode)
                 .containsExactly(400, "unknown_column", "42703");
         assertThat(error.restBody().toString()).doesNotContain("zzraw");
+        assertThat(RefusedStatements.CODES).contains("42703", "42702", "42P01", "42883", "42725", "42846", "42601");
         for (String state : new String[] {"42702", "42P01", "42883", "42725", "42846"}) {
             assertThat(describe(server(state, "zzraw"))).as(state).satisfies(refused -> {
                 assertThat(refused.status()).isEqualTo(400);

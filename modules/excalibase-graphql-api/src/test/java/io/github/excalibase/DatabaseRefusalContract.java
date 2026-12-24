@@ -6,6 +6,7 @@ import io.github.excalibase.support.HttpAnswer;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Inject;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,15 @@ abstract class DatabaseRefusalContract extends EngineIntegrationTest {
 
     void loadSchema() {
         schemas.reloadIfSchemaChanged();
+    }
+
+    @Test
+    @DisplayName("every code is exported at 0 from the start, so a first burst is a rise the alert can see")
+    void everyCodeIsCountedFromTheStart() {
+        for (String code : List.of("42703", "42702", "42P01", "42883", "42725", "42846", "42601",
+                "1054", "1146", "1064")) {
+            assertThat(meters.find("excalibase.database.refused").tag("code", code).counter()).as(code).isNotNull();
+        }
     }
 
     @Test
