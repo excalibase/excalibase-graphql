@@ -51,6 +51,8 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
     private static final String PAUSED = "proj_paused12345";
     private static final String MISSING = "proj_missing12345";
     private static final String RESTORING = "proj_restore12345";
+    private static final String STOPPED = "proj_stopped12345";
+    private static final String APP = "https://app.customer.example";
     private static final String GARBAGE = "Bearer not.a.token";
     private static final KeyPair SIGNING = signingKey();
     private static final HttpServer provisioning = startProvisioning();
@@ -71,6 +73,19 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
                 exchange.getResponseHeaders().add("X-Excalibase-Project-State", "restoring");
                 answer(exchange, 404, "secret not found");
             });
+            server.createContext("/api/vault/secrets/projects/" + STOPPED + "/credentials/excalibase_app", exchange -> {
+                exchange.getResponseHeaders().add("X-Excalibase-Project-State", "unavailable");
+                answer(exchange, 404, "secret not found");
+            });
+            for (String down : new String[] {RESTORING, STOPPED}) {
+                server.createContext("/api/projects/" + down + "/info", exchange -> {
+                    exchange.getResponseHeaders().add("X-Excalibase-Project-State",
+                            down.equals(STOPPED) ? "unavailable" : "restoring");
+                    answer(exchange, 404, "{\"error\":\"project not found\",\"corsAllowedOrigins\":[\"" + APP + "\"]}");
+                });
+            }
+            server.createContext("/api/projects/" + MISSING + "/info",
+                    exchange -> answer(exchange, 404, "{\"error\":\"project not found\"}"));
             String jwks = jwks();
             server.createContext("/.well-known/jwks.json", exchange -> answer(exchange, 200, jwks));
             server.start();
@@ -221,6 +236,43 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
         assertThat(anonymous.body()).isEqualTo(missing.body());
         assertThat(foreign.status()).isEqualTo(404);
         assertThat(foreign.body()).isEqualTo(missing.body());
+    }
+
+    @Test
+    void aStoppedRestore_isUnavailableWithNoPromiseOfWhen() throws Exception {
+        var rest = http.get("/" + STOPPED + "/api/v1/things", "Authorization", "Bearer " + tokenOf(STOPPED));
+
+        rest.expect(status().isServiceUnavailable())
+                .expect(jsonPath("$.errors[0].extensions.code", is("project_unavailable")));
+        assertThat(rest.header("Retry-After")).isNull();
+    }
+
+    @Test
+    void aBrowserAppOnItsOwnOrigin_canReadTheAnswerOfADownProject() throws Exception {
+        for (String down : new String[] {RESTORING, STOPPED}) {
+            var preflight = http.raw("OPTIONS", "/" + down + "/api/v1/things", "Origin", APP,
+                    "Access-Control-Request-Method", "GET", "Access-Control-Request-Headers", "authorization");
+            assertThat(preflight.header("Access-Control-Allow-Origin")).as(down).isEqualTo(APP);
+
+            var rest = http.get("/" + down + "/api/v1/things", "Origin", APP, "Authorization", "Bearer " + tokenOf(down));
+
+            assertThat(rest.status()).as(down).isEqualTo(503);
+            assertThat(rest.header("Access-Control-Allow-Origin")).as(down).isEqualTo(APP);
+            // Exposed only where there is one to read: a stopped project promises no time.
+            assertThat(rest.header("Access-Control-Expose-Headers")).as(down)
+                    .isEqualTo(down.equals(RESTORING) ? "Content-Range, Location, Retry-After" : "Content-Range, Location");
+        }
+    }
+
+    @Test
+    void aForeignOrigin_orAProjectThatReadsAsGone_getsNoCorsHeader() throws Exception {
+        var foreign = http.get("/" + RESTORING + "/api/v1/things", "Origin", "https://elsewhere.example",
+                "Authorization", "Bearer " + tokenOf(RESTORING));
+        var gone = http.get("/" + MISSING + "/api/v1/things", "Origin", APP, "Authorization", "Bearer " + tokenOf(MISSING));
+
+        assertThat(foreign.header("Access-Control-Allow-Origin")).isNull();
+        assertThat(gone.status()).isEqualTo(404);
+        assertThat(gone.header("Access-Control-Allow-Origin")).isNull();
     }
 
     @Test

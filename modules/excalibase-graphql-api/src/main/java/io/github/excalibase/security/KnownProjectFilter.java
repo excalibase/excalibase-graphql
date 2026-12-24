@@ -1,5 +1,6 @@
 package io.github.excalibase.security;
 
+import io.github.excalibase.cors.CorsFilter;
 import io.github.excalibase.cors.ProjectCorsConfigurationSource;
 import io.github.excalibase.config.ws.ClientAddress;
 import io.github.excalibase.config.datasource.DatabaseWakingException;
@@ -51,12 +52,13 @@ public class KnownProjectFilter implements Ordered {
     private final int managementPort;
     private final DatabaseIds databaseIds;
     private final JwtService jwtService;
+    private final CorsFilter cors;
 
     @Inject
     public KnownProjectFilter(KnownProjects knownProjects, @Nullable RequestMetrics requestMetrics,
                               @Value("${endpoints.all.port:-1}") int managementPort, DatabaseIds databaseIds,
-                              @Nullable JwtService jwtService) {
-        this(knownProjects, requestMetrics != null, managementPort, databaseIds, jwtService);
+                              @Nullable JwtService jwtService, CorsFilter cors) {
+        this(knownProjects, requestMetrics != null, managementPort, databaseIds, jwtService, cors);
     }
 
     /**
@@ -65,6 +67,12 @@ public class KnownProjectFilter implements Ordered {
      */
     public KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort,
                               DatabaseIds databaseIds, @Nullable JwtService jwtService) {
+        this(knownProjects, markKnownProjects, managementPort, databaseIds, jwtService, null);
+    }
+
+    private KnownProjectFilter(KnownProjects knownProjects, boolean markKnownProjects, int managementPort,
+                               DatabaseIds databaseIds, @Nullable JwtService jwtService, @Nullable CorsFilter cors) {
+        this.cors = cors;
         this.knownProjects = knownProjects;
         this.markKnownProjects = markKnownProjects;
         this.managementPort = managementPort;
@@ -123,7 +131,16 @@ public class KnownProjectFilter implements Ordered {
             return readableByAskingOrigin(request,
                     FilterErrors.write(HttpStatus.TOO_MANY_REQUESTS, "Too many project lookups", "project_lookup_throttled"));
         } catch (ProjectPausedException e) {
-            return refusedProject(request, projectId, Refusal.PAUSED, e.error());
+            // A project that is shut is one a browser app has to hear about, so its allowlist applies here too.
+            HttpResponse<?> preflight = cors == null ? null : cors.filter(request);
+            if (preflight != null) {
+                return preflight;
+            }
+            HttpResponse<?> refused = refusedProject(request, projectId, Refusal.PAUSED, e.error());
+            if (cors != null) {
+                cors.filter(request, refused.toMutableResponse());
+            }
+            return refused;
         } catch (DatabaseWakingException _) {
             return refusedProject(request, projectId, Refusal.WAKING, null);
         } catch (VaultCredentialException | DatabaseIdLookupException e) {
