@@ -284,7 +284,7 @@ public class GraphqlController {
         Optional<DataError> dataError = DataErrors.describe(e, dialect);
         if (dataError.isPresent()) {
             log.info("GraphQL request refused: {}", dataError.get().code());
-            RefusedStatements.record(dataError.get(), e, meters);
+            RefusedStatements.record(dataError.get(), meters);
             Map<String, Object> body = Map.of(ERRORS_KEY, List.of(dataError.get().graphqlError()));
             MutableHttpResponse<Object> answer = dataError.get().status() >= HttpStatus.INTERNAL_SERVER_ERROR.getCode()
                     ? Reply.status(HttpStatus.valueOf(dataError.get().status())).body(body)

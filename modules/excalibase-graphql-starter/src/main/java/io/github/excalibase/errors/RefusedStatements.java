@@ -17,14 +17,16 @@ public final class RefusedStatements {
     private RefusedStatements() {
     }
 
-    /** Warns and counts {@code error} by the database's code; an error without one is not such a refusal. */
-    public static void record(DataError error, Exception failure, MeterRegistry meters) {
+    /**
+     * Warns and counts {@code error} by the database's code; an error without one is not such a refusal. Only the
+     * code is logged: the database's message can carry what the client sent.
+     */
+    public static void record(DataError error, MeterRegistry meters) {
         String databaseCode = error.databaseCode();
         if (databaseCode == null) {
             return;
         }
         log.warn("database_refused_statement code={}", databaseCode);
-        log.debug("database_refused_statement", failure);
         if (meters != null) {
             meters.counter(METRIC, "code", databaseCode).increment();
         }

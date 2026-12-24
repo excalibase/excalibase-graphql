@@ -44,7 +44,7 @@ final class RestErrors {
                                      MeterRegistry meters) {
         return DataErrors.describe(failure, dialect)
                 .map(error -> {
-                    RefusedStatements.record(error, failure, meters);
+                    RefusedStatements.record(error, meters);
                     return error;
                 })
                 .map(error -> attribute(error, filters))
