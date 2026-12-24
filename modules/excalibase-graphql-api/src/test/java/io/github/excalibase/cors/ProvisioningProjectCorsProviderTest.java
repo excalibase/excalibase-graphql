@@ -9,17 +9,25 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 /**
  * Unit tests for {@link ProvisioningProjectCorsProvider}: it reads a project's
@@ -149,16 +157,111 @@ class ProvisioningProjectCorsProviderTest {
     }
 
     @Test
-    @DisplayName("a list read before an eviction is not kept: the removed origin would live on for the whole TTL")
-    void aReadOvertakenByAnEvictionIsNotCached() {
+    @DisplayName("a list read before a change is not kept: the removed origin would live on for the whole TTL")
+    void aReadOvertakenByAChangeIsNotCached() {
         ProvisioningProjectCorsProvider p = provider(60_000);
-        whileAnswering = () -> p.evict(PROJECT);
+        whileAnswering = () -> p.markStale(PROJECT);
         p.originsFor(PROJECT);
         whileAnswering = () -> { };
 
         p.originsFor(PROJECT);
 
         assertThat(hits.get()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("after a change the list is read again, and a removed origin is gone as soon as that read works")
+    void aChangeForcesAFreshRead() {
+        ProvisioningProjectCorsProvider p = provider(60_000);
+        p.originsFor(PROJECT);
+        body = "{\"corsAllowedOrigins\":[\"" + ORIGIN_B + "\"]}";
+
+        p.markStale(PROJECT);
+
+        assertThat(p.originsFor(PROJECT)).containsExactly(ORIGIN_B);
+    }
+
+    @Test
+    @DisplayName("after a change with provisioning down, the last good list still serves")
+    void aChangeWithProvisioningDownKeepsTheLastList() {
+        ProvisioningProjectCorsProvider p = provider(60_000);
+        p.originsFor(PROJECT);
+        responseStatus = 503;
+
+        p.markStale(PROJECT);
+
+        assertThat(p.originsFor(PROJECT)).containsExactly(ORIGIN_B, ORIGIN_A);
+        assertThat(hits.get()).isEqualTo(2);
+    }
+
+    @ParameterizedTest(name = "provisioning answers {0}")
+    @ValueSource(ints = {200, 503})
+    @DisplayName("fifty requests at once after a change make one read")
+    void requestsAtOnceShareOneRead(int answer) throws Exception {
+        ProvisioningProjectCorsProvider p = provider(60_000);
+        p.originsFor(PROJECT);
+        responseStatus = answer;
+        CountDownLatch release = new CountDownLatch(1);
+        whileAnswering = () -> awaitQuietly(release);
+        p.markStale(PROJECT);
+
+        List<Thread> requests = new ArrayList<>();
+        List<List<String>> answers = new CopyOnWriteArrayList<>();
+        for (int i = 0; i < 50; i++) {
+            requests.add(Thread.ofPlatform().start(() -> answers.add(p.originsFor(PROJECT))));
+        }
+        await().atMost(Duration.ofSeconds(5)).until(() -> requests.stream()
+                .allMatch(thread -> thread.getState() != Thread.State.RUNNABLE && thread.getState() != Thread.State.NEW));
+        release.countDown();
+        for (Thread request : requests) {
+            request.join(5_000);
+        }
+
+        assertThat(answers).hasSize(50);
+        assertThat(hits.get()).isEqualTo(2);
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            latch.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("ids that do not exist leave nothing behind")
+    void unknownIdsAreNotKept() {
+        ProvisioningProjectCorsProvider p = provider(60_000);
+
+        for (int i = 0; i < 10_000; i++) {
+            String id = "made-up-" + i;
+            assertThatThrownBy(() -> p.originsFor(id)).isInstanceOf(CorsOriginsFetchException.class);
+        }
+
+        assertThat(p.heldProjects()).isZero();
+    }
+
+    @Test
+    @DisplayName("after a failed read the held list serves for five seconds, and a change ends the wait")
+    void aFailedReadIsNotRepeatedAtOnce() {
+        ProvisioningProjectCorsProvider p = provider(30_000);
+        p.originsFor(PROJECT);
+        responseStatus = 503;
+        now[0] += 30_001;
+        p.originsFor(PROJECT);
+        now[0] += 4_999;
+
+        assertThat(p.originsFor(PROJECT)).containsExactly(ORIGIN_B, ORIGIN_A);
+        assertThat(hits.get()).isEqualTo(2);
+
+        now[0] += 1;
+        p.originsFor(PROJECT);
+        assertThat(hits.get()).isEqualTo(3);
+
+        p.markStale(PROJECT);
+        p.originsFor(PROJECT);
+        assertThat(hits.get()).isEqualTo(4);
     }
 
     @Test

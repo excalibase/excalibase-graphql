@@ -148,7 +148,8 @@ class PermissionEvictionWiringTest {
 
         subscriber.evictFor(SUBJECT, "{\"kind\":\"project\",\"resource\":\"auth\"}".getBytes(StandardCharsets.UTF_8));
 
-        verify(origins).evict(PROJECT);
+        verify(origins).markStale(PROJECT);
+        verify(origins, never()).evict(PROJECT);
     }
 
     @Test

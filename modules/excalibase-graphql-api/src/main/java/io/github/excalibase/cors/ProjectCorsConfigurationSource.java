@@ -54,6 +54,13 @@ public final class ProjectCorsConfigurationSource {
         }
     }
 
+    /** Reads a changed project's origins again, keeping the held ones for when that fails. */
+    public void markStale(String projectId) {
+        if (provider != null) {
+            provider.markStale(projectId);
+        }
+    }
+
     /** Forgets the origins held for every project. */
     public void evictAll() {
         if (provider != null) {
