@@ -62,7 +62,8 @@ describe('http.server.requests series', () => {
     { method: 'POST', status: '404', uri: '/{projectId}/graphql', outcome: 'CLIENT_ERROR', exception: 'none' },
     { method: 'GET', status: '404', uri: '/**', outcome: 'CLIENT_ERROR', exception: 'none' },
     { method: 'GET', status: '101', uri: 'UNKNOWN', outcome: 'INFORMATIONAL', exception: 'none' },
-    { method: 'POST', status: '500', uri: '/{projectId}/api/v1/rpc/{function}', outcome: 'SERVER_ERROR', exception: 'InvalidFunctionNameException' },
+    { method: 'POST', status: '404', uri: '/{projectId}/api/v1/rpc/{function}', outcome: 'CLIENT_ERROR', exception: 'none' },
+    { method: 'GET', status: '500', uri: '/{projectId}/api/v1/{table}', outcome: 'SERVER_ERROR', exception: 'none' },
     { method: 'GET', status: '400', uri: '/{projectId}/api/v1/rpc/{function}', outcome: 'CLIENT_ERROR', exception: 'RequestRejectedException' },
   ];
 
@@ -71,6 +72,7 @@ describe('http.server.requests series', () => {
     await graphql(stack.app, '{ __typename }', headers);
     await request(stack.app, `/${stack.project}/api/v1/customer?limit=1`, { headers: { ...headers, ...PROFILE } });
     await request(stack.app, `/${stack.project}/api/v1/customer?customer_id=eq.bogus`, { headers: { ...headers, ...PROFILE } });
+    await request(stack.app, `/${stack.project}/api/v1/customer?first_name=cs.{A}`, { headers: { ...headers, ...PROFILE } });
     await request(stack.app, `/${stack.project}/graphql`, { method: 'POST', headers: { Authorization: 'Bearer a.b.c' }, body: { query: '{ __typename }' } });
     await request(stack.app, `/no-such-project/graphql`, { method: 'POST', headers: bearer(token({ project: 'no-such-project' })), body: { query: '{ __typename }' } });
     await request(stack.app, `/${stack.project}/api/v1/rpc/no-such;fn`, { headers });
