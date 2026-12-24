@@ -6,6 +6,7 @@
   "excalibase.connections.over.share",
   "excalibase.connections.refused",
   "excalibase.connections.waiting",
+  "excalibase.database.refused",
   "excalibase.permissions.stale.seconds",
   "graphql.request",
   "graphql.request.active",

@@ -11,6 +11,9 @@
   "disk_total_bytes": [
     "path"
   ],
+  "excalibase_database_refused_total": [
+    "code"
+  ],
   "excalibase_permissions_stale_seconds": [
     "project"
   ],

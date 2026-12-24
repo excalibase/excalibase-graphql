@@ -13,6 +13,9 @@
   ],
   "excalibase_connections_refused_connections_total": [],
   "excalibase_connections_waiting_connections": [],
+  "excalibase_database_refused_total": [
+    "code"
+  ],
   "excalibase_permissions_stale_seconds": [
     "project"
   ],

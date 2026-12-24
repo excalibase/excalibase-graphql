@@ -865,7 +865,7 @@
     }
   },
   "unencoded braces in cs": {
-    "status": 500,
+    "status": 400,
     "headers": {
       "content-type": "application/json",
       "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
@@ -875,8 +875,9 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "code": "internal_error",
-      "error": "Query execution failed"
+      "code": "unknown_function",
+      "message": "No function or operator fits the values in this request",
+      "error": "No function or operator fits the values in this request"
     }
   },
   "unencoded pipe backtick caret": {

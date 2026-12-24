@@ -63,7 +63,8 @@ describe('http.server.requests series', () => {
     { method: 'GET', status: '404', uri: '/**', outcome: 'CLIENT_ERROR', exception: 'none' },
     { method: 'GET', status: '101', uri: 'UNKNOWN', outcome: 'INFORMATIONAL', exception: 'none' },
     { method: 'POST', status: '404', uri: '/{projectId}/api/v1/rpc/{function}', outcome: 'CLIENT_ERROR', exception: 'none' },
-    { method: 'GET', status: '500', uri: '/{projectId}/api/v1/{table}', outcome: 'SERVER_ERROR', exception: 'none' },
+    // A write to a view that joins two tables: the database refuses it with a code no translator answers.
+    { method: 'POST', status: '500', uri: '/{projectId}/api/v1/{table}', outcome: 'SERVER_ERROR', exception: 'none' },
     { method: 'GET', status: '400', uri: '/{projectId}/api/v1/rpc/{function}', outcome: 'CLIENT_ERROR', exception: 'RequestRejectedException' },
   ];
 
@@ -75,6 +76,7 @@ describe('http.server.requests series', () => {
     await request(stack.app, `/${stack.project}/api/v1/customer?first_name=cs.{A}`, { headers: { ...headers, ...PROFILE } });
     await request(stack.app, `/${stack.project}/graphql`, { method: 'POST', headers: { Authorization: 'Bearer a.b.c' }, body: { query: '{ __typename }' } });
     await request(stack.app, `/no-such-project/graphql`, { method: 'POST', headers: bearer(token({ project: 'no-such-project' })), body: { query: '{ __typename }' } });
+    await request(stack.app, `/${stack.project}/api/v1/posts_with_authors`, { method: 'POST', headers: { ...headers, ...PROFILE }, body: { title: 'x' } });
     await request(stack.app, `/${stack.project}/api/v1/rpc/no-such;fn`, { headers });
     await request(stack.app, `/${stack.project}/api/v1/rpc/a.b.c`, { method: 'POST', headers: { ...headers, ...PROFILE }, body: {} });
     await request(stack.app, `/${stack.project}/nothing-here`, { headers });

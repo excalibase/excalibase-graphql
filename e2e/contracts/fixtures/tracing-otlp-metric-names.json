@@ -3,6 +3,7 @@
   "application.started.time",
   "disk.free",
   "disk.total",
+  "excalibase.database.refused",
   "excalibase.permissions.stale.seconds",
   "graphql.request",
   "graphql.request.active",
