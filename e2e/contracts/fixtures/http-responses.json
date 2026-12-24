@@ -727,7 +727,7 @@
     }
   },
   "rest rpc name that is not an identifier": {
-    "status": 500,
+    "status": 404,
     "headers": {
       "content-type": "application/json",
       "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
@@ -737,14 +737,13 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "timestamp": "<timestamp>",
-      "status": 500,
-      "error": "Internal Server Error",
-      "path": "/e2e-test/api/v1/rpc/a.b.c"
+      "code": "not_found",
+      "message": "Not found",
+      "error": "Not found"
     }
   },
   "rest rpc name with a space": {
-    "status": 500,
+    "status": 404,
     "headers": {
       "content-type": "application/json",
       "cache-control": "no-cache, no-store, max-age=0, must-revalidate",
@@ -754,10 +753,9 @@
       "vary": "Origin, Access-Control-Request-Method, Access-Control-Request-Headers"
     },
     "body": {
-      "timestamp": "<timestamp>",
-      "status": 500,
-      "error": "Internal Server Error",
-      "path": "/e2e-test/api/v1/rpc/bad%20name"
+      "code": "not_found",
+      "message": "Not found",
+      "error": "Not found"
     }
   },
   "rest rpc name with a semicolon": {

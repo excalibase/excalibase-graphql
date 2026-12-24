@@ -140,8 +140,8 @@ final class RealtimeGate {
             // The database's settings are for the operator's log, never for whoever opened the subscription.
             log.warn("realtime_refused project={} reason={}", projectId, e.getMessage());
             return Opening.refused(ChangeStreamUnavailableException.CODE);
-        } catch (ProjectPausedException _) {
-            return new Opening(null, "project_paused", true);
+        } catch (ProjectPausedException e) {
+            return new Opening(null, e.error().code(), true);
         } catch (SchemaUnavailableException e) {
             return new Opening(null, "project_unavailable", true);
         } catch (PermissionEvaluationException e) {

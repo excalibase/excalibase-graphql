@@ -20,6 +20,14 @@ public interface ProjectCorsProvider {
     default void evict(String projectId) {
     }
 
+    /**
+     * The project changed: read its list again before the next answer. The list held still serves if that read
+     * fails.
+     */
+    default void markStale(String projectId) {
+        // A provider that holds nothing has nothing to read again.
+    }
+
     /** Forgets what is held for every project. */
     default void evictAll() {
     }

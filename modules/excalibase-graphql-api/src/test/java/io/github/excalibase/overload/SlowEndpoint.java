@@ -5,6 +5,8 @@ import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** Holds a request for 200 ms and records the most requests in flight at once. */
@@ -14,6 +16,14 @@ class SlowEndpoint {
 
     static final AtomicInteger ACTIVE = new AtomicInteger();
     static final AtomicInteger PEAK = new AtomicInteger();
+
+    /** Held for longer than the short read timeout some tests set. */
+    @Get("/long")
+    @ExecuteOn(TaskExecutors.BLOCKING)
+    String slowerThanTheReadTimeout() throws InterruptedException {
+        boolean answeredEarly = new CountDownLatch(1).await(2500, TimeUnit.MILLISECONDS);
+        return answeredEarly ? "early" : "ok";
+    }
 
     @Get
     @ExecuteOn(TaskExecutors.BLOCKING)

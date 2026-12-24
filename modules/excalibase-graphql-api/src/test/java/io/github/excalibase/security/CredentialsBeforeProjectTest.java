@@ -115,6 +115,25 @@ class CredentialsBeforeProjectTest {
     }
 
     @Test
+    @DisplayName("a project being restored says so, and when to retry, only to a caller whose token is for it")
+    void restoringProject_isNamedOnlyToItsOwnCaller() {
+        KnownProjects restoring = projectId -> {
+            throw ProjectPausedException.restoring(projectId);
+        };
+        MutableHttpRequest<?> request = HttpRequest.POST("/" + PAUSED + "/graphql", "")
+                .header("Authorization", "Bearer " + tokens.tokenFor(PAUSED));
+
+        HttpResponse<?> own = new KnownProjectFilter(restoring, false, -1, DatabaseIds.off(), verifier).filter(request);
+        HttpResponse<?> bare = new KnownProjectFilter(restoring, false, -1, DatabaseIds.off(), verifier)
+                .filter(HttpRequest.POST("/" + PAUSED + "/graphql", ""));
+
+        assertThat(own.code()).isEqualTo(503);
+        assertThat(String.valueOf(own.body())).contains("\"code\":\"project_restoring\"");
+        assertThat(own.getHeaders().get("Retry-After")).isEqualTo("30");
+        assertSameAnswer(knownProjectFilter(MISSING, null), bare);
+    }
+
+    @Test
     @DisplayName("with no verifier configured nothing is checked and a missing project is the plain 404")
     void withoutAVerifier_missingProjectIs404() {
         MutableHttpRequest<?> request = HttpRequest.POST("/" + MISSING + "/graphql", "")

@@ -80,32 +80,12 @@
       "spanId",
       "tenant",
       "traceId"
-    ],
-    [
-      "@timestamp",
-      "ecs.version",
-      "error.message",
-      "error.stack_trace",
-      "error.type",
-      "log.level",
-      "log.logger",
-      "message",
-      "process.pid",
-      "process.thread.name",
-      "service.name",
-      "service.node",
-      "service.version"
     ]
   ],
   "stackTraceSample": [
     {
       "level": "ERROR",
       "type": "org.springframework.jdbc.BadSqlGrammarException",
-      "startsWithType": true
-    },
-    {
-      "level": "ERROR",
-      "type": "io.github.excalibase.rest.controller.InvalidFunctionNameException",
       "startsWithType": true
     }
   ],

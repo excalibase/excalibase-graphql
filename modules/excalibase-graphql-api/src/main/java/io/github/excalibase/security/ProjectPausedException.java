@@ -12,8 +12,20 @@ import io.github.excalibase.errors.DataErrorException;
 public class ProjectPausedException extends DataErrorException {
 
     public ProjectPausedException(String projectId) {
-        super(DataError.projectPaused());
+        this(projectId, DataError.projectPaused());
+    }
+
+    private ProjectPausedException(String projectId, DataError why) {
+        super(why);
         this.projectId = projectId;
+    }
+
+    /**
+     * The database is shut while it is restored in place: handled wherever a pause is (not cached as unknown, not
+     * named to a caller without a token of the project), with its own code and when to ask again.
+     */
+    public static ProjectPausedException restoring(String projectId) {
+        return new ProjectPausedException(projectId, DataError.projectRestoring());
     }
 
     private final transient String projectId;

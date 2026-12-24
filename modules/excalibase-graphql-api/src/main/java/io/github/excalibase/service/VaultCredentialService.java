@@ -77,6 +77,10 @@ public class VaultCredentialService {
           HttpResponse.BodyHandlers.ofString());
 
       if (resp.statusCode() == 404) {
+        // Provisioning marks the 404 of a project whose database is being restored.
+        if (resp.headers().firstValue("X-Excalibase-Project-State").filter("restoring"::equals).isPresent()) {
+          throw ProjectPausedException.restoring(projectId);
+        }
         throw new UnknownProjectException(projectId);
       }
       if (resp.statusCode() == 409) {

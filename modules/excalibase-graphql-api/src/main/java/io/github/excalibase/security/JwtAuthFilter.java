@@ -159,10 +159,9 @@ public class JwtAuthFilter implements Ordered {
                     PermissionsUnavailableException.CODE);
         } catch (UnknownProjectException _) {
             return FilterErrors.projectNotFound();
-        } catch (ProjectPausedException _) {
+        } catch (ProjectPausedException e) {
             // A pause is named only to a caller holding a token; one with none is told what an unknown project is.
-            return claims == null ? FilterErrors.projectNotFound()
-                    : FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
+            return claims == null ? FilterErrors.projectNotFound() : FilterErrors.shut(e.error());
         } catch (SurfaceNotServedException _) {
             return FilterErrors.write(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database",
                     SurfaceNotServedException.CODE);

@@ -182,6 +182,17 @@ class TenantDocumentGatewayTest {
     }
 
     @Test
+    void aProjectBeingRestored_is503Restoring_withWhenToRetry() {
+        doThrow(ProjectPausedException.restoring("proj_back")).when(databases).getDatabase(null, "proj_back");
+
+        DocumentRestResponse answer = gateway.handle("proj_back", LIST, user());
+
+        assertThat(answer.status()).isEqualTo(503);
+        assertThat(String.valueOf(answer.body())).contains("project_restoring");
+        assertThat(answer.retryAfterSeconds()).isEqualTo(30);
+    }
+
+    @Test
     void aBuildWithoutTheDocumentPlugin_isA503InFixedWords() {
         doThrow(new TenantEngineNotServedException("proj_slim", new IllegalArgumentException("no plugin for mongodb")))
                 .when(databases).getDatabase(null, "proj_slim");

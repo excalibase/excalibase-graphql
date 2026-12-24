@@ -210,9 +210,11 @@ public class GraphqlController {
             return onlyUnavailable(answer) ? projectUnavailable() : Reply.ok(answer);
         } catch (UnknownProjectException _) {
             return projectNotFound();
-        } catch (ProjectPausedException _) {
-            return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
-                    PermissionErrors.graphqlError("project_paused", "Project paused"))));
+        } catch (ProjectPausedException e) {
+            var shut = Reply.status(HttpStatus.SERVICE_UNAVAILABLE);
+            e.error().retryAfterSeconds().ifPresent(seconds -> shut.header("Retry-After", Integer.toString(seconds)));
+            return shut.body(Map.of(ERRORS_KEY, List.of(
+                    PermissionErrors.graphqlError(e.error().code(), e.error().message()))));
         } catch (VaultCredentialException | SchemaUnavailableException e) {
             log.warn("document_project_unavailable: {}", e.getMessage());
             return projectUnavailable();

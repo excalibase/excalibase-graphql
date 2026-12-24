@@ -1,5 +1,6 @@
 package io.github.excalibase.security;
 
+import io.github.excalibase.errors.DataError;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MutableHttpResponse;
@@ -22,6 +23,13 @@ public final class FilterErrors {
     /** The answer with {@code Retry-After}: when to ask again, for a refusal that a short wait cures. */
     public static HttpResponse<String> retryAfter(HttpResponse<String> refusal, int seconds) {
         return ((MutableHttpResponse<String>) refusal).header("Retry-After", Integer.toString(seconds));
+    }
+
+    /** The 503 of a database shut for a while (paused, being restored), with {@code Retry-After} when waiting helps. */
+    public static HttpResponse<String> shut(DataError why) {
+        HttpResponse<String> refusal = write(HttpStatus.SERVICE_UNAVAILABLE, why.message(), why.code());
+        why.retryAfterSeconds().ifPresent(seconds -> retryAfter(refusal, seconds));
+        return refusal;
     }
 
     /** The one answer for a project that is not there, or that the caller has no standing for. */

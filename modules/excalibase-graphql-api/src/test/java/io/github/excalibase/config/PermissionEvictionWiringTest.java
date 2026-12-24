@@ -3,6 +3,7 @@ package io.github.excalibase.config;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import io.github.excalibase.config.ws.WsRuntime;
 import io.github.excalibase.cors.ProjectCorsConfigurationSource;
+import io.github.excalibase.cors.ProjectCorsProvider;
 import io.github.excalibase.permissions.NoPermissionSource;
 import io.github.excalibase.permissions.PermissionProvider;
 import io.github.excalibase.permissions.ProvisioningPermissionProvider;
@@ -18,6 +19,7 @@ import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Set;
 import java.util.function.ObjLongConsumer;
 
@@ -131,7 +133,23 @@ class PermissionEvictionWiringTest {
 
         verify(dataSources, never()).evict(any());
         verify(dataSources, never()).evictNow(any());
-        verifyNoInteractions(unknown, cors);
+        verifyNoInteractions(unknown);
+    }
+
+    /** A removed web address is announced as kind "project", resource "auth" (EXC-1210). */
+    @Test
+    void policyChange_aProjectChangeDropsTheAllowedOriginsAtOnce() {
+        ProjectCorsProvider origins = mock(ProjectCorsProvider.class);
+        ProjectCorsConfigurationSource cors = new ProjectCorsConfigurationSource(origins,
+                ProjectCorsConfigurationSource.configFor(List.of()));
+        PolicyChangeSubscriber subscriber = new AppConfig().policyChangeSubscriber(mock(PermissionProvider.class),
+                mock(GraphqlSchemaManager.class), mock(WsRuntime.class), null, mock(UnknownProjectCache.class), cors,
+                databaseIds, false, BUS, "", "", "");
+
+        subscriber.evictFor(SUBJECT, "{\"kind\":\"project\",\"resource\":\"auth\"}".getBytes(StandardCharsets.UTF_8));
+
+        verify(origins).markStale(PROJECT);
+        verify(origins, never()).evict(PROJECT);
     }
 
     @Test

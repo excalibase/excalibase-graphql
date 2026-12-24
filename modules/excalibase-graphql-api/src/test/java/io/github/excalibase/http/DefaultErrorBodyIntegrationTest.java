@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.HttpAnswer;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,21 +59,25 @@ class DefaultErrorBodyIntegrationTest extends EngineIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"1abc", "a-b", "a.b.c", "bad%20name"})
-    @DisplayName("an rpc name that is not an identifier is an unhandled failure: a 500 with the default body")
+    @DisplayName("an rpc name that is not an identifier is no function: the same 404 as an unknown one")
     void rpcNameIsNotAnIdentifier(String name) {
-        String path = "/" + PROJECT + "/api/v1/rpc/" + name;
-
-        assertDefaultBody(http.postJson(path, "{}"), 500, "Internal Server Error", path);
-        assertDefaultBody(http.get(path), 500, "Internal Server Error", path);
+        assertRpcNotFound(name);
     }
 
     @Test
     @DisplayName("an rpc name of 64 characters is one too long to be an identifier")
     void rpcNameTooLong() {
-        String path = "/" + PROJECT + "/api/v1/rpc/" + "x".repeat(64);
+        assertRpcNotFound("x".repeat(64));
+    }
 
-        assertDefaultBody(http.postJson(path, "{}"), 500, "Internal Server Error", path);
-        assertDefaultBody(http.get(path), 500, "Internal Server Error", path);
+    private void assertRpcNotFound(String name) {
+        String path = "/" + PROJECT + "/api/v1/rpc/" + name;
+        HttpAnswer unknown = http.get("/" + PROJECT + "/api/v1/rpc/no_such_function");
+
+        for (HttpAnswer answer : List.of(http.postJson(path, "{}"), http.get(path))) {
+            assertThat(answer.status()).isEqualTo(404);
+            assertThat(answer.json()).isEqualTo(unknown.json());
+        }
     }
 
     @Test
