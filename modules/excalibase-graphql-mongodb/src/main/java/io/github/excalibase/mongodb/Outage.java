@@ -44,8 +44,22 @@ final class Outage {
         return false;
     }
 
+    /** {@code failure} as it is told after {@code written} earlier writes of the same request were made. */
+    static RuntimeException after(int written, RuntimeException failure) {
+        return written > 0 && is(failure) ? new PartlyWritten(failure) : failure;
+    }
+
+    /** An outage between two writes of one request: the earlier ones are made. */
+    private static final class PartlyWritten extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private PartlyWritten(RuntimeException cause) {
+            super(cause);
+        }
+    }
+
     private static boolean unanswered(Throwable cause) {
-        return cause instanceof MongoSocketReadException || cause instanceof MongoSocketReadTimeoutException
+        return cause instanceof PartlyWritten || cause instanceof MongoSocketReadException || cause instanceof MongoSocketReadTimeoutException
                 || cause instanceof MongoSocketWriteException;
     }
 

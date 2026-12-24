@@ -20,6 +20,8 @@ final class FakeRunner implements PipelineRunner {
     boolean closed;
     /** Thrown by every write after it is recorded, as a write whose answer never came. */
     RuntimeException lost;
+    /** How many writes are answered before {@link #lost} starts. */
+    int answered;
 
     @Override
     public List<Document> run(String collection, List<Document> pipeline) {
@@ -64,7 +66,7 @@ final class FakeRunner implements PipelineRunner {
     }
 
     private void lose() {
-        if (lost != null) {
+        if (lost != null && answered-- <= 0) {
             throw lost;
         }
     }

@@ -257,6 +257,38 @@ class MongoWritesTest {
         assertThat(response.toString()).contains("Project unavailable").doesNotContain(UNSURE);
     }
 
+    /** The bulk forms write one document at a time, so an outage between two leaves the earlier ones written. */
+    @Test
+    void aBulkWriteThatStoppedPartWay_saysItMayHaveBeenApplied() {
+        var patch = new DocumentRestRequest(Method.PATCH, ORDERS, Map.of(STATUS, List.of("eq.open")),
+                Map.of(STATUS, "closed"), false);
+        var delete = new DocumentRestRequest(Method.DELETE, ORDERS, Map.of(STATUS, List.of("eq.open")), null, false);
+        for (DocumentRestRequest request : List.of(patch, delete)) {
+            FakeRunner runner = losing(
+                    new MongoSocketOpenException("Exception opening socket", new ServerAddress(HIDDEN_HOST, 10260)));
+            runner.found = List.of(stored("u1", "open"), stored("u1", "open"));
+            runner.removed = Optional.of(stored("u1", "open"));
+            runner.answered = 1;
+
+            var response = engine(runner, owner()).rest(request, user("u1"));
+
+            assertThat(response.status()).as(request.method().name()).isEqualTo(503);
+            assertThat(String.valueOf(response.body())).as(request.method().name()).contains(UNSURE)
+                    .doesNotContain(HIDDEN_HOST);
+        }
+    }
+
+    @Test
+    void aBulkWriteThatStoppedBeforeTheFirst_isOnlyTheProjectUnavailable() {
+        var delete = new DocumentRestRequest(Method.DELETE, ORDERS, Map.of(STATUS, List.of("eq.open")), null, false);
+        FakeRunner runner = losing(
+                new MongoSocketOpenException("Exception opening socket", new ServerAddress(HIDDEN_HOST, 10260)));
+
+        var response = engine(runner, owner()).rest(delete, user("u1"));
+
+        assertThat(String.valueOf(response.body())).contains("Project unavailable").doesNotContain(UNSURE);
+    }
+
     @Test
     void theStaleReadGuardComparesEachValueWithEqSoDollarKeysAreNotOperators() {
         FakeRunner runner = new FakeRunner();
