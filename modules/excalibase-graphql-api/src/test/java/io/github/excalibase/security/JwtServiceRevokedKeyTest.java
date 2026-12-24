@@ -15,11 +15,11 @@ import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -61,9 +61,21 @@ class JwtServiceRevokedKeyTest {
     @Test
     void aRevokedKeysTokenIsRefused() throws Exception {
         String token = token(9L);
-        when(keys.revoked(eq("proj_1"), eq(9L), any())).thenReturn(true);
+        when(keys.revoked(argThat((JwtClaims claims) -> claims.keyId() == 9L))).thenReturn(true);
 
         assertThatThrownBy(() -> service.verify(token)).isInstanceOf(JwtVerificationException.class);
+    }
+
+    @Test
+    @DisplayName("a verifier the metadata document supplies is held to the list too")
+    void aDocumentVerifiedTokenIsRefused() {
+        JwtClaims claims = new JwtClaims(null, "proj_1", "acme", null, "", "anon", null, "public", 9, Map.of());
+        TokenVerifier verifier = mock(TokenVerifier.class);
+        when(verifier.verify("t", null)).thenReturn(claims);
+        when(keys.revoked(claims)).thenReturn(true);
+        JwtService fromDocument = JwtService.documentOnly().documentVerifier(() -> verifier).revokedKeys(keys);
+
+        assertThatThrownBy(() -> fromDocument.verify("t")).isInstanceOf(JwtVerificationException.class);
     }
 
     @Test

@@ -220,7 +220,9 @@ public class JwtService {
     public JwtClaims verify(String token, String expectedProjectId) {
         TokenVerifier fromDocument = documentVerifier.get();
         if (fromDocument != null) {
-            return fromDocument.verify(token, expectedProjectId);
+            JwtClaims fromKeys = fromDocument.verify(token, expectedProjectId);
+            refuseRevokedKey(fromKeys);
+            return fromKeys;
         }
         if (keys == null && hmacSecret == null) {
             throw new JwtVerificationException("No JWT verifier is configured: the metadata document has no jwt section");
@@ -242,7 +244,7 @@ public class JwtService {
             validateAudience(claims, expectedProjectId != null ? expectedProjectId : projectId);
 
             JwtClaims verified = toJwtClaims(claims, projectId);
-            refuseRevokedKey(verified, claims.getIssueTime());
+            refuseRevokedKey(verified);
             return verified;
 
         } catch (JwtVerificationException e) {
@@ -256,9 +258,8 @@ public class JwtService {
     // Private helpers
     // -------------------------------------------------------------------------
 
-    private void refuseRevokedKey(JwtClaims claims, Date issuedAt) throws JwtVerificationException {
-        if (revokedKeys != null && revokedKeys.revoked(claims.projectId(), claims.keyId(),
-                issuedAt == null ? null : issuedAt.toInstant())) {
+    private void refuseRevokedKey(JwtClaims claims) throws JwtVerificationException {
+        if (revokedKeys != null && revokedKeys.revoked(claims)) {
             throw new JwtVerificationException("The API key of this token has been revoked");
         }
     }
