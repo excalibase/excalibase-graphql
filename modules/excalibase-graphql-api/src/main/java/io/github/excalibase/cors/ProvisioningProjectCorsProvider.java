@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 
 /**
@@ -45,6 +46,8 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
     private final LongSupplier clock;
     private final ObjectMapper mapper = new ObjectMapper();
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
+    /** Counts evictions, so a list read before one is not cached after it. */
+    private final AtomicLong evictions = new AtomicLong();
 
     private record Cached(List<String> origins, long fetchedAt) {}
 
@@ -75,9 +78,11 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
         if (current != null && nowMs - current.fetchedAt() < ttlMillis) {
             return current.origins();
         }
+        long evictionsBefore = evictions.get();
         try {
             List<String> fresh = fetch(projectId);
-            cache.put(projectId, new Cached(fresh, nowMs));
+            cache.compute(projectId, (id, held) ->
+                    evictions.get() == evictionsBefore ? new Cached(fresh, nowMs) : held);
             return fresh;
         } catch (CorsOriginsFetchException e) {
             if (current != null) {
@@ -93,11 +98,13 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
      */
     @Override
     public void evict(String projectId) {
+        evictions.incrementAndGet();
         cache.remove(projectId);
     }
 
     @Override
     public void evictAll() {
+        evictions.incrementAndGet();
         cache.clear();
     }
 

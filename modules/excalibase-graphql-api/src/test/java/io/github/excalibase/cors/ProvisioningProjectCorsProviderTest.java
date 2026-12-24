@@ -54,6 +54,7 @@ class ProvisioningProjectCorsProviderTest {
     private volatile String body = INFO_BODY;
     private volatile String authHeaderSeen;
     private final long[] now = {1_000L};
+    private volatile Runnable whileAnswering = () -> { };
 
     @BeforeEach
     void startServer() throws IOException {
@@ -62,6 +63,7 @@ class ProvisioningProjectCorsProviderTest {
         server.createContext(INFO_PATH, exchange -> {
             hits.incrementAndGet();
             authHeaderSeen = exchange.getRequestHeaders().getFirst("Authorization");
+            whileAnswering.run();
             respond(exchange, body);
         });
         server.createContext("/api/projects/unknown/info", exchange -> {
@@ -143,6 +145,19 @@ class ProvisioningProjectCorsProviderTest {
         p.originsFor(PROJECT);
         p.evict(PROJECT);
         p.originsFor(PROJECT);
+        assertThat(hits.get()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("a list read before an eviction is not kept: the removed origin would live on for the whole TTL")
+    void aReadOvertakenByAnEvictionIsNotCached() {
+        ProvisioningProjectCorsProvider p = provider(60_000);
+        whileAnswering = () -> p.evict(PROJECT);
+        p.originsFor(PROJECT);
+        whileAnswering = () -> { };
+
+        p.originsFor(PROJECT);
+
         assertThat(hits.get()).isEqualTo(2);
     }
 

@@ -399,8 +399,9 @@ public class AppConfig {
             closeAtOnce.add(dataSourceManager::evictNow);
         }
         standing.add(unknownProjects::forget);
-        standing.add(corsSource::evict);
-        PolicyChangeSubscriber subscriber = new PolicyChangeSubscriber(List.of(permissionProvider, schemaManager::evict),
+        // The allowed web addresses go with every change: a removed one is announced as a routine "project" change.
+        PolicyChangeSubscriber subscriber = new PolicyChangeSubscriber(
+                List.of(permissionProvider, schemaManager::evict, corsSource::evict),
                 List.copyOf(standing), List.copyOf(closeAtOnce), new PermissionVersions(permissionProvider), webSockets,
                 new PolicyChangeSubscriber.NatsSettings(natsEnabled, natsUrl, natsUsername, natsPassword, natsInboxPrefix),
                 () -> {
