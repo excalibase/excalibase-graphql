@@ -110,6 +110,23 @@ class RevokedKeysTest {
     }
 
     @Test
+    @DisplayName("a platform that answers 404 is a list that cannot be read, never an empty one")
+    void notFoundIsNotAnEmptyList() {
+        status = 404;
+        now += 70_000;
+        keys.refresh();
+        assertThat(age()).isEqualTo(70);
+
+        status = 200;
+        keys.refresh();
+        status = 404;
+        now += 90_000;
+        keys.refresh();
+        assertThat(refused(4, REVOKED.minusSeconds(60))).isTrue();
+        assertThat(age()).isEqualTo(90);
+    }
+
+    @Test
     @DisplayName("a row that left the list is forgotten")
     void rowsFallOff() {
         keys.refresh();
