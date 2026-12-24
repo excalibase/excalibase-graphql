@@ -45,6 +45,7 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.PathVariable;
+import io.micronaut.http.context.ServerRequestContext;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Produces;
@@ -284,7 +285,9 @@ public class GraphqlController {
         Optional<DataError> dataError = DataErrors.describe(e, dialect);
         if (dataError.isPresent()) {
             log.info("GraphQL request refused: {}", dataError.get().code());
-            RefusedStatements.record(dataError.get(), meters);
+            RefusedStatements.record(dataError.get(), ServerRequestContext.currentRequest()
+                    .flatMap(served -> served.getAttribute(SecurityConstants.PROJECT_ATTR, String.class))
+                    .orElse(null), meters);
             Map<String, Object> body = Map.of(ERRORS_KEY, List.of(dataError.get().graphqlError()));
             MutableHttpResponse<Object> answer = dataError.get().status() >= HttpStatus.INTERNAL_SERVER_ERROR.getCode()
                     ? Reply.status(HttpStatus.valueOf(dataError.get().status())).body(body)

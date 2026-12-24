@@ -3,6 +3,7 @@ package io.github.excalibase.errors;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 
 import java.util.List;
 
@@ -19,6 +20,8 @@ public final class RefusedStatements {
             "1054", "1146", "1064");
 
     private static final String CODE_TAG = "code";
+    /** The log field every line of a project's request names it by. */
+    private static final String TENANT = "tenant";
 
     private static final Logger log = LoggerFactory.getLogger(RefusedStatements.class);
 
@@ -32,16 +35,34 @@ public final class RefusedStatements {
 
     /**
      * Warns and counts {@code error} by the database's code; an error without one is not such a refusal. Only the
-     * code is logged: the database's message can carry what the client sent.
+     * code and the project are logged: the database's message can carry what the client sent.
+     *
+     * @param project the project the request was checked for, or null when none was
      */
-    public static void record(DataError error, MeterRegistry meters) {
+    public static void record(DataError error, String project, MeterRegistry meters) {
         String databaseCode = error.databaseCode();
         if (databaseCode == null) {
             return;
         }
-        log.warn("database_refused_statement code={}", databaseCode);
+        warn(databaseCode, project);
         if (meters != null) {
             meters.counter(METRIC, CODE_TAG, databaseCode).increment();
+        }
+    }
+
+    private static void warn(String databaseCode, String project) {
+        String before = MDC.get(TENANT);
+        if (project != null) {
+            MDC.put(TENANT, project);
+        }
+        try {
+            log.warn("database_refused_statement code={}", databaseCode);
+        } finally {
+            if (before != null) {
+                MDC.put(TENANT, before);
+            } else {
+                MDC.remove(TENANT);
+            }
         }
     }
 }

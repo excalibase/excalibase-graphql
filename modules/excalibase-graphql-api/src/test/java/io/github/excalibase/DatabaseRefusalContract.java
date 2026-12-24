@@ -1,6 +1,9 @@
 package io.github.excalibase;
 
+import ch.qos.logback.classic.Logger;
+import io.github.excalibase.errors.RefusedStatements;
 import io.github.excalibase.schema.GraphqlSchemaManager;
+import io.github.excalibase.support.CapturedLogs;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.HttpAnswer;
 import io.micrometer.core.instrument.Counter;
@@ -10,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -68,6 +72,31 @@ abstract class DatabaseRefusalContract extends EngineIntegrationTest {
                 "1054", "1146", "1064")) {
             assertThat(meters.find("excalibase.database.refused").tag("code", code).counter()).as(code).isNotNull();
         }
+    }
+
+    @Test
+    @DisplayName("the warning names the code and the project, and none of the database's words")
+    void warningNamesTheProject() {
+        execute("CREATE TABLE refusal_logged (id INT PRIMARY KEY, doomed VARCHAR(40))");
+        loadSchema();
+        execute("ALTER TABLE refusal_logged DROP COLUMN doomed");
+        Logger logger = (Logger) LoggerFactory.getLogger(RefusedStatements.class);
+        CapturedLogs logs = new CapturedLogs();
+        logs.start();
+        logger.addAppender(logs);
+        try {
+            http.get(REST + "refusal_logged?select=doomed");
+            http.graphql("/test-proj/graphql", "{ " + schemaField("RefusalLogged") + " { doomed } }");
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(logs.events()).hasSize(2).allSatisfy(event -> {
+            assertThat(event.getFormattedMessage())
+                    .isEqualTo("database_refused_statement code=" + unknownColumnCode());
+            assertThat(event.getMDCPropertyMap()).containsEntry("tenant", "test-proj");
+            assertThat(event.getThrowableProxy()).isNull();
+        });
     }
 
     @Test
