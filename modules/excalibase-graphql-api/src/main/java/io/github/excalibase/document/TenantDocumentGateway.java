@@ -170,8 +170,10 @@ public class TenantDocumentGateway implements DocumentGateway, AutoCloseable {
             engine = engineFor(project);
         } catch (UnknownProjectException _) {
             return refusal(404, "project_not_found", "Project not found");
-        } catch (ProjectPausedException _) {
-            return refusal(503, "project_paused", "Project paused");
+        } catch (ProjectPausedException e) {
+            DocumentRestResponse shut = refusal(503, e.error().code(), e.error().message());
+            var retry = e.error().retryAfterSeconds();
+            return new DocumentRestResponse(shut.status(), shut.body(), retry.isPresent() ? retry.getAsInt() : null);
         } catch (PermissionsUnavailableException e) {
             log.warn("document_permissions_unavailable tenant={}: {}", project, e.getMessage());
             return refusal(503, PermissionsUnavailableException.CODE, "Permissions unavailable");

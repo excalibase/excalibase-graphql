@@ -43,6 +43,9 @@ public record DataError(int status, String code, String message, String constrai
     public static final String DATABASE_WAKING = "database_waking";
     /** What a client is told to wait before asking again while its database wakes. */
     private static final int WAKING_RETRY_AFTER_SECONDS = 3;
+    /** The project's database is being restored in place; the same request succeeds once that has finished. */
+    public static final String PROJECT_RESTORING = "project_restoring";
+    private static final int RESTORING_RETRY_AFTER_SECONDS = 30;
     /** The connection was lost while committing: the write may or may not have been applied. Never retry blindly. */
     public static final String COMMIT_UNKNOWN = "commit_unknown";
     public static final String EMBED_KEY_COLLISION = "embed_key_collision";
@@ -132,11 +135,18 @@ public record DataError(int status, String code, String message, String constrai
         return new DataError(SERVICE_UNAVAILABLE, DATABASE_WAKING, "Database is waking, retry shortly", null, null);
     }
 
+    /** The database is being restored; it takes minutes: retry after {@link #retryAfterSeconds()}. */
+    public static DataError projectRestoring() {
+        return new DataError(SERVICE_UNAVAILABLE, PROJECT_RESTORING,
+                "The database is being restored, retry shortly", null, null);
+    }
+
     /** Seconds the client should wait before asking again, for the {@code Retry-After} header; empty when no wait helps. */
     public OptionalInt retryAfterSeconds() {
         return switch (code) {
             case DATABASE_WAKING -> OptionalInt.of(WAKING_RETRY_AFTER_SECONDS);
             case DATABASE_NOT_WRITABLE -> OptionalInt.of(NOT_WRITABLE_RETRY_AFTER_SECONDS);
+            case PROJECT_RESTORING -> OptionalInt.of(RESTORING_RETRY_AFTER_SECONDS);
             default -> OptionalInt.empty();
         };
     }

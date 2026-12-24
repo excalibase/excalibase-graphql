@@ -138,8 +138,8 @@ final class AdminCaller {
             return permissionsUnavailable();
         } catch (UnknownProjectException _) {
             return projectNotFound();
-        } catch (ProjectPausedException _) {
-            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused");
+        } catch (ProjectPausedException e) {
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, e.error().message(), e.error().code());
         } catch (SurfaceNotServedException _) {
             return draft == null
                     ? refusal(HttpStatus.NOT_IMPLEMENTED, "Not served for this project's database", SurfaceNotServedException.CODE)

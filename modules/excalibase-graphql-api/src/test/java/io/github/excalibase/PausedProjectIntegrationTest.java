@@ -50,6 +50,7 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
     private static final String UNREACHABLE = "proj_down12345";
     private static final String PAUSED = "proj_paused12345";
     private static final String MISSING = "proj_missing12345";
+    private static final String RESTORING = "proj_restore12345";
     private static final String GARBAGE = "Bearer not.a.token";
     private static final KeyPair SIGNING = signingKey();
     private static final HttpServer provisioning = startProvisioning();
@@ -66,6 +67,10 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
                     exchange -> answer(exchange, 423, "project paused"));
             server.createContext("/api/vault/secrets/projects/" + MISSING + "/credentials/excalibase_app",
                     exchange -> answer(exchange, 404, "not found"));
+            server.createContext("/api/vault/secrets/projects/" + RESTORING + "/credentials/excalibase_app", exchange -> {
+                exchange.getResponseHeaders().add("X-Excalibase-Project-State", "restoring");
+                answer(exchange, 404, "secret not found");
+            });
             String jwks = jwks();
             server.createContext("/.well-known/jwks.json", exchange -> answer(exchange, 200, jwks));
             server.start();
@@ -192,6 +197,30 @@ class PausedProjectIntegrationTest extends EngineIntegrationTest {
 
         assertThat(down.status()).isEqualTo(401);
         assertThat(down.body()).isEqualTo(missing.body());
+    }
+
+    @Test
+    void graphqlAndRest_duringARestore_are503WithRetryAfter_forTheProjectsOwnToken() throws Exception {
+        http.post("/" + RESTORING + "/graphql", graphql("{ anything { id } }"), "Content-Type", "application/json",
+                        "Authorization", "Bearer " + tokenOf(RESTORING))
+                .expect(status().isServiceUnavailable())
+                .expect(jsonPath("$.errors[0].extensions.code", is("project_restoring")));
+        var rest = http.get("/" + RESTORING + "/api/v1/things", "Authorization", "Bearer " + tokenOf(RESTORING));
+        rest.expect(status().isServiceUnavailable())
+                .expect(jsonPath("$.errors[0].extensions.code", is("project_restoring")));
+        assertThat(rest.header("Retry-After")).isEqualTo("30");
+    }
+
+    @Test
+    void duringARestore_aCallerWithoutItsTokenIsToldWhatAnUnknownProjectIsTold() throws Exception {
+        var anonymous = http.get("/" + RESTORING + "/api/v1/things");
+        var foreign = http.get("/" + RESTORING + "/api/v1/things", "Authorization", "Bearer " + tokenOf(PAUSED));
+        var missing = http.get("/" + MISSING + "/api/v1/things");
+
+        assertThat(anonymous.status()).isEqualTo(404);
+        assertThat(anonymous.body()).isEqualTo(missing.body());
+        assertThat(foreign.status()).isEqualTo(404);
+        assertThat(foreign.body()).isEqualTo(missing.body());
     }
 
     @Test

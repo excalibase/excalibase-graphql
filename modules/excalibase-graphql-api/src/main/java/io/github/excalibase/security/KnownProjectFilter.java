@@ -115,20 +115,20 @@ public class KnownProjectFilter implements Ordered {
             knownProjects.require(projectId, client);
         } catch (UnknownProjectException | ProjectWithoutDatabaseException _) {
             // A project with nothing to serve answers as one that does not exist: the reply names no project id.
-            return refusedProject(request, projectId, Refusal.NOT_FOUND);
+            return refusedProject(request, projectId, Refusal.NOT_FOUND, null);
         } catch (ProjectLookupThrottledException e) {
             if (isPreflight(request)) {
                 return answerPreflight(request);
             }
             return readableByAskingOrigin(request,
                     FilterErrors.write(HttpStatus.TOO_MANY_REQUESTS, "Too many project lookups", "project_lookup_throttled"));
-        } catch (ProjectPausedException _) {
-            return refusedProject(request, projectId, Refusal.PAUSED);
+        } catch (ProjectPausedException e) {
+            return refusedProject(request, projectId, Refusal.PAUSED, e.error());
         } catch (DatabaseWakingException _) {
-            return refusedProject(request, projectId, Refusal.WAKING);
+            return refusedProject(request, projectId, Refusal.WAKING, null);
         } catch (VaultCredentialException | DatabaseIdLookupException e) {
             log.error("project_lookup_failed project={}", segment, e);
-            return refusedProject(request, projectId, Refusal.UNAVAILABLE);
+            return refusedProject(request, projectId, Refusal.UNAVAILABLE, null);
         }
         // The one project id the handlers route by: exactly the segment checked here, never one they parse again.
         request.getAttributes().put(SecurityConstants.PROJECT_ATTR, projectId);
@@ -145,7 +145,8 @@ public class KnownProjectFilter implements Ordered {
      * nothing about the project: a 404, except that a pause is named to a caller whose token is for this project, and
      * an outage (which says nothing of the project, and must not read as a 404 to its own clients) to any caller.
      */
-    private HttpResponse<?> refusedProject(HttpRequest<?> request, String projectId, Refusal refusal) {
+    private HttpResponse<?> refusedProject(HttpRequest<?> request, String projectId, Refusal refusal,
+                                           @Nullable DataError paused) {
         JwtClaims claims;
         try {
             claims = bearerClaims(request, projectId);
@@ -158,8 +159,7 @@ public class KnownProjectFilter implements Ordered {
         }
         boolean owner = claims != null && projectId.equals(claims.projectId());
         return switch (refusal) {
-            case PAUSED -> owner ? FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project paused", "project_paused")
-                    : FilterErrors.projectNotFound();
+            case PAUSED -> owner ? FilterErrors.shut(paused) : FilterErrors.projectNotFound();
             case UNAVAILABLE -> FilterErrors.write(HttpStatus.SERVICE_UNAVAILABLE, "Project unavailable",
                     "project_unavailable");
             case WAKING -> FilterErrors.retryAfter(owner
