@@ -25,6 +25,7 @@ public interface ProjectCorsProvider {
      * fails.
      */
     default void markStale(String projectId) {
+        // A provider that holds nothing has nothing to read again.
     }
 
     /** Forgets what is held for every project. */
