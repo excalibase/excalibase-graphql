@@ -65,8 +65,7 @@ describe('traces exported over OTLP to the collector', () => {
 
   test('a log line written during a traced request carries the trace and span id of that request', async () => {
     const { traceId, header } = newTraceparent();
-    // A 500, the request the engine writes a line for: a write to a view that joins two tables.
-    await request(stack.app, `/${stack.project}/api/v1/posts_with_authors`, { method: 'POST', headers: { ...service(), ...PROFILE, traceparent: header }, body: { title: 'x' } });
+    await request(stack.app, `/${stack.project}/api/v1/customer?first_name=cs.{A}`, { headers: { ...service(), ...PROFILE, traceparent: header } });
     const container = process.env.CONTRACT_ENGINE_CONTAINER || 'excalibase-contracts-engine-1';
     const line = await waitUntil(() => execFileSync('docker', ['logs', container], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
       .split('\n').filter((entry) => entry.startsWith('{')).map((entry) => JSON.parse(entry)).find((entry) => entry.traceId === traceId && entry.message === 'rest_request_failed'), { label: 'rest_request_failed line with the trace id' });

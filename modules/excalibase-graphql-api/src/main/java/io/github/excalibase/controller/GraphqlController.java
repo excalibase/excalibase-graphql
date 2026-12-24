@@ -14,6 +14,7 @@ import io.github.excalibase.compiler.SqlCompiler;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.errors.RefusedStatements;
+import io.github.excalibase.rest.controller.CurrentRequest;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.config.GraphQLObservabilityInstrumentation;
 import io.github.excalibase.document.DocumentGateway;
@@ -45,7 +46,6 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.PathVariable;
-import io.micronaut.http.context.ServerRequestContext;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Produces;
@@ -282,12 +282,11 @@ public class GraphqlController {
             return Reply.ok(Map.of(ERRORS_KEY,
                     List.of(PermissionErrors.graphqlError(failed.get().code(), failed.get().getMessage()))));
         }
-        Optional<DataError> dataError = DataErrors.describe(e, dialect);
+        Optional<DataError> dataError = DataErrors.describe(e, dialect)
+                .filter(error -> RefusedStatements.namedByCaller(error, e, CurrentRequest.text()));
         if (dataError.isPresent()) {
             log.info("GraphQL request refused: {}", dataError.get().code());
-            RefusedStatements.record(dataError.get(), ServerRequestContext.currentRequest()
-                    .flatMap(served -> served.getAttribute(SecurityConstants.PROJECT_ATTR, String.class))
-                    .orElse(null), meters);
+            RefusedStatements.record(dataError.get(), CurrentRequest.project(), meters);
             Map<String, Object> body = Map.of(ERRORS_KEY, List.of(dataError.get().graphqlError()));
             MutableHttpResponse<Object> answer = dataError.get().status() >= HttpStatus.INTERNAL_SERVER_ERROR.getCode()
                     ? Reply.status(HttpStatus.valueOf(dataError.get().status())).body(body)
@@ -299,7 +298,9 @@ public class GraphqlController {
             return Reply.ok(Map.of(ERRORS_KEY, List.of(Map.of(MESSAGE_KEY,
                     e.getMessage() == null ? "Invalid request" : e.getMessage()))));
         }
-        log.error("GraphQL request failed", e);
+        RefusedStatements.codeOnly(e).ifPresentOrElse(
+                code -> log.error("GraphQL request failed code={}", code),
+                () -> log.error("GraphQL request failed", e));
         return Reply.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of(ERRORS_KEY,
                 List.of(PermissionErrors.graphqlError(INTERNAL_ERROR, "Internal server error"))));
     }

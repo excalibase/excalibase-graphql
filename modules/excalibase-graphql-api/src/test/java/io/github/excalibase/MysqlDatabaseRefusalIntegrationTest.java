@@ -20,7 +20,11 @@ class MysqlDatabaseRefusalIntegrationTest extends DatabaseRefusalContract {
 
     @Override
     void execute(String sql) {
-        try (Connection connection = DriverManager.getConnection(mysql.getJdbcUrl(), mysql.getUsername(),
+        executeAs(mysql.getUsername(), sql);
+    }
+
+    private void executeAs(String user, String sql) {
+        try (Connection connection = DriverManager.getConnection(mysql.getJdbcUrl(), user,
                 mysql.getPassword()); Statement statement = connection.createStatement()) {
             statement.execute(sql);
         } catch (SQLException failure) {
@@ -51,6 +55,18 @@ class MysqlDatabaseRefusalIntegrationTest extends DatabaseRefusalContract {
     @Override
     String schemaField(String type) {
         return "test" + type;
+    }
+
+    @Override
+    void createAuditTrigger(String table, String audit) {
+        // With the binary log on, only root may create a trigger.
+        executeAs("root", "CREATE TRIGGER " + table + "_audit AFTER INSERT ON " + table
+                + " FOR EACH ROW INSERT INTO " + audit + " VALUES (NEW.id)");
+    }
+
+    @Override
+    void dropForeignKey(String table, String constraint) {
+        execute("ALTER TABLE " + table + " DROP FOREIGN KEY " + constraint);
     }
 
     @Override

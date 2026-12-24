@@ -85,7 +85,7 @@
   "stackTraceSample": [
     {
       "level": "ERROR",
-      "type": "org.springframework.jdbc.UncategorizedSQLException",
+      "type": "org.springframework.jdbc.BadSqlGrammarException",
       "startsWithType": true
     }
   ],

@@ -1,5 +1,6 @@
 package io.github.excalibase;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import io.github.excalibase.errors.RefusedStatements;
 import io.github.excalibase.schema.GraphqlSchemaManager;
@@ -68,8 +69,7 @@ abstract class DatabaseRefusalContract extends EngineIntegrationTest {
     @Test
     @DisplayName("every code is exported at 0 from the start, so a first burst is a rise the alert can see")
     void everyCodeIsCountedFromTheStart() {
-        for (String code : List.of("42703", "42702", "42P01", "42883", "42725", "42846", "42601",
-                "1054", "1146", "1064")) {
+        for (String code : List.of("42703", "42P01", "42601", "1054", "1146", "1064")) {
             assertThat(meters.find("excalibase.database.refused").tag("code", code).counter()).as(code).isNotNull();
         }
     }
@@ -122,6 +122,70 @@ abstract class DatabaseRefusalContract extends EngineIntegrationTest {
     }
 
     abstract String schemaField(String type);
+
+    /** Makes every insert into {@code table} also write to {@code audit}, inside the database. */
+    abstract void createAuditTrigger(String table, String audit);
+
+    abstract void dropForeignKey(String table, String constraint);
+
+    @Test
+    @DisplayName("a trigger of the database's that writes to a dropped table is a 500, not the caller's mistake")
+    void triggerWritingToADroppedTable() {
+        execute("CREATE TABLE refusal_triggered (id INT PRIMARY KEY)");
+        execute("CREATE TABLE refusal_audit_gone (id INT)");
+        createAuditTrigger("refusal_triggered", "refusal_audit_gone");
+        loadSchema();
+        execute("DROP TABLE refusal_audit_gone");
+        double before = refused(unknownTableCode());
+
+        HttpAnswer answer = http.post(REST + "refusal_triggered", "{\"id\":1}", "Content-Type", "application/json");
+
+        assertThat(answer.status()).as(answer.body()).isEqualTo(500);
+        assertThat(answer.json().get("code").asText()).isEqualTo("internal_error");
+        assertThat(refused(unknownTableCode())).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("a column the engine put into the statement itself is a 500, logged by its code alone")
+    void columnTheRequestNeverNamed() {
+        execute("CREATE TABLE refusal_parent (id INT PRIMARY KEY)");
+        execute("CREATE TABLE refusal_child (id INT PRIMARY KEY, doomed INT, "
+                + "CONSTRAINT refusal_child_link FOREIGN KEY (doomed) REFERENCES refusal_parent (id))");
+        execute("INSERT INTO refusal_parent VALUES (1)");
+        loadSchema();
+        dropForeignKey("refusal_child", "refusal_child_link");
+        execute("ALTER TABLE refusal_child DROP COLUMN doomed");
+        Logger logger = (Logger) LoggerFactory.getLogger("io.github.excalibase.rest.controller.RestErrors");
+        CapturedLogs logs = new CapturedLogs();
+        logs.start();
+        logger.addAppender(logs);
+        HttpAnswer answer;
+        try {
+            // The join names the child's key column; the request does not.
+            answer = http.get(REST + "refusal_parent?select=id,refusal_child(id)");
+        } finally {
+            logger.detachAppender(logs);
+        }
+
+        assertThat(answer.status()).as(answer.body()).isEqualTo(500);
+        assertThat(logs.events()).singleElement().satisfies(event -> {
+            assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+            assertThat(event.getFormattedMessage()).isEqualTo("rest_request_failed code=" + unknownColumnCode());
+            assertThat(event.getThrowableProxy()).isNull();
+        });
+    }
+
+    @Test
+    @DisplayName("a column named in a written body is the caller's: 400")
+    void droppedColumnInAWrittenBody() {
+        execute("CREATE TABLE refusal_written (id INT PRIMARY KEY, doomed VARCHAR(40))");
+        loadSchema();
+        execute("ALTER TABLE refusal_written DROP COLUMN doomed");
+
+        assertRefused(http.post(REST + "refusal_written", "{\"id\":1,\"doomed\":\"x\"}",
+                "Content-Type", "application/json"), "unknown_column",
+                "A column this request uses does not exist");
+    }
 
     @Test
     @DisplayName("a table dropped under the engine is a counted 400")

@@ -178,14 +178,26 @@ class PostgresErrorsTest {
         assertThat(error).extracting(DataError::status, DataError::code, DataError::databaseCode)
                 .containsExactly(400, "unknown_column", "42703");
         assertThat(error.restBody().toString()).doesNotContain("zzraw");
-        assertThat(RefusedStatements.CODES).contains("42703", "42702", "42P01", "42883", "42725", "42846", "42601");
-        for (String state : new String[] {"42702", "42P01", "42883", "42725", "42846"}) {
-            assertThat(describe(server(state, "zzraw"))).as(state).satisfies(refused -> {
-                assertThat(refused.status()).isEqualTo(400);
-                assertThat(refused.databaseCode()).isEqualTo(state);
-                assertThat(refused.message()).doesNotContain("zzraw");
-            });
-        }
+        assertThat(RefusedStatements.CODES).containsExactlyInAnyOrder("42703", "42P01", "42601", "1054", "1146",
+                "1064");
+    }
+
+    @Test
+    void theMissingNameIsReadWithoutItsSchemaOrAlias() {
+        assertThat(describe(server("42703", "column t.zzraw does not exist")).missingName()).isEqualTo("zzraw");
+        assertThat(describe(server("42703", "column \"zz raw\" of relation \"t\" does not exist")).missingName())
+                .isEqualTo("zz raw");
+        assertThat(describe(server("42P01", "relation \"public.zzraw\" does not exist")).missingName())
+                .isEqualTo("zzraw");
+    }
+
+    @Test
+    void aMistakeOnlyTheEnginesSqlCanMake_isNoRefusalOfTheRequest() {
+        assertThat(dialect.describeError(server("42P01", "missing FROM-clause entry for table \"c\""))).isEmpty();
+        assertThat(dialect.describeError(server("42702", "column reference \"id\" is ambiguous"))).isEmpty();
+        assertThat(dialect.describeError(server("42883", "operator does not exist: integer ~ unknown"))).isEmpty();
+        assertThat(dialect.describeError(server("42725", "function f(unknown) is not unique"))).isEmpty();
+        assertThat(dialect.describeError(server("42846", "cannot cast type integer to point"))).isEmpty();
     }
 
     @Test

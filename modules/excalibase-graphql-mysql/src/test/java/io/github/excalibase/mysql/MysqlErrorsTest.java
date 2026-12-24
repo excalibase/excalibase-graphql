@@ -148,6 +148,14 @@ class MysqlErrorsTest {
     }
 
     @Test
+    void theMissingNameIsReadWithoutItsDatabaseOrAlias() {
+        assertThat(describe(new SQLException("Unknown column 'c.zzraw' in 'field list'", "42S22", 1054))
+                .missingName()).isEqualTo("zzraw");
+        assertThat(describe(new SQLException("Table 'appdb.zzraw' doesn't exist", "42S02", 1146)).missingName())
+                .isEqualTo("zzraw");
+    }
+
+    @Test
     void aParseError_isTheEnginesUnlessTheSearchTextCausedIt() {
         assertThat(dialect.describeError(new SQLException(
                 "You have an error in your SQL syntax; check the manual", "42000", 1064))).isEmpty();

@@ -62,15 +62,27 @@ class PostgresDatabaseRefusalIntegrationTest extends DatabaseRefusalContract {
         execute("CREATE TABLE " + table + " (id INT PRIMARY KEY, label TEXT)");
     }
 
+    @Override
+    void dropForeignKey(String table, String constraint) {
+        execute("ALTER TABLE " + table + " DROP CONSTRAINT " + constraint);
+    }
+
+    @Override
+    void createAuditTrigger(String table, String audit) {
+        execute("CREATE FUNCTION " + table + "_audit() RETURNS trigger LANGUAGE plpgsql AS "
+                + "'BEGIN INSERT INTO " + audit + " VALUES (NEW.id); RETURN NEW; END'");
+        execute("CREATE TRIGGER " + table + "_audit AFTER INSERT ON " + table
+                + " FOR EACH ROW EXECUTE FUNCTION " + table + "_audit()");
+    }
+
     @Test
-    @DisplayName("an operator that does not fit the column is a 400")
+    @DisplayName("an operator that does not fit the column names nothing missing: 500 as before")
     void noSuchOperator() {
         execute("CREATE TABLE refusal_operators (id INT PRIMARY KEY)");
         loadSchema();
 
         var answer = http.get("/test-proj/api/v1/refusal_operators?id=match.1");
 
-        assertThat(answer.status()).as(answer.body()).isEqualTo(400);
-        assertThat(answer.json().get("code").asText()).isEqualTo("unknown_function");
+        assertThat(answer.status()).as(answer.body()).isEqualTo(500);
     }
 }

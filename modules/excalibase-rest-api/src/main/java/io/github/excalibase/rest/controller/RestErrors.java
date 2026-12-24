@@ -4,13 +4,11 @@ import io.github.excalibase.SqlDialect;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.errors.RefusedStatements;
-import io.github.excalibase.security.SecurityConstants;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.github.excalibase.rest.compiler.RestQueryCompiler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.micronaut.http.HttpStatus;
-import io.micronaut.http.context.ServerRequestContext;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.MutableHttpResponse;
 import io.github.excalibase.http.Reply;
@@ -45,24 +43,20 @@ final class RestErrors {
                                      List<RestQueryCompiler.FilterSpec> filters, String serverFault,
                                      MeterRegistry meters) {
         return DataErrors.describe(failure, dialect)
+                .filter(error -> RefusedStatements.namedByCaller(error, failure, CurrentRequest.text()))
                 .map(error -> {
-                    RefusedStatements.record(error, checkedProject(), meters);
+                    RefusedStatements.record(error, CurrentRequest.project(), meters);
                     return error;
                 })
                 .map(error -> attribute(error, filters))
                 .map(RestErrors::response)
                 .orElseGet(() -> {
-                    log.error("rest_request_failed", failure);
+                    RefusedStatements.codeOnly(failure).ifPresentOrElse(
+                            code -> log.error("rest_request_failed code={}", code),
+                            () -> log.error("rest_request_failed", failure));
                     return Reply.status(HttpStatus.INTERNAL_SERVER_ERROR)
                             .body(Map.of("error", serverFault, "code", "internal_error"));
                 });
-    }
-
-    /** The project the filters checked for the request being served. */
-    private static String checkedProject() {
-        return ServerRequestContext.currentRequest()
-                .flatMap(request -> request.getAttribute(SecurityConstants.PROJECT_ATTR, String.class))
-                .orElse(null);
     }
 
     static HttpResponse<Object> response(DataError error) {

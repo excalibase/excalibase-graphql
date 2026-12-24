@@ -21,8 +21,6 @@ async function provokeRequestLogs(engine) {
   await request(engine.app, `/${stack.project}/api/v1/customer?limit=1`, { headers });
   await request(engine.app, `/${stack.project}/api/v1/customer?first_name=cs.{A}`, { headers });
   await request(engine.app, `/${stack.project}/api/v1/rpc/a.b.c`, { method: 'POST', headers, body: {} });
-  // A 500, so the lines of one are recorded: a write to a view that joins two tables.
-  await request(engine.app, `/${stack.project}/api/v1/posts_with_authors`, { method: 'POST', headers, body: { title: 'x' } });
   await request(engine.app, `/${stack.project}/graphql`, { method: 'POST', headers, body: { query: '{ hanaCustomer(limit: 1) { customer_id } }' } });
   await new Promise((resolve) => setTimeout(resolve, 500));
 }
