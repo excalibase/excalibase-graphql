@@ -36,6 +36,7 @@ import io.github.excalibase.rls.PolicyChangeSubscriber;
 import io.github.excalibase.rls.ProjectCacheEvictor;
 import io.github.excalibase.schema.GraphqlSchemaManager;
 import io.github.excalibase.security.JwtService;
+import io.github.excalibase.security.RevokedKeys;
 import io.github.excalibase.security.ClientLookups;
 import io.github.excalibase.security.CachedDatabaseIds;
 import io.github.excalibase.security.DatabaseIds;
@@ -180,6 +181,12 @@ public class AppConfig {
                 key -> environment.getProperty("app.auth." + key, String.class).orElse(null)));
     }
 
+    /** Kept for callers with no platform to read the revoked API keys from. */
+    JwtService jwtService(SecurityProperties security, int jwksTtlSeconds, @Nullable PermissionProvider permissionSource,
+                          EngineAuth engineAuth, String retiredJwksTtlMinutes) {
+        return jwtService(security, jwksTtlSeconds, permissionSource, engineAuth, retiredJwksTtlMinutes, "", null, null);
+    }
+
     /** Kept for callers that pass engine settings but no retired {@code jwks-ttl-minutes}. */
     JwtService jwtService(SecurityProperties security, int jwksTtlSeconds, @Nullable PermissionProvider permissionSource,
                           EngineAuth engineAuth) {
@@ -201,7 +208,10 @@ public class AppConfig {
     @Requires(property = "app.security.jwt-enabled", pattern = JwtEnabledSetting.ON_PATTERN)
     JwtService jwtService(SecurityProperties security, @Value("${app.security.auth.jwks-ttl-seconds:30}") int jwksTtlSeconds,
                           @Nullable PermissionProvider permissionSource, EngineAuth engineAuth,
-                          @Value("${app.security.auth.jwks-ttl-minutes:}") String retiredJwksTtlMinutes) {
+                          @Value("${app.security.auth.jwks-ttl-minutes:}") String retiredJwksTtlMinutes,
+                          @Value("${app.security.rls.policy-url:}") String policyUrl,
+                          @Nullable TokenFileSource provisioningTokenSource,
+                          @Nullable MeterRegistry meterRegistry) {
         if (retiredJwksTtlMinutes != null && !retiredJwksTtlMinutes.isBlank()) {
             throw new IllegalStateException("app.security.auth.jwks-ttl-minutes was never read and is gone: "
                     + "set app.security.auth.jwks-ttl-seconds (APP_SECURITY_AUTH_JWKS_TTL_SECONDS) instead");
@@ -219,7 +229,14 @@ public class AppConfig {
         if (!hasJwks && !hasHmac) {
             return documentService(metadata);
         }
-        return legacyService(security, Duration.ofSeconds(jwksTtlSeconds), metadata, hasJwks);
+        JwtService service = legacyService(security, Duration.ofSeconds(jwksTtlSeconds), metadata, hasJwks);
+        String platform = firstNonBlank(
+                security.multiTenant() == null ? null : security.multiTenant().provisioningUrl(), policyUrl);
+        if (hasJwks && !platform.isBlank() && provisioningTokenSource != null) {
+            service.revokedKeys(new RevokedKeys(platform, provisioningTokenSource, System::currentTimeMillis,
+                    meterRegistry != null ? meterRegistry : new SimpleMeterRegistry()).start());
+        }
+        return service;
     }
 
     private static JwtService engineService(EngineAuth engineAuth, boolean legacyAlsoSet) {

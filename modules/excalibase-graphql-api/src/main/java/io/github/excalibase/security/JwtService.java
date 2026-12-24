@@ -50,6 +50,9 @@ public class JwtService {
 
     private Supplier<TokenVerifier> documentVerifier = () -> null;
 
+    /** Null when there is no platform to read the revoked API keys from. */
+    private RevokedKeys revokedKeys;
+
     // Expected token issuer (iss). null = don't validate (back-compat / standalone).
     // When set, a token whose `iss` claim differs is rejected — stops tokens minted
     // by a different issuer whose key happens to be trusted.
@@ -172,6 +175,17 @@ public class JwtService {
         return this;
     }
 
+    /** Refuses the tokens of revoked API keys (EXC-1221). */
+    public JwtService revokedKeys(RevokedKeys keys) {
+        this.revokedKeys = keys;
+        return this;
+    }
+
+    /** The revoked key list this service was given, or null. */
+    public RevokedKeys revokedKeys() {
+        return revokedKeys;
+    }
+
     /**
      * Configures audience binding. When {@code requireAud} is true (the
      * default), {@link #verify(String, String)} rejects any token whose
@@ -227,7 +241,9 @@ public class JwtService {
             validateTokenUse(claims);
             validateAudience(claims, expectedProjectId != null ? expectedProjectId : projectId);
 
-            return toJwtClaims(claims, projectId);
+            JwtClaims verified = toJwtClaims(claims, projectId);
+            refuseRevokedKey(verified, claims.getIssueTime());
+            return verified;
 
         } catch (JwtVerificationException e) {
             throw e;
@@ -239,6 +255,13 @@ public class JwtService {
     // -------------------------------------------------------------------------
     // Private helpers
     // -------------------------------------------------------------------------
+
+    private void refuseRevokedKey(JwtClaims claims, Date issuedAt) throws JwtVerificationException {
+        if (revokedKeys != null && revokedKeys.revoked(claims.projectId(), claims.keyId(),
+                issuedAt == null ? null : issuedAt.toInstant())) {
+            throw new JwtVerificationException("The API key of this token has been revoked");
+        }
+    }
 
     /**
      * Validates the time window ({@code exp}, {@code nbf}) and issuer binding. Every token

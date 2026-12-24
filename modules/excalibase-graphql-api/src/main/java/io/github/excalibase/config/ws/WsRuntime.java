@@ -5,7 +5,9 @@ import io.github.excalibase.http.SocketRestart;
 import io.github.excalibase.rls.ProjectSockets;
 import io.github.excalibase.security.JwtClaims;
 import io.github.excalibase.security.JwtService;
+import io.github.excalibase.security.RevokedKeys;
 import io.micronaut.context.annotation.Value;
+import jakarta.annotation.Nullable;
 import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -47,6 +49,7 @@ public class WsRuntime implements ProjectSockets, SocketRestart {
     private static final String OUTBOX_KEY = "excalibase.ws.outbox";
     private static final String EXPIRY_KEY = "excalibase.ws.expiry";
     private static final String VERSIONS_KEY = "excalibase.ws.permissionsVersions";
+    private static final Duration KEY_SWEEP_PERIOD = Duration.ofSeconds(3);
 
     private final WsLimits limits;
     private final ScheduledExecutorService scheduler;
@@ -195,6 +198,32 @@ public class WsRuntime implements ProjectSockets, SocketRestart {
 
     static Instant expiryOf(JwtClaims claims) {
         return JwtService.expiresAt(claims);
+    }
+
+    // -- API keys --
+
+    /** Watches the keys behind open sockets, when there is a list of revoked ones. */
+    @Inject
+    void watchRevokedKeys(@Nullable JwtService jwtService) {
+        RevokedKeys keys = jwtService == null ? null : jwtService.revokedKeys();
+        if (keys != null) {
+            long period = KEY_SWEEP_PERIOD.toMillis();
+            scheduler.scheduleWithFixedDelay(() -> closeRevokedKeySockets(keys), period, period,
+                    TimeUnit.MILLISECONDS);
+        }
+    }
+
+    /**
+     * Closes, as for an expired token, each socket whose API key has been revoked: the client then signs in again
+     * and is refused. Sockets of signed-in users are not touched.
+     */
+    void closeRevokedKeySockets(RevokedKeys keys) {
+        for (WsSession session : Set.copyOf(admitted)) {
+            if (session.getAttributes().get(GraphQLWebSocketHandler.SESSION_CLAIMS_KEY) instanceof JwtClaims claims
+                    && keys.revoked(claims)) {
+                close(session, WsClose.TOKEN_EXPIRED);
+            }
+        }
     }
 
     // -- permissions --
