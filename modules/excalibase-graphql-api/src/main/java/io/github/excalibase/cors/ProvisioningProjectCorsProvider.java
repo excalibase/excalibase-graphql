@@ -54,6 +54,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
 
     /** One project's list and the read of it that is under way; every field is guarded by the instance. */
     private static final class Project {
+        private final Object lock = new Object();
         private long changes;
         private Cached held;
         private CompletableFuture<List<String>> reading;
@@ -95,7 +96,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
         CompletableFuture<List<String>> read;
         boolean mine;
         long changes;
-        synchronized (project) {
+        synchronized (project.lock) {
             Cached held = project.held;
             boolean fresh = held != null && held.changes() == project.changes && nowMs - held.fetchedAt() < ttlMillis;
             if (fresh || (held != null && project.waitsAfterFailure(nowMs))) {
@@ -119,7 +120,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
     private void read(String projectId, Project project, Cached asked, CompletableFuture<List<String>> read) {
         try {
             List<String> fresh = fetch(projectId);
-            synchronized (project) {
+            synchronized (project.lock) {
                 project.failed = false;
                 if (project.changes == asked.changes()) {
                     project.held = new Cached(fresh, asked.fetchedAt(), asked.changes());
@@ -128,7 +129,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
             read.complete(fresh);
         } catch (CorsOriginsFetchException e) {
             Cached held;
-            synchronized (project) {
+            synchronized (project.lock) {
                 held = project.held;
                 project.failed = true;
                 project.failedAt = clock.getAsLong();
@@ -144,7 +145,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
         } finally {
             // An unexpected failure must not leave the waiters waiting.
             read.completeExceptionally(new CorsOriginsFetchException("reading cors origins failed", null));
-            synchronized (project) {
+            synchronized (project.lock) {
                 if (project.reading == read) {
                     project.reading = null;
                 }
@@ -172,7 +173,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
     public void markStale(String projectId) {
         Project project = projects.get(projectId);
         if (project != null) {
-            synchronized (project) {
+            synchronized (project.lock) {
                 project.changes++;
             }
         }
