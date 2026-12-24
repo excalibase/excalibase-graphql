@@ -1,5 +1,6 @@
 package io.github.excalibase.config.ws;
 
+import io.github.excalibase.cdc.NatsCDCService;
 import io.github.excalibase.config.ws.WsSession.CloseStatus;
 import io.github.excalibase.http.SocketRestart;
 import io.github.excalibase.rls.ProjectSockets;
@@ -62,6 +63,11 @@ public class WsRuntime implements ProjectSockets, SocketRestart {
     private final Map<String, Long> announcedVersions = new ConcurrentHashMap<>();
     private final Set<WsSession> admitted = ConcurrentHashMap.newKeySet();
     private final CompletableFuture<Void> drained = new CompletableFuture<>();
+    /** When each project's sockets were last closed for missed changes, in {@link System#nanoTime}. */
+    private final Map<String, Long> missedClosedAt = new ConcurrentHashMap<>();
+    private final Set<String> missedCloseWaiting = ConcurrentHashMap.newKeySet();
+    private Duration missedSpread = Duration.ofSeconds(10);
+    private Duration missedInterval = Duration.ofMinutes(1);
     private volatile boolean stopping;
 
     @Inject
@@ -223,6 +229,68 @@ public class WsRuntime implements ProjectSockets, SocketRestart {
                     && keys.revoked(claims)) {
                 close(session, WsClose.TOKEN_EXPIRED);
             }
+        }
+    }
+
+    // -- missed changes --
+
+    /** Hears of changes that will never arrive, where changes arrive at all. */
+    @Inject
+    void watchMissedChanges(@Nullable NatsCDCService changes) {
+        if (changes != null) {
+            changes.setChangesMissedCallback(this::closeForMissedChanges);
+        }
+    }
+
+    /** For tests: the time the closes are spread over, and the least time between two rounds for one project. */
+    void missedChangesPace(Duration spread, Duration interval) {
+        missedSpread = spread;
+        missedInterval = interval;
+    }
+
+    /**
+     * Closes the project's sockets (every project's for {@code null}) with {@link WsClose#CHANGES_MISSED}, spread
+     * out so the clients do not all come back at once. At most one round per interval for a project: news that
+     * arrives sooner waits for the next round, which also closes those who connected in between.
+     */
+    void closeForMissedChanges(@Nullable String projectId) {
+        if (projectId == null) {
+            projectsWithSockets().forEach(this::closeForMissedChanges);
+            return;
+        }
+        synchronized (missedClosedAt) {
+            if (missedCloseWaiting.contains(projectId)) {
+                return;
+            }
+            Long last = missedClosedAt.get(projectId);
+            long wait = last == null ? 0 : missedInterval.toNanos() - (System.nanoTime() - last);
+            if (wait <= 0) {
+                closeSpreadOut(projectId);
+                return;
+            }
+            missedCloseWaiting.add(projectId);
+            scheduler.schedule(() -> {
+                synchronized (missedClosedAt) {
+                    missedCloseWaiting.remove(projectId);
+                    closeSpreadOut(projectId);
+                }
+            }, wait, TimeUnit.NANOSECONDS);
+        }
+    }
+
+    private void closeSpreadOut(String projectId) {
+        List<WsSession> sessions = new ArrayList<>(sessionsByProject.getOrDefault(projectId, Set.of()));
+        if (sessions.isEmpty()) {
+            return;
+        }
+        missedClosedAt.put(projectId, System.nanoTime());
+        Collections.shuffle(sessions);
+        log.info("Closing {} WebSocket sessions of project {} over {} ms: changes were missed",
+                sessions.size(), projectId, missedSpread.toMillis());
+        for (int i = 0; i < sessions.size(); i++) {
+            WsSession session = sessions.get(i);
+            scheduler.schedule(() -> close(session, WsClose.CHANGES_MISSED),
+                    missedSpread.toMillis() * i / sessions.size(), TimeUnit.MILLISECONDS);
         }
     }
 

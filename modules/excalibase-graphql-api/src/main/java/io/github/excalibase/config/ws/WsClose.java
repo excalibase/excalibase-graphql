@@ -19,6 +19,8 @@ final class WsClose {
     static final CloseStatus PROJECT_UNAVAILABLE = new CloseStatus(4503, "project_unavailable");
     /** This engine copy is stopping (scale-down or update): connect again, to another copy. */
     static final CloseStatus SERVER_RESTARTING = new CloseStatus(1012, "server_restarting");
+    /** Changes of this project will never arrive: connect again and read the data once. */
+    static final CloseStatus CHANGES_MISSED = new CloseStatus(1012, "changes_missed");
     /** Too many sockets for this client or this project. */
     static final CloseStatus LIMIT = new CloseStatus(1013, "websocket_limit");
 
