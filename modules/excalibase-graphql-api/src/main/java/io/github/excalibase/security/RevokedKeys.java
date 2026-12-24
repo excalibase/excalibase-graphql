@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
 /**
@@ -46,13 +47,13 @@ public class RevokedKeys implements AutoCloseable {
     private final ScheduledExecutorService reader = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("revoked-keys").factory());
 
-    private volatile Map<Key, Instant> rows = Map.of();
+    private final AtomicReference<Map<Key, Instant>> rows = new AtomicReference<>(Map.of());
     private volatile long readAt;
     private String version;
     private long warnedAt;
 
     public RevokedKeys(String provisioningUrl, TokenFileSource tokens, LongSupplier clock, MeterRegistry meters) {
-        this.list = URI.create(provisioningUrl.replaceAll("/+$", "") + "/revoked-api-keys");
+        this.list = URI.create(withoutTrailingSlashes(provisioningUrl) + "/revoked-api-keys");
         this.tokens = tokens;
         this.clock = clock;
         this.readAt = clock.getAsLong();
@@ -60,6 +61,14 @@ public class RevokedKeys implements AutoCloseable {
                 .description("Seconds since this engine last read the list of revoked API keys")
                 .baseUnit("seconds")
                 .register(meters);
+    }
+
+    private static String withoutTrailingSlashes(String url) {
+        int end = url.length();
+        while (end > 0 && url.charAt(end - 1) == '/') {
+            end--;
+        }
+        return url.substring(0, end);
     }
 
     /** Reads the list now and then every five seconds, on a thread of its own. */
@@ -78,7 +87,7 @@ public class RevokedKeys implements AutoCloseable {
         if (keyId <= 0 || projectId == null) {
             return false;
         }
-        Instant at = rows.get(new Key(projectId, keyId));
+        Instant at = rows.get().get(new Key(projectId, keyId));
         // A token issued after the revoke is another key's that got the same number after a restore.
         return at != null && (issuedAt == null || !issuedAt.isAfter(at.plus(CLOCK_SKEW)));
     }
@@ -115,7 +124,7 @@ public class RevokedKeys implements AutoCloseable {
             }
             HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() == 200) {
-                rows = parse(mapper.readTree(response.body()));
+                rows.set(parse(mapper.readTree(response.body())));
                 version = response.headers().firstValue("ETag").orElse(null);
             } else if (response.statusCode() != 304) {
                 warn("provisioning answered HTTP " + response.statusCode());

@@ -186,6 +186,13 @@ public class JwtService {
         return revokedKeys;
     }
 
+    /** Ends the reading of the revoked key list, if there is one. */
+    public void close() {
+        if (revokedKeys != null) {
+            revokedKeys.close();
+        }
+    }
+
     /**
      * Configures audience binding. When {@code requireAud} is true (the
      * default), {@link #verify(String, String)} rejects any token whose

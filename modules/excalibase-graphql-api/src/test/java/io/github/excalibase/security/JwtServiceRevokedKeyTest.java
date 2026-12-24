@@ -21,6 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /** Every place a token is verified refuses one whose API key was revoked (EXC-1221). */
@@ -82,5 +83,16 @@ class JwtServiceRevokedKeyTest {
     @DisplayName("a signed-in user's token was made by no key and passes")
     void aUserTokenPasses() throws Exception {
         assertThat(service.verify(token(null)).projectId()).isEqualTo("proj_1");
+    }
+
+    @Test
+    @DisplayName("closing the service ends the reading of the list, and a service without one closes too")
+    void close_endsTheReading() {
+        service.close();
+        verify(keys).close();
+
+        JwtService without = new JwtService((ECPublicKey) pair.getPublic());
+        assertThat(without.revokedKeys()).isNull();
+        without.close();
     }
 }

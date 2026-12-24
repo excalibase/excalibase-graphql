@@ -205,6 +205,7 @@ public class AppConfig {
      * With {@code app.auth.*} the engine's verifier is the only one. With no metadata source nothing here differs.
      */
     @Context
+    @Bean(preDestroy = "close")
     @Requires(property = "app.security.jwt-enabled", pattern = JwtEnabledSetting.ON_PATTERN)
     JwtService jwtService(SecurityProperties security, @Value("${app.security.auth.jwks-ttl-seconds:30}") int jwksTtlSeconds,
                           @Nullable PermissionProvider permissionSource, EngineAuth engineAuth,
@@ -230,13 +231,24 @@ public class AppConfig {
             return documentService(metadata);
         }
         JwtService service = legacyService(security, Duration.ofSeconds(jwksTtlSeconds), metadata, hasJwks);
-        String platform = firstNonBlank(
-                security.multiTenant() == null ? null : security.multiTenant().provisioningUrl(), policyUrl);
-        if (hasJwks && !platform.isBlank() && provisioningTokenSource != null) {
-            service.revokedKeys(new RevokedKeys(platform, provisioningTokenSource, System::currentTimeMillis,
-                    meterRegistry != null ? meterRegistry : new SimpleMeterRegistry()).start());
+        if (hasJwks && provisioningTokenSource != null) {
+            String platform = firstNonBlank(
+                    security.multiTenant() == null ? null : security.multiTenant().provisioningUrl(), policyUrl);
+            followRevokedKeys(service, platform, provisioningTokenSource, meterRegistry);
         }
         return service;
+    }
+
+    /** The service closes what it is handed here when the engine stops. */
+    private static void followRevokedKeys(JwtService service, String platform, TokenFileSource tokens,
+                                          @Nullable MeterRegistry meters) {
+        if (platform.isBlank()) {
+            return;
+        }
+        RevokedKeys keys = new RevokedKeys(platform, tokens, System::currentTimeMillis,
+                meters != null ? meters : new SimpleMeterRegistry());
+        service.revokedKeys(keys);
+        keys.start();
     }
 
     private static JwtService engineService(EngineAuth engineAuth, boolean legacyAlsoSet) {
