@@ -58,7 +58,7 @@ public class AdminRestController {
     @Introspected
     public record ReadParams(@QueryValue @Nullable String select, @QueryValue @Nullable String order,
                              @QueryValue @Nullable String limit, @QueryValue @Nullable String offset,
-                             @QueryValue @Nullable Integer first, @QueryValue @Nullable String after,
+                             @QueryValue @Nullable String first, @QueryValue @Nullable String after,
                              @Header(PREFER) @Nullable String prefer,
                              @Header(ACCEPT_PROFILE) @Nullable String acceptProfile) {
     }
