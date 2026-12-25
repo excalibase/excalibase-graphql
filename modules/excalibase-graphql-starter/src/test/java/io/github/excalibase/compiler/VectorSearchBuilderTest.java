@@ -157,4 +157,16 @@ class VectorSearchBuilderTest {
         assertTrue(clause.get().orderByFragment().contains("p_vector_embedding_1"));
         assertEquals("[0.5]", params.get("p_vector_embedding_1"));
     }
+
+    @Test
+    void aLimitThatIsNo32BitInteger_isRefusedRatherThanCutToFit() {
+        Map<String, Object> shape = Map.of("column", "embedding", "near", List.of(0.5f), "limit", 4294967297L);
+        SchemaInfo schema = schemaWithPgvector();
+        Map<String, Object> params = new HashMap<>();
+
+        var refused = assertThrows(IllegalArgumentException.class,
+                () -> builder.buildFromMap(shape, "t", schema, params));
+
+        assertTrue(refused.getMessage().contains("limit"));
+    }
 }

@@ -89,6 +89,7 @@ public class RestApiController {
 
     /** The logic parameters: each is one group of filters, AND- or OR-joined, possibly negated. */
     private static final List<String> LOGIC_PARAMS = List.of("or", "and", "not.or", "not.and");
+    private static final String MAX_AFFECTED = "max-affected";
     private static final Set<String> RESERVED_PARAMS = Set.of("select", "order", "limit", "offset", "or", "and",
             "not.or", "not.and", "on_conflict", "first", "after");
     private static final MediaType SINGULAR_TYPE = MediaType.of("application/vnd.pgrst.object+json");
@@ -156,7 +157,7 @@ public class RestApiController {
             @PathVariable String table, @QueryValue @Nullable String select,
             @QueryValue @Nullable String order,
             @QueryValue @Nullable String limit, @QueryValue @Nullable String offset,
-            @QueryValue @Nullable Integer first, @QueryValue @Nullable String after,
+            @QueryValue @Nullable String first, @QueryValue @Nullable String after,
             @Header("Prefer") @Nullable String prefer,
             @Header("Accept-Profile") @Nullable String acceptProfile,
             HttpRequest<?> request) {
@@ -182,7 +183,7 @@ public class RestApiController {
             return handleCsv(ctx, parsed, rowLimit, rowOffset);
         }
         if (first != null) {
-            return handleCursor(ctx, parsed, first, after);
+            return handleCursor(ctx, parsed, paging("first", first, maxRows), after);
         }
         return handlePaginated(ctx, parsed, rowLimit, rowOffset, prefer);
     }
@@ -236,7 +237,7 @@ public class RestApiController {
             if (count && rows.containsKey("total_count")) {
                 long total = ((Number) rows.get("total_count")).longValue();
                 response.put("pagination", Map.of("total", total, "limit", limit == 0 ? 0 : clamped, "offset", offset));
-                String range = limit == 0 ? "*" : offset + "-" + (offset + clamped - 1);
+                String range = limit == 0 ? "*" : offset + "-" + ((long) offset + clamped - 1);
                 return Reply.ok().header("Content-Range", range + "/" + total).body((Object) response);
             }
             return Reply.ok().body((Object) response);
@@ -385,7 +386,7 @@ public class RestApiController {
         });
     }
 
-    /** A {@code limit} or {@code offset}: a non-negative integer, else the request is refused. */
+    /** A count such as {@code limit} or {@code offset}: a non-negative 32-bit integer, else the request is refused. */
     private static int paging(String name, String value, int fallback) {
         if (value == null || value.isBlank()) return fallback;
         try {
@@ -853,13 +854,14 @@ public class RestApiController {
         return false;
     }
 
+    /** The caller's cap on a write, or null when none was asked; one that cannot be read refuses the request. */
     private Integer parseMaxAffected(String prefer) {
         if (prefer == null) return null;
         for (String part : prefer.split(",")) {
             String trimmed = part.trim();
-            if (trimmed.startsWith("max-affected=")) {
-                try { return Integer.parseInt(trimmed.substring("max-affected=".length())); }
-                catch (NumberFormatException _) { return null; }
+            if (trimmed.startsWith(MAX_AFFECTED + "=")) {
+                String value = trimmed.substring(MAX_AFFECTED.length() + 1);
+                return value.isBlank() ? null : paging(MAX_AFFECTED, value, 0);
             }
         }
         return null;

@@ -795,7 +795,7 @@ public class FilterBuilder {
 
     /** A paging argument's value (limit, offset, first, last), refused when negative; null when not given. */
     public Integer nonNegative(Argument arg) {
-        Integer value = resolveIntArg(arg.getValue(), boundVariables());
+        Integer value = resolveIntArg(arg.getName(), arg.getValue(), boundVariables());
         if (value != null && value < 0) {
             throw new IllegalArgumentException("Argument '" + arg.getName() + "' must be 0 or more, not " + value);
         }
@@ -816,7 +816,7 @@ public class FilterBuilder {
     /**
      * ScopedValue holding the current operation's GraphQL variables map.
      * Bound by {@link SqlCompiler#compile(graphql.language.Document, Map)} for the duration of
-     * compilation so that nested {@link #extractValue}, {@link #resolveIntArg},
+     * compilation so that nested {@link #extractValue}, {@link #nonNegative}
      * and {@link #resolveStringArg} calls can resolve {@code $var} references
      * without threading the map through every method signature.
      */
@@ -992,16 +992,11 @@ public class FilterBuilder {
     }
 
     /**
-     * Resolves an integer from a GraphQL Value, supporting variable references.
+     * The integer argument {@code name} holds, literal or variable; null when not given.
      */
-    public Integer resolveIntArg(Value<?> value, Map<String, Object> variables) {
-        if (value instanceof VariableReference vr && variables.containsKey(vr.getName())) {
-            Object resolved = variables.get(vr.getName());
-            if (resolved instanceof Number number) return number.intValue();
-            return null;
-        }
-        if (value instanceof IntValue iv) return iv.getValue().intValue();
-        return null;
+    private static Integer resolveIntArg(String name, Value<?> value, Map<String, Object> variables) {
+        if (value instanceof VariableReference vr) return IntArguments.read(name, variables.get(vr.getName()));
+        return value instanceof NullValue ? null : IntArguments.read(name, value);
     }
 
     /**

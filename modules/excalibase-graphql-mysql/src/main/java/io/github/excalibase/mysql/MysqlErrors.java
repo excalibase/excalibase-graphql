@@ -5,6 +5,7 @@ import io.github.excalibase.errors.DataErrors;
 
 import java.sql.SQLException;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -38,6 +39,12 @@ final class MysqlErrors {
     private static final int UNKNOWN_COLUMN = 1054;
     private static final int PARSE_ERROR = 1064;
     private static final int NO_SUCH_TABLE = 1146;
+    /**
+     * What MySQL raises for a regular expression it cannot compile or finish: syntax, escape, parenthesis, interval,
+     * back reference, look-behind, bracket, range, stack, time and size. Its internal regex error (3687) is not one.
+     */
+    private static final Set<Integer> BAD_REGEX = Set.of(3688, 3689, 3690, 3691, 3692, 3693, 3694, 3695, 3696,
+            3697, 3698, 3699, 3700, 3887, 4007);
     /** The full-text parser's own words; the server's SQL parser begins "You have an error in your SQL syntax". */
     private static final String BAD_SEARCH_HEAD = "syntax error,";
     private static final String FULL_TEXT_INDEX_REQUIRED = "full_text_index_required";
@@ -64,6 +71,9 @@ final class MysqlErrors {
 
     static Optional<DataError> describe(SQLException failure) {
         String message = failure.getMessage() == null ? "" : failure.getMessage();
+        if (BAD_REGEX.contains(failure.getErrorCode())) {
+            return Optional.of(DataError.badRequest(DataError.INVALID_VALUE, "The regular expression is not valid"));
+        }
         return Optional.ofNullable(switch (failure.getErrorCode()) {
             case DUPLICATE_ENTRY -> {
                 String key = group(KEY, message);

@@ -163,4 +163,19 @@ class MysqlErrorsTest {
                 .extracting(DataError::status, DataError::code, DataError::databaseCode)
                 .containsExactly(400, DataError.INVALID_VALUE, "1064");
     }
+
+    @Test
+    void aRegularExpressionItCannotRead_isAnInvalidValueInOurWords() {
+        for (int code : new int[] {3688, 3691, 3696, 3699, 4007}) {
+            assertThat(describe(new SQLException("Mismatched parenthesis in regular expression.", "HY000", code)))
+                    .extracting(DataError::status, DataError::code, DataError::message)
+                    .containsExactly(400, DataError.INVALID_VALUE, "The regular expression is not valid");
+        }
+    }
+
+    @Test
+    void anInternalRegexError_staysTheServers() {
+        assertThat(dialect.describeError(new SQLException("Internal error in the regular expression library.",
+                "HY000", 3687))).isEmpty();
+    }
 }

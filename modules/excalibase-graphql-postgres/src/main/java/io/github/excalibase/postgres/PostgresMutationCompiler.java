@@ -1,6 +1,7 @@
 package io.github.excalibase.postgres;
 
 import graphql.language.*;
+import io.github.excalibase.compiler.IntArguments;
 import io.github.excalibase.compiler.InsertRow;
 import io.github.excalibase.compiler.InsertRowParser;
 import io.github.excalibase.compiler.FilterBuilder;
@@ -378,8 +379,9 @@ public class PostgresMutationCompiler implements MutationCompiler {
     private int parseAtMost(Field field, Map<String, Object> variables, MutationBuilder shared) {
         Argument atMostArg = shared.findArg(field, ARG_AT_MOST);
         if (atMostArg != null) {
-            Object val = MutationBuilder.extractValue(atMostArg.getValue(), variables);
-            if (val instanceof Number number) return number.intValue();
+            Integer atMost = IntArguments.read(ARG_AT_MOST,
+                    MutationBuilder.extractValue(atMostArg.getValue(), variables));
+            if (atMost != null) return atMost;
         }
         return 1;
     }

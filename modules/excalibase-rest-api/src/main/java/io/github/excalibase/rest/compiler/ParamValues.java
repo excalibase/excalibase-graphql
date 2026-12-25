@@ -14,11 +14,15 @@ import org.springframework.jdbc.core.SqlParameterValue;
 import java.math.BigDecimal;
 import java.sql.Types;
 import java.util.List;
+import java.util.Set;
 
 /** The bind value of a request value, by its column's type. */
 final class ParamValues {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
+    /** The integer types narrower than 64 bits, whose range the database judges itself. */
+    private static final Set<String> NARROW_INTEGERS = Set.of("smallint", "int2", "integer", "int4", "int",
+            "smallserial", "serial");
 
     private final SchemaInfo schemaInfo;
     private final SqlDialect dialect;
@@ -133,6 +137,8 @@ final class ParamValues {
         if (type == null) return value;
         if (ArrayColumns.isArray(type)) return new SqlParameterValue(Types.OTHER, value);
         ColumnValueCheck.require(table, column, type, value);
+        // Sent as written, a number past the column's range is the database's refusal, not another type to compare.
+        if (serverCasts && NARROW_INTEGERS.contains(type.toLowerCase())) return new SqlParameterValue(Types.OTHER, value);
         try {
             return switch (type.toLowerCase()) {
                 case "integer", "int4", "serial" -> Integer.parseInt(value);

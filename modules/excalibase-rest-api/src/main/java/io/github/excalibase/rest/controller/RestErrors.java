@@ -28,8 +28,9 @@ final class RestErrors {
 
     private static final Logger log = LoggerFactory.getLogger(RestErrors.class);
 
-    /** The value a Postgres input function quotes when it cannot read it: {@code ...: "value"}. */
-    private static final Pattern QUOTED_VALUE = Pattern.compile(": \"(.*)\"$");
+    /** The value a Postgres input function quotes: {@code ...: "value"}, or {@code value "v" is out of range ...}. */
+    private static final Pattern QUOTED_VALUE =
+            Pattern.compile("(?:: |^value (?=.* is out of range))\"(.*?)\"(?:$| is out of range)");
 
     private RestErrors() {
     }

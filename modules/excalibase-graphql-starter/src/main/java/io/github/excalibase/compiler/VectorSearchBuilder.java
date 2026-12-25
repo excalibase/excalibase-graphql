@@ -76,7 +76,7 @@ public class VectorSearchBuilder {
             case StringValue sv when KEY_COLUMN.equals(name) -> shape.put(KEY_COLUMN, sv.getValue());
             case StringValue sv when KEY_DISTANCE.equals(name) -> shape.put(KEY_DISTANCE, sv.getValue());
             case EnumValue ev when KEY_DISTANCE.equals(name) -> shape.put(KEY_DISTANCE, ev.getName());
-            case IntValue iv when KEY_LIMIT.equals(name) -> shape.put(KEY_LIMIT, iv.getValue().intValue());
+            case IntValue iv when KEY_LIMIT.equals(name) -> shape.put(KEY_LIMIT, iv.getValue());
             case ArrayValue av when "near".equals(name) -> {
                 List<Float> floats = new ArrayList<>(av.getValues().size());
                 for (Value<?> elementValue : av.getValues()) floats.add(toFloat(elementValue));
@@ -117,7 +117,7 @@ public class VectorSearchBuilder {
         List<Float> embedding = embeddingOpt.get();
 
         String distance = shape.get(KEY_DISTANCE) instanceof String distanceValue ? distanceValue : "L2";
-        Integer limit = shape.get(KEY_LIMIT) instanceof Number limitValue ? limitValue.intValue() : null;
+        Integer limit = IntArguments.read(KEY_LIMIT, shape.get(KEY_LIMIT));
 
         Optional<String> op = dialect.vectorDistanceOperator(distance);
         if (op.isEmpty()) return Optional.empty();
