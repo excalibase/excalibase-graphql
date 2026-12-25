@@ -353,8 +353,7 @@ class WsRuntimeTest {
         rt.closeForMissedChanges("p1");
         rt.closeForMissedChanges("p1");
 
-        Thread.sleep(1000);
-        assertThat(later).isEmpty();
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(2)).until(later::isEmpty);
         // Not dropped: the second gap is as real as the first.
         await().atMost(Duration.ofSeconds(5)).until(() -> later.size() == 1);
         assertThat(later.getFirst()).isGreaterThan(1500);
