@@ -643,9 +643,10 @@ public class RestApiController {
     private Optional<HttpResponse<Object>> executeDmlTransaction(Dml dml, WriteRetry.Run run) {
         return inTransaction(status -> {
             try {
-                boolean represent = dml.maxAffected() != null || preferContains(dml.prefer(), PREFER_REPRESENTATION);
+                // Without rows asked for, the write answers only their number: they are never gathered.
+                boolean represent = preferContains(dml.prefer(), PREFER_REPRESENTATION);
                 String json = executeDmlQuery(dml.compiled(), represent);
-                HttpResponse<Object> overflow = checkMaxAffected(json, dml.maxAffected(), status);
+                HttpResponse<Object> overflow = checkMaxAffected(json, represent, dml.maxAffected(), status);
                 if (overflow != null) return Optional.of(overflow);
                 if (dml.rollback()) status.setRollbackOnly();
                 return Optional.of(buildDmlResponse(json, dml.prefer(), dml.successStatus(), dml.table(), dml.rollback(), dml.scope().keys()));
@@ -705,14 +706,17 @@ public class RestApiController {
 
     private String executeDmlQuery(RestQueryCompiler.CompiledResult compiled, boolean represent) {
         if (compiled.write() != null) return compiled.write().run(namedJdbc, represent);
-        List<String> rows = namedJdbc.queryForList(compiled.sql(), new MapSqlParameterSource(compiled.params()), String.class);
+        String sql = represent ? compiled.sql() : compiled.countSql();
+        List<String> rows = namedJdbc.queryForList(sql, new MapSqlParameterSource(compiled.params()), String.class);
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    private HttpResponse<Object> checkMaxAffected(String json, Integer maxAffected, TransactionStatus status) {
-        if (maxAffected == null || json == null) return null;
-        List<?> affected = parseJsonList(json);
-        if (affected.size() > maxAffected) {
+    /** {@code answer}: the written rows when {@code represent}, else their number. */
+    private HttpResponse<Object> checkMaxAffected(String answer, boolean represent, Integer maxAffected,
+                                                  TransactionStatus status) {
+        if (maxAffected == null || answer == null) return null;
+        long affected = represent ? parseJsonList(answer).size() : Long.parseLong(answer);
+        if (affected > maxAffected) {
             status.setRollbackOnly();
             return Reply.badRequest().body(errorBody(BAD_REQUEST, "Affected rows exceed max-affected limit"));
         }

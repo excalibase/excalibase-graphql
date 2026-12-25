@@ -44,13 +44,19 @@ public class DataSourceConfig {
         return new DataSourceSettings(url, username, password, driverClassName);
     }
 
+    @Singleton
+    AnswerLimits answerLimits(@Value("${app.max-answer-bytes:8388608}") long bytes,
+                              @Value("${app.max-answer-bytes-mysql:12582912}") long mysqlBytes) {
+        return new AnswerLimits(bytes, mysqlBytes);
+    }
+
     @Context
     @Bean(preDestroy = "close")
     DynamicRoutingDataSource dataSource(DataSourceSettings properties,
                           @Value("${app.security.multi-tenant.provisioning-url:}") String tenantProvisioningUrl,
                           @Nullable DynamicDataSourceManager dataSourceManager, MeterRegistry meters,
                           EngineAvailabilityGuard engineGuard,
-                          @Value("${app.database-type:postgres}") String databaseType) {
+                          @Value("${app.database-type:postgres}") String databaseType, AnswerLimits limits) {
         engineGuard.check();
         if (QueryEngineFactory.serves(databaseType)) {
             log.info("Document database mode ({}): no JDBC pool", databaseType);
@@ -59,7 +65,7 @@ public class DataSourceConfig {
         boolean multiTenant = tenantProvisioningUrl != null && !tenantProvisioningUrl.isBlank();
         DataSource configured = null;
         if (registersDefault(properties.url(), properties.username(), properties.password(), multiTenant)) {
-            HikariDataSource pool = singleDatabasePool(properties, ConnectionBounds.DEFAULT_READ_TIMEOUT);
+            HikariDataSource pool = singleDatabasePool(properties, ConnectionBounds.DEFAULT_READ_TIMEOUT, limits);
             pool.setMetricsTrackerFactory(new MicrometerMetricsTrackerFactory(meters));
             configured = pool;
             log.info("DataSource registered: {}", properties.url());
@@ -72,6 +78,11 @@ public class DataSourceConfig {
 
     /** The configured database's pool, bounded like a project's so a server that stops answering fails the request. */
     static HikariDataSource singleDatabasePool(DataSourceSettings properties, Duration readTimeout) {
+        return singleDatabasePool(properties, readTimeout, AnswerLimits.DEFAULTS);
+    }
+
+    static HikariDataSource singleDatabasePool(DataSourceSettings properties, Duration readTimeout,
+                                               AnswerLimits limits) {
         HikariDataSource hikari = new HikariDataSource();
         hikari.setJdbcUrl(properties.url());
         if (DatabaseEngine.ofJdbcUrl(properties.url()) != DatabaseEngine.SQLITE) {
@@ -83,6 +94,7 @@ public class DataSourceConfig {
         }
         hikari.setInitializationFailTimeout(-1);
         ConnectionBounds.apply(hikari, DatabaseEngine.ofJdbcUrl(properties.url()), readTimeout);
+        limits.apply(hikari, DatabaseEngine.ofJdbcUrl(properties.url()));
         return hikari;
     }
 
@@ -120,8 +132,8 @@ public class DataSourceConfig {
     }
 
     @Singleton
-    JdbcTemplate jdbcTemplate(DataSource dataSource) {
-        return new CutResultAwareJdbcTemplate(dataSource);
+    JdbcTemplate jdbcTemplate(DataSource dataSource, AnswerLimits limits) {
+        return new CutResultAwareJdbcTemplate(dataSource, limits.mysqlBytes());
     }
 
     @Singleton

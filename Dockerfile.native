@@ -40,4 +40,4 @@ FROM engine-${ENGINE}
 
 EXPOSE 10000
 
-ENTRYPOINT ["/app/excalibase-graphql-api"]
+ENTRYPOINT ["/app/excalibase-graphql-api", "-XX:+ExitOnOutOfMemoryError"]

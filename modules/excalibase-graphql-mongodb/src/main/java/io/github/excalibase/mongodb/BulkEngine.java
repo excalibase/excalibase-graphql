@@ -38,10 +38,10 @@ final class BulkEngine implements MongoRest.BulkWrites {
 
     @Override
     public List<Map<String, Object>> deleteWhere(CollectionDef def, MaskView view, UserContext caller,
-                                                 Map<String, Object> filter, int cap) {
+                                                 Map<String, Object> filter, int cap, boolean returned) {
         Cond user = where.compile(def, view.filterable(def), filter);
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Document removed : mutations.deleteWhere(def, caller, user, cap)) {
+        for (Document removed : mutations.deleteWhere(def, caller, user, cap, returned)) {
             rows.add(row(def, view, removed));
         }
         return rows;

@@ -59,6 +59,24 @@ class DataErrorsTest {
     }
 
     @Test
+    @DisplayName("a driver that stopped reading an answer over its bound is a too-large result, not an outage")
+    void anAnswerOverTheDriversBound_isTooLarge() {
+        var postgres = new SQLException("Result set exceeded maxResultBuffer limit.", "08S01");
+
+        assertThat(DataErrors.describe(new DataAccessResourceFailureException("read", postgres), null))
+                .map(DataError::code).contains(DataError.RESULT_TOO_LARGE);
+    }
+
+    @Test
+    @DisplayName("a message a database function raised does not pass for the driver's")
+    void aRaisedMessageNamingTheSetting_isNotTooLarge() {
+        var raised = new SQLException("ERROR: maxResultBuffer", "P0001");
+
+        assertThat(DataErrors.describe(raised, null).map(DataError::code))
+                .isNotEqualTo(Optional.of(DataError.RESULT_TOO_LARGE));
+    }
+
+    @Test
     @DisplayName("a database that cannot be reached is a 503 project_unavailable, with none of the driver's text")
     void anUnreachableDatabase_isServiceUnavailable() {
         for (Throwable failure : new Throwable[] {state("08006"), state("08001"), state("57P01"), state("57P03"),

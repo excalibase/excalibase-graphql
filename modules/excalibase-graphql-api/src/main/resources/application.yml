@@ -89,6 +89,8 @@ app:
   canonical-db-ids: ${APP_CANONICAL_DB_IDS:false}   # a database's db- id is accepted wherever its project id is (EXC-947); needs the multi-tenant provisioning URL
   database-type: postgres
   max-rows: 30
+  max-answer-bytes: 8388608   # an answer over this from Postgres or DocumentDB is refused 413 result_too_large; APP_MAX_ANSWER_BYTES
+  max-answer-bytes-mysql: 12582912   # the same for MySQL, also the driver's largest packet; APP_MAX_ANSWER_BYTES_MYSQL
   max-request-body: 8MB   # a request body over this is a 413 before it is read (EXC-726); APP_MAX_REQUEST_BODY
   cap-nested-lists: false   # true: a nested list or REST embed without a limit is cut at max-rows, as a top-level list is
   max-query-depth: 15

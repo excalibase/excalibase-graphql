@@ -181,6 +181,14 @@ public interface SqlDialect {
         return features().contains(feature);
     }
 
+    /**
+     * The fetch size that makes the driver hand rows over one at a time, so the rows a write reads back can be
+     * counted and refused before they are all in memory; 0 where the driver bounds a whole result itself.
+     */
+    default int readBackFetchSize() {
+        return 0;
+    }
+
     /** Appended to a SELECT whose rows a write then changes, so no other writer slips between them. */
     default String lockRows() {
         return " FOR UPDATE";

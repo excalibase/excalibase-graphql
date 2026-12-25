@@ -33,6 +33,7 @@ public final class TenantDataSourceFactory implements Function<VaultCredentials,
   private final int poolSize;
   private final Path root;
   private final Duration readTimeout;
+  private AnswerLimits limits = AnswerLimits.DEFAULTS;
 
   public TenantDataSourceFactory(TenantDbSslMode sslMode, int poolSize) {
     this(sslMode, poolSize, DEFAULT_READ_TIMEOUT);
@@ -40,6 +41,11 @@ public final class TenantDataSourceFactory implements Function<VaultCredentials,
 
   public TenantDataSourceFactory(TenantDbSslMode sslMode, int poolSize, Duration readTimeout) {
     this(sslMode, poolSize, createPrivateRoot(), readTimeout);
+  }
+
+  public TenantDataSourceFactory(TenantDbSslMode sslMode, int poolSize, Duration readTimeout, AnswerLimits limits) {
+    this(sslMode, poolSize, readTimeout);
+    this.limits = limits;
   }
 
   TenantDataSourceFactory(TenantDbSslMode sslMode, int poolSize, Path root) {
@@ -101,6 +107,7 @@ public final class TenantDataSourceFactory implements Function<VaultCredentials,
     config.setMaximumPoolSize(poolSize);
     config.setMinimumIdle(1);
     ConnectionBounds.apply(config, creds.engine(), readTimeout);
+    limits.apply(config, creds.engine());
     config.setIdleTimeout(300_000);
     config.setMaxLifetime(900_000);
     config.setPoolName("tenant-" + creds.host() + "-" + creds.database());

@@ -143,7 +143,8 @@ class TenantDocumentEnginesTest {
         Map<String, Object> settings = builtFor(engines.engineFor(PROJECT_A)).settings();
 
         assertThat(settings.keySet()).containsExactlyInAnyOrder("host", "port", "username", "password", "database",
-                "collections", "sslContext", "permissions", "maxTimeMs", "maxRows");
+                "collections", "sslContext", "permissions", "maxTimeMs", "maxRows",
+                "maxAnswerBytes");
     }
 
     @Test

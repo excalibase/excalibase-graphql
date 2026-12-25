@@ -52,9 +52,9 @@ final class MongoRest {
         List<String> updateWhere(CollectionDef def, MaskView view, UserContext caller, Map<String, Object> where,
                                  Map<String, Object> input, int cap);
 
-        /** @return the documents removed, as the caller's select permission shows them */
+        /** @return the documents removed, as the caller's select permission shows them when {@code returned} */
         List<Map<String, Object>> deleteWhere(CollectionDef def, MaskView view, UserContext caller, Map<String, Object> where,
-                                              int cap);
+                                              int cap, boolean returned);
     }
 
     /** Runs one GraphQL request as the caller: the engine itself. */
@@ -98,6 +98,8 @@ final class MongoRest {
             return failure(403, PermissionCheckException.CODE, e.getMessage());
         } catch (RequestException e) {
             return failure(400, BAD_REQUEST, e.getMessage());
+        } catch (AnswerTooLargeException e) {
+            return tooLarge(e.getMessage());
         } catch (RuntimeException e) {
             if (NotWritable.is(e)) {
                 log.warn("MongoDB takes no writes now: {}", e.getClass().getSimpleName());
@@ -137,8 +139,10 @@ final class MongoRest {
         boolean typed = !grant.settable().isEmpty();
         boolean readable = view.access(def).read();
         String field = GraphqlSchemas.createField(def);
+        // Without a representation asked for, only the id is read back, never the whole document.
+        String answered = request.representation() ? selection(def, view) : ID;
         String query = "mutation" + (typed ? "($input: " + type + "CreateInput!)" : "") + " { " + field
-                + (typed ? "(input: $input)" : "") + " { " + (readable ? selection(def, view) : "affected_rows") + " } }";
+                + (typed ? "(input: $input)" : "") + " { " + (readable ? answered : "affected_rows") + " } }";
         Map<String, Object> result = executor.run(query, typed ? Map.of(INPUT, input) : Map.of(), caller);
         return answer(result, field, CREATED, request.representation() && readable, CREATED);
     }
@@ -201,7 +205,7 @@ final class MongoRest {
             List<String> ids = bulk.updateWhere(def, view, caller, where, input, cap);
             return represent ? stored(def, view, ids, caller, 200) : new DocumentRestResponse(204, null);
         }
-        List<Map<String, Object>> removed = bulk.deleteWhere(def, view, caller, where, cap);
+        List<Map<String, Object>> removed = bulk.deleteWhere(def, view, caller, where, cap, represent);
         return represent ? new DocumentRestResponse(200, removed) : new DocumentRestResponse(204, null);
     }
 
@@ -227,7 +231,8 @@ final class MongoRest {
             declaration += ", $input: " + type + "UpdateInput!";
             arguments += ", input: $input";
         }
-        String query = "mutation(" + declaration + ") { " + field + "(" + arguments + ") { " + selection(def, view) + " } }";
+        String answered = request.representation() ? selection(def, view) : ID;
+        String query = "mutation(" + declaration + ") { " + field + "(" + arguments + ") { " + answered + " } }";
         DocumentRestResponse answer = answer(executor.run(query, variables, caller), field, 200, request.representation(), 404);
         if (answer.status() != 200) {
             return answer;
@@ -296,6 +301,9 @@ final class MongoRest {
         if (extensions instanceof Map<?, ?> map && DataError.DATABASE_NOT_WRITABLE.equals(map.get("code"))) {
             return notWritable();
         }
+        if (extensions instanceof Map<?, ?> map && DataError.RESULT_TOO_LARGE.equals(map.get("code"))) {
+            return tooLarge(message);
+        }
         if (INTERNAL_MESSAGE.equals(message)) {
             return failure(500, INTERNAL, message);
         }
@@ -303,6 +311,10 @@ final class MongoRest {
             return failure(400, BAD_REQUEST, "A value has the wrong type for its field");
         }
         return failure(400, BAD_REQUEST, message);
+    }
+
+    private static DocumentRestResponse tooLarge(String message) {
+        return failure(DataError.resultTooLarge().status(), DataError.RESULT_TOO_LARGE, message);
     }
 
     private static DocumentRestResponse denied() {

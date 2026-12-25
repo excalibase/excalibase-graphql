@@ -17,7 +17,7 @@ import java.util.Set;
  * {@code uri} or the named connection settings of {@link MongoConnection}, {@code database}, {@code collections} (declared fields, see {@link Catalog}),
  * {@code policies} / {@code columnPolicies} (the shared rls-core models), {@code openCollections}
  * (names, or {@code "*"}, served without row rules), and the limits {@code maxRows},
- * {@code maxFields}, {@code maxTimeMs} and {@code maxRelationDepth} (relations followed in a row, 0 to 5, default 2), and an optional {@code sslContext} for a private CA. Writes are granted only
+ * {@code maxFields}, {@code maxAnswerBytes} (bytes of documents one request may read), {@code maxTimeMs} and {@code maxRelationDepth} (relations followed in a row, 0 to 5, default 2), and an optional {@code sslContext} for a private CA. Writes are granted only
  * by {@code permissions}: hand-written policies govern reads and grant no insert, update or delete to any role. The
  * service role is not judged by either source, so it can write under both.
  */
@@ -49,7 +49,8 @@ public final class MongoQueryEngineProvider implements QueryEngineProvider {
             return new MongoQueryEngine(catalog, rows, columns, new WriteSecurity(catalog, rules.writes()), runner,
                     MongoCapabilities.STANDARD, new MongoQueryEngine.Limits(
                             (int) number(settings, "maxRows", DEFAULT_MAX_ROWS),
-                            (int) number(settings, "maxFields", DEFAULT_MAX_FIELDS), hops));
+                            (int) number(settings, "maxFields", DEFAULT_MAX_FIELDS), hops,
+                            number(settings, "maxAnswerBytes", MongoQueryEngine.Limits.DEFAULT_MAX_ANSWER_BYTES)));
         } catch (RuntimeException e) {
             runner.close();
             throw e;

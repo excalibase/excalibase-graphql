@@ -48,7 +48,12 @@ public class RestQueryCompiler {
     private final RestFilterSql filterSql;
 
     /** {@code write} runs a write on a database without RETURNING in place of {@code sql}. */
-    public record CompiledResult(String sql, Map<String, Object> params, KeyedWrite write) {
+    /** @param countSql for a write run by one statement: the same write, answering only how many rows it wrote */
+    public record CompiledResult(String sql, Map<String, Object> params, KeyedWrite write, String countSql) {
+        public CompiledResult(String sql, Map<String, Object> params, KeyedWrite write) {
+            this(sql, params, write, null);
+        }
+
         public CompiledResult(String sql, Map<String, Object> params) {
             this(sql, params, null);
         }
@@ -269,7 +274,7 @@ public class RestQueryCompiler {
             return new CompiledResult(insert, params, keyed.insert(List.of(new KeyedWrites.Insert(insert, params, bound)), false));
         }
         String cte = WITH + CTE_INS + AS_OPEN + insert + RETURNING_ALL;
-        return new CompiledResult(cte + SPACE + output(table, CTE_INS, false, List.of(RlsOp.INSERT), params), params);
+        return written(cte, table, CTE_INS, false, List.of(RlsOp.INSERT), params);
     }
 
     /** {@code INSERT INTO t(cols) VALUES (...)} of {@code row}, its values bound in {@code params} and {@code bound}. */
@@ -298,7 +303,7 @@ public class RestQueryCompiler {
         }
         Map<String, Object> params = new LinkedHashMap<>();
         String cte = WITH + CTE_INS + AS_OPEN + bulkInsertSql(table, quotedTable, written, colNames, params) + RETURNING_ALL;
-        return new CompiledResult(cte + SPACE + output(table, CTE_INS, true, List.of(RlsOp.INSERT), params), params);
+        return written(cte, table, CTE_INS, true, List.of(RlsOp.INSERT), params);
     }
 
     private static void requireBulkSize(List<Map<String, Object>> rows) {
@@ -382,7 +387,7 @@ public class RestQueryCompiler {
         }
         String insert = insertSql(table, quotedTable, row, params, new LinkedHashMap<>());
         String cte = WITH + CTE_INS + AS_OPEN + insert + conflictClause(table, input, conflictCols, mode, params) + RETURNING_ALL;
-        return new CompiledResult(cte + SPACE + output(table, CTE_INS, false, checksOf(mode), params), params);
+        return written(cte, table, CTE_INS, false, checksOf(mode), params);
     }
 
     /**
@@ -405,7 +410,7 @@ public class RestQueryCompiler {
         Map<String, Object> merged = new LinkedHashMap<>();
         columnsOf(rows).forEach(column -> merged.put(column, null));
         String cte = WITH + CTE_INS + AS_OPEN + insert + conflictClause(table, merged, conflictCols, mode, params) + RETURNING_ALL;
-        return new CompiledResult(cte + SPACE + output(table, CTE_INS, true, checksOf(mode), params), params);
+        return written(cte, table, CTE_INS, true, checksOf(mode), params);
     }
 
     private static List<RlsOp> checksOf(Conflict mode) {
@@ -570,7 +575,7 @@ public class RestQueryCompiler {
             return new CompiledResult(update, params, keyed.update(update, where.toString(), params, set));
         }
         String cte = WITH + CTE_UPD + AS_OPEN + update + RETURNING_ALL;
-        return new CompiledResult(cte + SPACE + output(table, CTE_UPD, true, List.of(RlsOp.UPDATE), params), params);
+        return written(cte, table, CTE_UPD, true, List.of(RlsOp.UPDATE), params);
     }
 
     public CompiledResult compileDelete(String table, List<FilterSpec> filters) {
@@ -587,7 +592,7 @@ public class RestQueryCompiler {
             return new CompiledResult(delete, params, keyed.delete(delete, where.toString(), params));
         }
         String cte = WITH + CTE_DEL + AS_OPEN + delete + RETURNING_ALL;
-        return new CompiledResult(cte + SPACE + output(table, CTE_DEL, true, List.of(), params), params);
+        return written(cte, table, CTE_DEL, true, List.of(), params);
     }
 
     /**
@@ -693,7 +698,25 @@ public class RestQueryCompiler {
      * only, or none when the caller may not select the table. When any written row fails its permission
      * check the statement raises, so the whole write rolls back.
      */
-    private String output(String table, String cte, boolean many, List<RlsOp> checks, Map<String, Object> params) {
+    private CompiledResult written(String write, String table, String cte, boolean many, List<RlsOp> checks,
+                                   Map<String, Object> params) {
+        String answer = output(table, cte, many, params);
+        String count = SELECT + "count(*)" + FROM + cte;
+        List<String> violations = violations(table, cte, checks, params);
+        return new CompiledResult(write + SPACE + checked(answer, violations), params, null,
+                write + SPACE + checked(count, violations));
+    }
+
+    /** {@code result}, raising instead when a written row fails its permission check. */
+    private static String checked(String result, List<String> violations) {
+        if (violations.isEmpty()) {
+            return result;
+        }
+        return SELECT + "CASE WHEN " + PermissionCheckFailedException.raiseWhen(String.join(OR, violations))
+                + " IS NULL THEN (" + result + ") END";
+    }
+
+    private String output(String table, String cte, boolean many, Map<String, Object> params) {
         String rows;
         if (access.permits(table, RlsOp.SELECT)) {
             StringBuilder readable = new StringBuilder();
@@ -704,13 +727,7 @@ public class RestQueryCompiler {
             rows = SELECT + "NULL" + FROM + cte + WHERE + "FALSE";
         }
         String json = many ? dialect.coalesceArray(dialect.aggregateArray(dialect.rowToJson(OUT))) : dialect.rowToJson(OUT);
-        String result = SELECT + json + FROM + parens(rows) + SPACE + OUT;
-        List<String> violations = violations(table, cte, checks, params);
-        if (violations.isEmpty()) {
-            return result;
-        }
-        return SELECT + "CASE WHEN " + PermissionCheckFailedException.raiseWhen(String.join(OR, violations))
-                + " IS NULL THEN (" + result + ") END";
+        return SELECT + json + FROM + parens(rows) + SPACE + OUT;
     }
 
     private List<String> violations(String table, String cte, List<RlsOp> checks, Map<String, Object> params) {

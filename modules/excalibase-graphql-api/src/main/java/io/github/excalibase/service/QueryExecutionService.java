@@ -8,6 +8,7 @@ import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.errors.ResultTooLarge;
+import io.github.excalibase.compiler.BoundedAnswers;
 import io.github.excalibase.config.datasource.CutResultAwareJdbcTemplate;
 import io.github.excalibase.spi.MutationExecutor;
 import io.github.excalibase.utils.SqlUtils;
@@ -190,7 +191,8 @@ public class QueryExecutionService {
         // Wrap the active connection so the existing MutationExecutor SPI works
         // inside our manual transaction. suppressClose=true keeps lifecycle ours.
         SingleConnectionDataSource scds = new SingleConnectionDataSource(conn, true);
-        NamedParameterJdbcTemplate connBoundJdbc = new NamedParameterJdbcTemplate(new CutResultAwareJdbcTemplate(scds));
+        NamedParameterJdbcTemplate connBoundJdbc = new NamedParameterJdbcTemplate(namedJdbc.getJdbcOperations() instanceof BoundedAnswers bounded
+                ? new CutResultAwareJdbcTemplate(scds, bounded.maxAnswerBytes()) : new CutResultAwareJdbcTemplate(scds));
         String json = mutationExecutor.execute(compiled, params, connBoundJdbc);
         return wrapResult(json);
     }

@@ -67,11 +67,17 @@ final class MongoQueryEngine implements QueryEngine {
     private final int maxRows;
     private final int maxFields;
     private final int maxHops;
+    private final long maxAnswerBytes;
     private final Map<String, GraphQL> engines = new ConcurrentHashMap<>();
 
     /** What one request may ask for: rows in one list, and fields in one query. */
-    record Limits(int maxRows, int maxFields, int maxHops) {
+    record Limits(int maxRows, int maxFields, int maxHops, long maxAnswerBytes) {
         static final int DEFAULT_MAX_HOPS = 2;
+        static final long DEFAULT_MAX_ANSWER_BYTES = 8L * 1024 * 1024;
+
+        Limits(int maxRows, int maxFields, int maxHops) {
+            this(maxRows, maxFields, maxHops, DEFAULT_MAX_ANSWER_BYTES);
+        }
 
         Limits(int maxRows, int maxFields) {
             this(maxRows, maxFields, DEFAULT_MAX_HOPS);
@@ -92,6 +98,7 @@ final class MongoQueryEngine implements QueryEngine {
         this.maxRows = limits.maxRows();
         this.maxFields = limits.maxFields();
         this.maxHops = limits.maxHops();
+        this.maxAnswerBytes = limits.maxAnswerBytes();
         this.restSurface = new MongoRest(catalog, capabilities, who -> MaskView.of(catalog, columns, rows, writes, who), this::execute,
                 new BulkEngine(mutations, where), limits.maxRows());
         this.openApi = new MongoOpenApi(catalog, capabilities, limits.maxRows());
@@ -105,13 +112,12 @@ final class MongoQueryEngine implements QueryEngine {
                 .variables(variables == null ? Map.of() : variables)
                 .graphQLContext(Map.of(CALLER, caller, VIEW, view))
                 .build();
-        ExecutionResult result = engineFor(view).execute(input);
-        return result.toSpecification();
+        return AnswerBudget.forRequest(maxAnswerBytes, () -> engineFor(view).execute(input).toSpecification());
     }
 
     @Override
     public DocumentRestResponse rest(DocumentRestRequest request, UserContext caller) {
-        return restSurface.handle(request, caller);
+        return AnswerBudget.forRequest(maxAnswerBytes, () -> restSurface.handle(request, caller));
     }
 
     @Override
@@ -321,6 +327,11 @@ final class MongoQueryEngine implements QueryEngine {
                 DataFetcherExceptionHandlerParameters parameters) {
             Throwable cause = parameters.getException();
             String message = "Internal server error";
+            if (cause instanceof AnswerTooLargeException) {
+                var tooLarge = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())
+                        .message(cause.getMessage()).extensions(Map.of("code", DataError.RESULT_TOO_LARGE)).build();
+                return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(tooLarge).build());
+            }
             if (Outage.is(cause)) {
                 log.warn("MongoDB out of reach: {}", cause.getClass().getSimpleName());
                 var unavailable = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())

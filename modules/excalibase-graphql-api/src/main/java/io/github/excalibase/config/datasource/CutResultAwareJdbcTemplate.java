@@ -1,5 +1,6 @@
 package io.github.excalibase.config.datasource;
 
+import io.github.excalibase.compiler.BoundedAnswers;
 import io.github.excalibase.errors.ResultTooLarge;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -17,7 +18,7 @@ import org.springframework.jdbc.core.ResultSetExtractor;
  * A template that refuses an answer the database cut short, which it reports only as a warning on the statement.
  * It notes whether a read's answer came back missing, because a full warning list is only suspect then.
  */
-public class CutResultAwareJdbcTemplate extends JdbcTemplate {
+public class CutResultAwareJdbcTemplate extends JdbcTemplate implements BoundedAnswers {
 
     /** The column every compiled read answers in, and what an empty answer of it reads. */
     private static final String ANSWER = "body";
@@ -25,8 +26,20 @@ public class CutResultAwareJdbcTemplate extends JdbcTemplate {
 
     private final ThreadLocal<Boolean> answerMissing = new ThreadLocal<>();
 
+    private final long maxAnswerBytes;
+
     public CutResultAwareJdbcTemplate(DataSource dataSource) {
+        this(dataSource, AnswerLimits.DEFAULT_MYSQL_BYTES);
+    }
+
+    public CutResultAwareJdbcTemplate(DataSource dataSource, long maxAnswerBytes) {
         super(dataSource);
+        this.maxAnswerBytes = maxAnswerBytes;
+    }
+
+    @Override
+    public long maxAnswerBytes() {
+        return maxAnswerBytes;
     }
 
     @Override

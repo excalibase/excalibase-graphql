@@ -1,5 +1,6 @@
 package io.github.excalibase.document;
 
+import io.github.excalibase.config.datasource.AnswerLimits;
 import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.metadata.DocumentCollections;
 import io.github.excalibase.permissions.PermissionProvider;
@@ -79,6 +80,13 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
         return thread;
     });
 
+    /** Under the default answer limit. */
+    public DocumentEngines(String databaseType, String uri, String database, String collectionsFile, long maxTimeMs,
+                           int maxRows, String projectId, PermissionProvider permissions, String reservedSchemas) {
+        this(databaseType, uri, database, collectionsFile, maxTimeMs, maxRows, AnswerLimits.DEFAULT_BYTES, projectId,
+                permissions, reservedSchemas);
+    }
+
     @Inject
     public DocumentEngines(@Value("${app.database-type}") String databaseType,
                            @Value("${app.mongodb.uri:}") String uri,
@@ -86,6 +94,7 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
                            @Value("${app.mongodb.collections-file:}") String collectionsFile,
                            @Value("${app.mongodb.max-time-ms:5000}") long maxTimeMs,
                            @Value("${app.max-rows:30}") int maxRows,
+                           @Value("${app.max-answer-bytes:8388608}") long maxAnswerBytes,
                            @Value("${app.project-id:}") String projectId,
                            @Nullable PermissionProvider permissions,
                            @Value("${app.reserved-schemas:}") String reservedSchemas) {
@@ -112,6 +121,7 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
         settings.put("collections", DocumentCollections.read(collectionsFile));
         settings.put("maxTimeMs", maxTimeMs);
         settings.put("maxRows", (long) maxRows);
+        settings.put("maxAnswerBytes", maxAnswerBytes);
         this.connection = Map.copyOf(settings);
     }
 

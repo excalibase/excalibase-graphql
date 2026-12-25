@@ -33,6 +33,9 @@ public final class DataErrors {
         if (raised.isPresent()) {
             return raised;
         }
+        if (answerOverDriverLimit(failure)) {
+            return Optional.of(DataError.resultTooLarge());
+        }
         if (commitOutcomeUnknown(failure)) {
             return Optional.of(DataError.commitUnknown());
         }
@@ -40,6 +43,21 @@ public final class DataErrors {
             return Optional.of(DataError.projectUnavailable());
         }
         return sqlException(failure).flatMap(sql -> dialect != null ? dialect.describeError(sql) : fromSqlState(sql));
+    }
+
+    /**
+     * The driver stopped reading an answer over its bound. Postgres reports it as a lost connection (08S01), which
+     * it must not be taken for: it is known by the setting's name in its words, MySQL's by its own class.
+     */
+    private static boolean answerOverDriverLimit(Throwable failure) {
+        return chain(failure).stream().anyMatch(current -> current instanceof SQLException sql
+                && (sql.getClass().getSimpleName().equals("PacketTooBigException") || overResultBuffer(sql)));
+    }
+
+    /** The state as well as the name: a message a database function raises must not pass for the driver's. */
+    private static boolean overResultBuffer(SQLException failure) {
+        return "08S01".equals(failure.getSQLState()) && failure.getMessage() != null
+                && failure.getMessage().contains("maxResultBuffer");
     }
 
     /** The SQLSTATE classes every database shares: integrity (23) and data (22) failures. */

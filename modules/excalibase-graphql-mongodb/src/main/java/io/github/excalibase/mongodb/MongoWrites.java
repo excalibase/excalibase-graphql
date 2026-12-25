@@ -69,8 +69,9 @@ final class MongoWrites {
             }
             documents.add(document);
         }
-        if (!named.isEmpty() && !runner.run(def.name(), List.of(new Document("$match",
-                new Document(CollectionDef.MONGO_ID, new Document("$in", named))), new Document("$limit", 1L))).isEmpty()) {
+        List<Document> taken = List.of(new Document("$match", new Document(CollectionDef.MONGO_ID,
+                new Document("$in", named))), new Document("$limit", 1L));
+        if (!named.isEmpty() && !AnswerBudget.uncounted(() -> runner.run(def.name(), taken)).isEmpty()) {
             throw new RequestException("The write was refused");
         }
         runner.insertMany(def.name(), documents);
@@ -101,7 +102,8 @@ final class MongoWrites {
         Object stored = ValueCodec.parseId(def.idKind(), id);
         Cond filter = rows.filter(def.name(), caller, Operation.UPDATE);
         Projection all = new Projection(selectable(def), Set.of());
-        List<Document> found = runner.run(def.name(), PipelineCompiler.byId(def, filter, id, all));
+        List<Document> byId = PipelineCompiler.byId(def, filter, id, all);
+        List<Document> found = AnswerBudget.uncounted(() -> runner.run(def.name(), byId));
         if (found.isEmpty()) {
             return Optional.empty();
         }
@@ -143,7 +145,7 @@ final class MongoWrites {
             throw new RequestException("There is nothing to update: send at least one field the role may set");
         }
         Cond filter = rows.filter(def.name(), caller, Operation.UPDATE);
-        List<Document> reached = reached(def, filter, user, cap);
+        List<Document> reached = reached(def, filter, user, new Projection(selectable(def), Set.of()), cap);
         for (Document before : reached) {
             Map<String, Object> after = image(def, before);
             after.putAll(changes);
@@ -174,16 +176,21 @@ final class MongoWrites {
      * Removes every document the caller's delete filter and {@code user} both reach.
      *
      * @param cap the most documents one call may reach
-     * @return the removed documents; one that vanished in between is not among them
+     * @param returned whether the caller is answered the documents; then they are held to the answer limit before
+     *                 the first is removed
+     * @return the removed documents, only their ids when not {@code returned}; one that vanished in between is not
+     * among them
      */
-    List<Document> deleteWhere(CollectionDef def, UserContext caller, Cond user, int cap) {
+    List<Document> deleteWhere(CollectionDef def, UserContext caller, Cond user, int cap, boolean returned) {
         granted(def, caller, Operation.DELETE);
         Cond filter = rows.filter(def.name(), caller, Operation.DELETE);
         List<Document> removed = new ArrayList<>();
-        for (Document found : reached(def, filter, user, cap)) {
+        Projection read = new Projection(returned ? selectable(def) : Set.of(), Set.of());
+        for (Document found : reached(def, filter, user, read, cap)) {
             Cond one = Cond.and(List.of(filter, user, Cond.of(new Document(CollectionDef.MONGO_ID, found.get(CollectionDef.MONGO_ID)))));
             try {
-                runner.deleteOne(def.name(), one.doc()).ifPresent(removed::add);
+                runner.deleteOne(def.name(), one.doc()).ifPresent(gone -> removed.add(returned ? gone
+                        : new Document(CollectionDef.MONGO_ID, gone.get(CollectionDef.MONGO_ID))));
             } catch (RuntimeException e) {
                 throw Outage.after(removed.size(), e);
             }
@@ -192,9 +199,9 @@ final class MongoWrites {
     }
 
     /** The documents both filters reach, refused when there are more than {@code cap}. */
-    private List<Document> reached(CollectionDef def, Cond security, Cond user, int cap) {
-        List<Document> found = runner.run(def.name(),
-                PipelineCompiler.matching(security, user, new Projection(selectable(def), Set.of()), cap + 1));
+    private List<Document> reached(CollectionDef def, Cond security, Cond user, Projection read, int cap) {
+        List<Document> matching = PipelineCompiler.matching(security, user, read, cap + 1);
+        List<Document> found = AnswerBudget.apart(() -> runner.run(def.name(), matching));
         if (found.size() > cap) {
             throw new RequestException("The filter reaches more than " + cap + " documents: narrow it");
         }

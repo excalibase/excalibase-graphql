@@ -506,10 +506,10 @@ abstract class RestMysqlContract {
         }
 
         @Test
-        void writesWithoutRepresentationReturnNothing() {
-            assertNull(write(compiler.compileUpdate("test.customer", Map.of("score", 1),
+        void writesWithoutRepresentationAnswerOnlyHowManyRows() {
+            assertEquals("1", write(compiler.compileUpdate("test.customer", Map.of("score", 1),
                     List.of(filter("customer_id", "eq", "1"))), false));
-            assertNull(write(compiler.compileDelete("test.audit_log", List.of(filter("message", "eq", "x"))), false));
+            assertEquals("0", write(compiler.compileDelete("test.audit_log", List.of(filter("message", "eq", "x"))), false));
             assertEquals(1, jdbc.queryForObject("SELECT score FROM customer WHERE customer_id = 1", Integer.class));
         }
 

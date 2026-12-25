@@ -3,6 +3,7 @@ package io.github.excalibase.document;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.excalibase.config.datasource.AnswerLimits;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager;
 import io.github.excalibase.config.datasource.DynamicDataSourceManager.DocumentRelease;
 import io.github.excalibase.config.datasource.TenantDatabase;
@@ -47,7 +48,11 @@ public final class TenantDocumentEngines implements AutoCloseable {
     private static final int BUILD_ATTEMPTS = 3;
 
     /** The request limits every tenant engine is built with. */
-    public record Limits(long maxTimeMs, int maxRows) {
+    public record Limits(long maxTimeMs, int maxRows, long maxAnswerBytes) {
+        public Limits(long maxTimeMs, int maxRows) {
+            this(maxTimeMs, maxRows, AnswerLimits.DEFAULT_BYTES);
+        }
+
     }
 
     /** Builds a query engine of {@code type} from settings; production passes {@code QueryEngineFactory::create}. */
@@ -261,6 +266,7 @@ public final class TenantDocumentEngines implements AutoCloseable {
         settings.put("permissions", document);
         settings.put("maxTimeMs", limits.maxTimeMs());
         settings.put("maxRows", (long) limits.maxRows());
+        settings.put("maxAnswerBytes", limits.maxAnswerBytes());
         return settings;
     }
 
