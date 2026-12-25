@@ -25,6 +25,9 @@ class VaultRestoringAnswerTest {
             if (exchange.getRequestURI().getPath().contains("proj-back")) {
                 exchange.getResponseHeaders().add("X-Excalibase-Project-State", "restoring");
             }
+            if (exchange.getRequestURI().getPath().contains("proj-stopped")) {
+                exchange.getResponseHeaders().add("X-Excalibase-Project-State", "unavailable");
+            }
             exchange.sendResponseHeaders(404, -1);
             exchange.close();
         });
@@ -42,6 +45,16 @@ class VaultRestoringAnswerTest {
         assertThatThrownBy(() -> vault.fetchCredentials("org", "proj-back"))
                 .isInstanceOfSatisfying(ProjectPausedException.class,
                         shut -> assertThat(shut.error().code()).isEqualTo("project_restoring"));
+    }
+
+    /** A restore that failed and stopped: down, with no promise of when (EXC-1296). */
+    @Test
+    void aMarked404_ofAStoppedProject_isUnavailableWithoutARetry() {
+        assertThatThrownBy(() -> vault.fetchCredentials("org", "proj-stopped"))
+                .isInstanceOfSatisfying(ProjectPausedException.class, shut -> {
+                    assertThat(shut.error().code()).isEqualTo("project_unavailable");
+                    assertThat(shut.error().retryAfterSeconds()).isEmpty();
+                });
     }
 
     @Test

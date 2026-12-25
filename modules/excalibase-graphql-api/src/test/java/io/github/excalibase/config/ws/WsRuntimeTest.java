@@ -14,12 +14,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import io.github.excalibase.rls.PolicyChangeSubscriber;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
 
 class WsRuntimeTest {
@@ -294,4 +297,80 @@ class WsRuntimeTest {
 
         assertThat(stopped).isDone();
     }
+
+    private List<WsSession> admitted(WsRuntime rt, String project, int count) throws Exception {
+        List<WsSession> sessions = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            WsSession session = session(project, "10.0.0." + i);
+            assertThat(rt.admit(session)).isTrue();
+            sessions.add(session);
+        }
+        return sessions;
+    }
+
+    /** Records when each session was closed for missed changes, in milliseconds from now. */
+    private static List<Long> closeTimes(List<WsSession> sessions) throws Exception {
+        List<Long> times = new CopyOnWriteArrayList<>();
+        long start = System.nanoTime();
+        for (WsSession session : sessions) {
+            doAnswer(call -> times.add((System.nanoTime() - start) / 1_000_000))
+                    .when(session).close(WsClose.CHANGES_MISSED);
+        }
+        return times;
+    }
+
+    @Test
+    @DisplayName("missed changes close that project's sockets over a few seconds and leave the others open")
+    void missedChangesCloseOneProjectSpread() throws Exception {
+        WsRuntime rt = runtime(limits(1000, 1000, Duration.ofSeconds(10)));
+        rt.missedChangesPace(Duration.ofSeconds(2), Duration.ofSeconds(30));
+        List<WsSession> mine = admitted(rt, "p1", 300);
+        List<WsSession> others = admitted(rt, "p2", 3);
+        List<Long> times = closeTimes(mine);
+
+        rt.closeForMissedChanges("p1");
+
+        await().atMost(Duration.ofSeconds(10)).until(() -> times.size() == 300);
+        List<Long> sorted = times.stream().sorted().toList();
+        assertThat(sorted.get(75)).as("a quarter of the way").isGreaterThan(300);
+        assertThat(sorted.get(299)).as("the last").isGreaterThan(1500);
+        for (WsSession other : others) {
+            verify(other, never()).close(any(CloseStatus.class));
+        }
+    }
+
+    @Test
+    @DisplayName("changes missed again and again close a project's sockets once per interval, and the last one counts")
+    void missedChangesAreNotAStorm() throws Exception {
+        WsRuntime rt = runtime(limits(1000, 1000, Duration.ofSeconds(10)));
+        rt.missedChangesPace(Duration.ZERO, Duration.ofSeconds(2));
+        List<Long> first = closeTimes(admitted(rt, "p1", 1));
+        rt.closeForMissedChanges("p1");
+        await().atMost(Duration.ofSeconds(5)).until(() -> first.size() == 1);
+
+        List<Long> later = closeTimes(admitted(rt, "p1", 1));
+        rt.closeForMissedChanges("p1");
+        rt.closeForMissedChanges("p1");
+        rt.closeForMissedChanges("p1");
+
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(2)).until(later::isEmpty);
+        // Not dropped: the second gap is as real as the first.
+        await().atMost(Duration.ofSeconds(5)).until(() -> later.size() == 1);
+        assertThat(later.getFirst()).isGreaterThan(1500);
+    }
+
+    @Test
+    @DisplayName("changes missed by the engine itself close every project's sockets")
+    void missedChangesForEveryProject() throws Exception {
+        WsRuntime rt = runtime(limits(10, 100, Duration.ofSeconds(10)));
+        rt.missedChangesPace(Duration.ZERO, Duration.ofSeconds(30));
+        List<WsSession> sessions = new ArrayList<>(admitted(rt, "p1", 2));
+        sessions.addAll(admitted(rt, "p2", 2));
+        List<Long> times = closeTimes(sessions);
+
+        rt.closeForMissedChanges(null);
+
+        await().atMost(Duration.ofSeconds(5)).until(() -> times.size() == 4);
+    }
 }
+

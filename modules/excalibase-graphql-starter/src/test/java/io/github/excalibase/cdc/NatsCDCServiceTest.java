@@ -21,6 +21,8 @@ import java.time.Duration;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -375,5 +377,60 @@ class NatsCDCServiceTest {
         Method method = NatsCDCService.class.getDeclaredMethod("handleMessage", Message.class);
         method.setAccessible(true);
         method.invoke(service, msg);
+    }
+
+    private Message gapMessage(String subject) {
+        Message msg = mock(Message.class);
+        when(msg.getData()).thenReturn(
+                "{\"type\":\"GAP\",\"schema\":\"_cdc\",\"table\":\"_gap\"}".getBytes(StandardCharsets.UTF_8));
+        org.mockito.Mockito.lenient().when(msg.getSubject()).thenReturn(subject);
+        return msg;
+    }
+
+    private void handle(Message msg) throws Exception {
+        Method method = NatsCDCService.class.getDeclaredMethod("handleMessage", Message.class);
+        method.setAccessible(true);
+        method.invoke(service, msg);
+    }
+
+    @Test
+    @DisplayName("a gap reloads the schema and then names the project whose changes were missed")
+    void gap_reloadsThenTellsTheProject() throws Exception {
+        Fields.set(service, "tenantInSubject", true);
+        Fields.set(service, "subjectPrefix", "cdc");
+        List<String> calls = new ArrayList<>();
+        service.setSchemaReloadCallback(() -> calls.add("reload"));
+        service.setChangesMissedCallback(project -> calls.add("missed " + project));
+        Message msg = gapMessage("cdc.proj-a._cdc._gap");
+
+        handle(msg);
+
+        assertThat(calls).containsExactly("reload", "missed proj-a");
+        verify(subscriptionService, never()).publish(any(), any());
+        verify(msg).ack();
+    }
+
+    @Test
+    @DisplayName("an engine serving one database takes a gap as its own")
+    void gap_withoutTenants_isForEverySocket() throws Exception {
+        List<String> told = new ArrayList<>();
+        service.setChangesMissedCallback(told::add);
+
+        handle(gapMessage("cdc._cdc._gap"));
+
+        assertThat(told).containsExactly((String) null);
+    }
+
+    @Test
+    @DisplayName("a gap whose subject names no project closes nobody's sockets")
+    void gap_withUnreadableSubject_tellsNobody() throws Exception {
+        Fields.set(service, "tenantInSubject", true);
+        Fields.set(service, "subjectPrefix", "cdc");
+        List<String> told = new ArrayList<>();
+        service.setChangesMissedCallback(told::add);
+
+        handle(gapMessage("cdc._cdc._gap"));
+
+        assertThat(told).isEmpty();
     }
 }

@@ -90,10 +90,13 @@ class NatsCDCServiceSelfHealTest {
             admin.jetStreamManagement().addStream(StreamConfiguration.builder()
                     .name(STREAM).subjects("cdc.>").storageType(StorageType.File).build());
         }
+        List<String> missed = new CopyOnWriteArrayList<>();
+        service.setChangesMissedCallback(project -> missed.add(String.valueOf(project)));
         service.start();
         assertThat(service.isRunning()).isTrue();
         publish(1);
         await().atMost(Duration.ofSeconds(15)).until(() -> delivered.size() == 1);
+        assertThat(missed).as("a first subscription missed nothing").isEmpty();
 
         try (Connection admin = connect()) {
             JetStreamManagement jsm = admin.jetStreamManagement();
@@ -108,6 +111,8 @@ class NatsCDCServiceSelfHealTest {
             return delivered.size() >= 2;
         });
         assertThat(delivered.get(1).data()).isNotEqualTo(delivered.get(0).data());
+        // The new consumer starts at new messages: what was published in between is gone for every project.
+        assertThat(missed).containsExactly("null");
     }
 
     private void publish(int id) throws Exception {

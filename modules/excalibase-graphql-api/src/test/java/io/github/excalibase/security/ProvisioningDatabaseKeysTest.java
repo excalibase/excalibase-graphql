@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -25,6 +26,7 @@ class ProvisioningDatabaseKeysTest {
     private volatile String body = "{\"projectId\":\"proj-abc\",\"orgSlug\":\"acme\"}";
     private volatile String authorization;
     private volatile String pathAsked;
+    private volatile Map<String, String> headers = Map.of();
 
     @BeforeEach
     void startServer() throws IOException {
@@ -44,6 +46,7 @@ class ProvisioningDatabaseKeysTest {
 
     private void respond(HttpExchange exchange) throws IOException {
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        headers.forEach((name, value) -> exchange.getResponseHeaders().add(name, value));
         exchange.sendResponseHeaders(status, status == 200 ? bytes.length : -1);
         if (status == 200) {
             exchange.getResponseBody().write(bytes);
@@ -70,6 +73,15 @@ class ProvisioningDatabaseKeysTest {
         status = 404;
 
         assertThat(keys().keyOf(ALIAS)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a 404 of a database that is down still names its key, so its users are not told it is gone")
+    void aDownDatabaseKeepsItsKey() {
+        status = 404;
+        headers = Map.of("X-Excalibase-Project-State", "unavailable", "X-Excalibase-Project-Key", "proj-abc");
+
+        assertThat(keys().keyOf(ALIAS)).contains("proj-abc");
     }
 
     @Test

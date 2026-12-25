@@ -20,6 +20,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * NATS-backed CDC consumer. Only activates when {@code app.nats.enabled=true}.
@@ -40,6 +41,9 @@ public class NatsCDCService {
     private final SubscriptionService subscriptionService;
     private final ObjectMapper objectMapper;
     private final List<Runnable> schemaReloadCallbacks = new CopyOnWriteArrayList<>();
+    private final List<Consumer<String>> changesMissedCallbacks = new CopyOnWriteArrayList<>();
+    /** The server dropped our consumer; its successor starts at new messages. */
+    private boolean consumerLost;
 
     @Value("${app.nats.enabled:false}")
     private boolean natsEnabled;
@@ -94,6 +98,23 @@ public class NatsCDCService {
         this.schemaReloadCallbacks.add(callback);
     }
 
+    /**
+     * Add a callback for changes that will never arrive. It is given the project whose changes they were, or
+     * {@code null} when they were anybody's: whoever follows the changes has to read again.
+     */
+    public void setChangesMissedCallback(Consumer<String> callback) {
+        this.changesMissedCallbacks.add(callback);
+    }
+
+    private void changesMissed(String project) {
+        // A schema change may be among them. The sockets close even when the reload fails.
+        try {
+            schemaReloadCallbacks.forEach(Runnable::run);
+        } finally {
+            changesMissedCallbacks.forEach(callback -> callback.accept(project));
+        }
+    }
+
     @PostConstruct
     public void start() {
         if (!natsEnabled) {
@@ -130,8 +151,14 @@ public class NatsCDCService {
                 dispatcher.unsubscribe(subscription);
                 subscription = null;
                 running.set(false);
+                consumerLost = true;
             }
             subscribe();
+            // Only once the new consumer is there: what is published from here on arrives.
+            if (consumerLost) {
+                consumerLost = false;
+                changesMissed(null);
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (Exception e) {
@@ -219,6 +246,16 @@ public class NatsCDCService {
         if ("DDL".equals(event.type())) {
             log.info("DDL event received - reloading schema");
             schemaReloadCallbacks.forEach(Runnable::run);
+            return;
+        }
+        if ("GAP".equals(event.type())) {
+            String project = tenantInSubject ? parseTenantId(msg.getSubject(), event) : null;
+            if (tenantInSubject && project == null) {
+                log.warn("Ignoring a gap event whose subject names no project: {}", msg.getSubject());
+                return;
+            }
+            log.warn("Changes were missed for project '{}'; its change streams close to be opened again", project);
+            changesMissed(project);
             return;
         }
         if (event.table() != null && isDmlEvent(event)) {

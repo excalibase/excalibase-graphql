@@ -18,6 +18,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.URI;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -80,8 +81,13 @@ public class CorsFilter implements Ordered {
             return;
         }
         response.header("Access-Control-Allow-Origin", granted);
-        if (!cors.exposedHeaders().isEmpty()) {
-            response.header("Access-Control-Expose-Headers", String.join(", ", cors.exposedHeaders()));
+        List<String> exposed = new ArrayList<>(cors.exposedHeaders());
+        // So the app can tell how long a refusal asks it to wait.
+        if (response.getHeaders().contains("Retry-After")) {
+            exposed.add("Retry-After");
+        }
+        if (!exposed.isEmpty()) {
+            response.header("Access-Control-Expose-Headers", String.join(", ", exposed));
         }
         if (cors.allowCredentials()) {
             response.header("Access-Control-Allow-Credentials", "true");

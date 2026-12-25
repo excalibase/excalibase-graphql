@@ -210,6 +210,14 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
                 .build();
         try {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            // The marked 404 of a project that is down still carries its allowlist, so a browser app can read
+            // the 503; one without a list grants nothing.
+            if (response.statusCode() == 404 && response.headers().firstValue("X-Excalibase-Project-State").isPresent()) {
+                JsonNode down = mapper.readTree(response.body());
+                if (down.hasNonNull(ORIGINS_FIELD)) {
+                    return parseOrigins(down);
+                }
+            }
             if (response.statusCode() != 200) {
                 throw new CorsOriginsFetchException(
                         "provisioning returned HTTP " + response.statusCode() + " for " + path);
