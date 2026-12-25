@@ -9,6 +9,7 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.TransactionSystemException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +34,9 @@ public final class DataErrors {
         if (raised.isPresent()) {
             return raised;
         }
+        if (statementOverDriverLimit(failure)) {
+            return Optional.of(DataError.statementTooLarge());
+        }
         if (answerOverDriverLimit(failure)) {
             return Optional.of(DataError.resultTooLarge());
         }
@@ -43,6 +47,20 @@ public final class DataErrors {
             return Optional.of(DataError.projectUnavailable());
         }
         return sqlException(failure).flatMap(sql -> dialect != null ? dialect.describeError(sql) : fromSqlState(sql));
+    }
+
+    /**
+     * MySQL's driver holds what it sends to the same packet bound as what it reads, under the same class and words.
+     * A write statement answers no rows, so one refused while being run was refused for what it sends.
+     */
+    private static boolean statementOverDriverLimit(Throwable failure) {
+        return chain(failure).stream().anyMatch(current -> "PacketTooBigException".equals(current.getClass().getSimpleName())
+                && Arrays.stream(current.getStackTrace()).anyMatch(DataErrors::runsAWrite));
+    }
+
+    private static boolean runsAWrite(StackTraceElement frame) {
+        return frame.getClassName().startsWith("com.mysql.")
+                && (frame.getMethodName().startsWith("executeUpdate") || frame.getMethodName().startsWith("executeLargeUpdate"));
     }
 
     /**

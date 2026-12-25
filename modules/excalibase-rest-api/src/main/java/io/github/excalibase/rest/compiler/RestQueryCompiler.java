@@ -47,8 +47,11 @@ public class RestQueryCompiler {
     private final ParamValues values;
     private final RestFilterSql filterSql;
 
-    /** {@code write} runs a write on a database without RETURNING in place of {@code sql}. */
-    /** @param countSql for a write run by one statement: the same write, answering only how many rows it wrote */
+    /**
+     * {@code write} runs a write on a database without RETURNING in place of {@code sql}.
+     *
+     * @param countSql for a write run by one statement: the same write, answering only how many rows it wrote
+     */
     public record CompiledResult(String sql, Map<String, Object> params, KeyedWrite write, String countSql) {
         public CompiledResult(String sql, Map<String, Object> params, KeyedWrite write) {
             this(sql, params, write, null);

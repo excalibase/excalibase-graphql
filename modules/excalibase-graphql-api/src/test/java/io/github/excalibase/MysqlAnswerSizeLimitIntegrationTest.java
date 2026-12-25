@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.HttpAnswer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,12 @@ class MysqlAnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         setup.execute("CREATE TABLE bulk (id INT PRIMARY KEY, tag VARCHAR(10), v LONGTEXT)");
         setup.execute("CREATE TABLE small (id INT PRIMARY KEY, v VARCHAR(10))");
         setup.execute("INSERT INTO small VALUES (1, 'one')");
+        setup.execute("CREATE TABLE parent (id INT PRIMARY KEY, v LONGTEXT)");
+        setup.execute("CREATE TABLE child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES parent(id))");
+        setup.execute("INSERT INTO parent VALUES (1, REPEAT('x', 100000))");
+        for (int id = 1; id <= 20; id++) {
+            setup.execute("INSERT INTO child VALUES (" + id + ", 1)");
+        }
         Map<String, String> properties = EngineProperties.mysql(mysql, "test-proj");
         properties.put("app.max-answer-bytes-mysql", "1048576");
         return properties;
@@ -97,6 +105,50 @@ class MysqlAnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         assertRefused(http.delete(REST + ALL_ROWS, PREFER, REPRESENT));
 
         assertThat(count("tag = 't'")).isEqualTo(20);
+    }
+
+    /** Aliases, one parent under many rows, and repeated root fields each answer the same bytes again. */
+    @Test
+    void aReadThatMultipliesASmallValue_isRefused() {
+        assertGraphqlRefused(http.graphql(GRAPHQL, "{ testBulk(limit: 3) { a: v b: v c: v d: v } }"));
+        assertGraphqlRefused(http.graphql(GRAPHQL, "{ testChild { testParentId { v } } }"));
+        assertGraphqlRefused(http.graphql(GRAPHQL,
+                "{ a: testBulk(limit: 6) { v } b: testBulk(limit: 6) { v } }"));
+        assertRefused(http.get(REST + "child?select=id,parent(v)"));
+        assertRefused(http.get(REST + "child?select=a:parent(v),b:parent(v)&limit=8"));
+    }
+
+    /** Each field answers under the limit; together they are over it, and no field's write is kept. */
+    @Test
+    void mutationRootFieldsThatOnlyTogetherPassTheLimit_areRefused_andNothingIsWritten() {
+        String field = "updateTestBulk(where: { id: { lte: 6 } }, input: { tag: \"u\" }) { id v }";
+
+        assertGraphqlRefused(http.graphql(GRAPHQL, "mutation { a: " + field + " b: " + field + " }"));
+
+        assertThat(count("tag = 't'")).isEqualTo(20);
+    }
+
+    /** The stored column the rows do not send is read back with them, one row's upsert after another. */
+    @Test
+    void aBulkUpsertAnsweringOverTheLimit_isRefused_andNothingIsWritten() {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int id = 1; id <= 20; id++) {
+            rows.add(Map.of("id", id, "tag", "m"));
+        }
+
+        assertRefused(http.postJson(REST + "bulk", rows, PREFER, "resolution=merge-duplicates," + REPRESENT));
+
+        assertThat(count("tag = 't'")).isEqualTo(20);
+    }
+
+    @Test
+    void aWriteTooLargeToSend_isRefusedAsTheDataSent_andNothingIsWritten() {
+        HttpAnswer answer = http.patchJson(REST + ALL_ROWS, Map.of("v", "y".repeat(1_200_000)));
+
+        assertThat(answer.status()).as(head(answer)).isEqualTo(413);
+        assertThat(answer.json().path("code").asText()).isEqualTo("payload_too_large");
+        assertThat(answer.json().path("message").asText()).contains("Nothing was written");
+        assertThat(count("v LIKE 'x%'")).isEqualTo(20);
     }
 
     @Test

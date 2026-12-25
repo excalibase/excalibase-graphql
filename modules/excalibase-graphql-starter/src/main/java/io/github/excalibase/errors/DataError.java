@@ -184,6 +184,12 @@ public record DataError(int status, String code, String message, String constrai
                 "The result is too large to return in one response; select fewer columns or lower the limit", null, null);
     }
 
+    /** The data of one statement was over what the driver sends, so the database never got it. */
+    public static DataError statementTooLarge() {
+        return new DataError(PAYLOAD_TOO_LARGE, "payload_too_large", "The data to be written is too large to send to "
+                + "the database in one statement; send fewer rows or smaller values. Nothing was written", null, null);
+    }
+
     /** No rows beside a warning list so full that the one saying they were cut may be missing from it. */
     public static DataError resultUnconfirmed() {
         return new DataError(PAYLOAD_TOO_LARGE, RESULT_TOO_LARGE,

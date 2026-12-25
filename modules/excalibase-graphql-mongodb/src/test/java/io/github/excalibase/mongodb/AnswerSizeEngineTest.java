@@ -152,7 +152,21 @@ class AnswerSizeEngineTest extends AbstractEngineTest {
                 Map.of("s", "v".repeat(LIMIT + 10)), service());
 
         assertTooLarge(answer);
-        assertThat(firstError(answer).get("message").toString()).contains("change was made");
+        assertThat(firstError(answer).get("message").toString()).contains("write was saved");
         assertThat(count(engine, "{total: {eq: 500}}")).isEqualTo(1);
+    }
+
+    /** Each value is under the limit when read; answered twice it is over, after the write. */
+    @Test
+    void aWriteAnsweredOverTheLimitByItsAliases_saysTheWriteWasSaved() {
+        QueryEngine engine = engine();
+
+        Map<String, Object> answer = engine.execute(
+                "mutation($s: String) { createOrders(input: {total: 501, status: $s}) { a: status b: status } }",
+                Map.of("s", "v".repeat(600_000)), service());
+
+        assertTooLarge(answer);
+        assertThat(firstError(answer).get("message").toString()).contains("write was saved");
+        assertThat(count(engine, "{total: {eq: 501}}")).isEqualTo(1);
     }
 }

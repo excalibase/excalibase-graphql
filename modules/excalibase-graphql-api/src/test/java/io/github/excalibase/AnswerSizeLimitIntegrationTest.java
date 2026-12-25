@@ -53,6 +53,10 @@ class AnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         setup.execute("CREATE TABLE small (id INT PRIMARY KEY, v TEXT)");
         setup.execute("INSERT INTO small VALUES (1, 'one')");
         setup.execute("CREATE FUNCTION all_big() RETURNS SETOF big LANGUAGE sql STABLE AS 'SELECT * FROM big'");
+        setup.execute("CREATE TABLE parent (id SERIAL PRIMARY KEY, v TEXT)");
+        setup.execute("CREATE TABLE child (id SERIAL PRIMARY KEY, parent_id INT REFERENCES parent(id))");
+        setup.execute("INSERT INTO parent (v) VALUES (repeat('x', 100000))");
+        setup.execute("INSERT INTO child (parent_id) SELECT 1 FROM generate_series(1, 20)");
         serveRules();
 
         Map<String, String> properties = EngineProperties.datasource(postgres);
@@ -78,7 +82,8 @@ class AnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         }
         String rules = PermissionDocs.document(PROJECT, 1,
                 List.of(entry("public.big", "anon", everything()), entry("public.bulk", "anon", everything()),
-                        entry("public.small", "anon", everything())),
+                        entry("public.small", "anon", everything()), entry("public.parent", "anon", everything()),
+                        entry("public.child", "anon", everything())),
                 List.of(tracked("public.all_big", "QUERY", true, null)),
                 List.of(callable("public.all_big", "anon")));
         PermissionDocs.serve(policies, PROJECT, () -> rules);
@@ -153,6 +158,28 @@ class AnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
                 "mutation { updatePublicBulk(where: { id: { lte: 20 } }, input: { tag: \"u\" }) { id v } }"));
 
         assertThat(count("tag = 't'")).isEqualTo(20);
+    }
+
+    /** Aliases and one parent under many rows answer the same bytes again. */
+    @Test
+    void aReadThatMultipliesASmallValue_isRefused() {
+        assertGraphqlRefused(http.graphql(GRAPHQL, "{ publicBig(limit: 3) { a: v b: v c: v d: v } }"));
+        assertGraphqlRefused(http.graphql(GRAPHQL, "{ publicChild { publicParentId { v } } }"));
+        assertRefused(http.get(REST + "child?select=id,parent(v)"));
+        assertRefused(http.get(REST + "child?select=a:parent(v),b:parent(v)&limit=8"));
+    }
+
+    /** A nested insert runs a mutation as ordered statements, each with an answer of its own. */
+    @Test
+    void mutationStatementsThatOnlyTogetherPassTheLimit_areRefused_andNothingIsWritten() {
+        String insert = "n: createPublicParent(input: { v: \"new\", publicChild: { data: [{}] } }) { id }";
+        String update = "updatePublicBulk(where: { id: { lte: 6 } }, input: { tag: \"u\" }) { id v }";
+
+        assertGraphqlRefused(http.graphql(GRAPHQL,
+                "mutation { " + insert + " a: " + update + " b: " + update + " }"));
+
+        assertThat(count("tag = 't'")).isEqualTo(20);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM parent", Integer.class)).isEqualTo(1);
     }
 
     @Test

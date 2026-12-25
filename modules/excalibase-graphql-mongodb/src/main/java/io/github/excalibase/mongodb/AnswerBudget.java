@@ -4,7 +4,7 @@ import java.util.function.Supplier;
 
 /**
  * The bytes of documents one request has read for its answer, over every pipeline it runs (aliases and relations each
- * run their own). Held by the thread: the engine runs a request on the thread that called it.
+ * run their own), and the bytes it has built from them. Held by the thread: the engine runs a request on the thread that called it.
  */
 final class AnswerBudget {
 
@@ -12,6 +12,7 @@ final class AnswerBudget {
 
     private final long limit;
     private long read;
+    private long answered;
     private boolean written;
 
     private AnswerBudget(long limit) {
@@ -42,6 +43,24 @@ final class AnswerBudget {
                 throw new AnswerTooLargeException(budget.written);
             }
         }
+    }
+
+    /** Bytes put into the answer: counted beside the bytes read, each against the same limit. */
+    static void answer(long bytes) {
+        AnswerBudget budget = CURRENT.get();
+        if (budget != null) {
+            budget.answered += bytes;
+        }
+    }
+
+    static boolean answeredOver() {
+        AnswerBudget budget = CURRENT.get();
+        return budget != null && budget.answered > budget.limit;
+    }
+
+    static boolean hasWritten() {
+        AnswerBudget budget = CURRENT.get();
+        return budget != null && budget.written;
     }
 
     /** A write of this request reached the database: a later refusal must say so, as there is no transaction. */

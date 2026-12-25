@@ -26,11 +26,13 @@ public abstract class KeyedMutationExecutor implements MutationExecutor {
             throw new IllegalStateException("Not a " + databaseName + " write: " + compiled.write());
         }
         List<String> answers = new ArrayList<>();
+        AnswerSum sum = AnswerSum.of(namedJdbc.getJdbcOperations());
         for (TwoPhaseWrites.Entry field : entries) {
             if (!(field.write() instanceof KeyedTableWrite mutation)) {
                 throw new IllegalStateException("Not a " + databaseName + " write: " + field.write());
             }
             String rows = mutation.write().run(namedJdbc, true);
+            sum.add(rows);
             answers.add("\"" + field.responseKey() + "\":" + (rows == null ? "null" : rows));
         }
         return "{" + String.join(",", answers) + "}";

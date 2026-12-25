@@ -140,9 +140,12 @@ final class MongoRest {
         boolean readable = view.access(def).read();
         String field = GraphqlSchemas.createField(def);
         // Without a representation asked for, only the id is read back, never the whole document.
-        String answered = request.representation() ? selection(def, view) : ID;
+        String answered = "affected_rows";
+        if (readable) {
+            answered = request.representation() ? selection(def, view) : ID;
+        }
         String query = "mutation" + (typed ? "($input: " + type + "CreateInput!)" : "") + " { " + field
-                + (typed ? "(input: $input)" : "") + " { " + (readable ? answered : "affected_rows") + " } }";
+                + (typed ? "(input: $input)" : "") + " { " + answered + " } }";
         Map<String, Object> result = executor.run(query, typed ? Map.of(INPUT, input) : Map.of(), caller);
         return answer(result, field, CREATED, request.representation() && readable, CREATED);
     }

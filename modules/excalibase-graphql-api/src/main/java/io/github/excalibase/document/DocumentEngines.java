@@ -80,7 +80,8 @@ public class DocumentEngines implements DocumentGateway, AutoCloseable {
         return thread;
     });
 
-    /** Under the default answer limit. */
+    /** Under the default answer limit; takes what the injected constructor takes, less that one setting. */
+    @SuppressWarnings({"PMD.ExcessiveParameterList", "java:S107"})
     public DocumentEngines(String databaseType, String uri, String database, String collectionsFile, long maxTimeMs,
                            int maxRows, String projectId, PermissionProvider permissions, String reservedSchemas) {
         this(databaseType, uri, database, collectionsFile, maxTimeMs, maxRows, AnswerLimits.DEFAULT_BYTES, projectId,

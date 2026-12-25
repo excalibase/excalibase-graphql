@@ -103,7 +103,10 @@ The shape is the same as PostgreSQL's: nested per column.
 
 MySQL builds a read's answer as one JSON value, and gives `NULL` (with only a warning) when that value is larger than
 `max_allowed_packet`. The engine reads the warning and answers `413` with the code `result_too_large` ("The result is too
-large to return in one response"): select fewer columns or lower the limit, or raise `max_allowed_packet`. It never
+large to return in one response"): select fewer columns or lower the limit. The engine also holds its own connections
+to `app.max-answer-bytes-mysql` (default 12 MiB; `APP_MAX_ANSWER_BYTES_MYSQL`), so raising `max_allowed_packet` on the
+server does not raise the limit of an answer. A write whose data is over that size in one statement is refused with
+`413` `payload_too_large` and nothing is written. The engine never
 answers an empty list for a result it could not build.
 
 Limit: MySQL keeps only the first `max_error_count` (1,024 by default) warnings of a statement. A read that raises that

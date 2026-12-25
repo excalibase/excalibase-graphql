@@ -1,5 +1,6 @@
 package io.github.excalibase.service;
 
+import io.github.excalibase.config.datasource.AnswerLimits;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.compiler.SqlCompiler.CompiledQuery;
 import io.github.excalibase.compiler.TwoPhaseWrite;
@@ -46,7 +47,7 @@ class QueryExecutionServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new QueryExecutionService(namedJdbc, dataSource, objectMapper);
+        service = new QueryExecutionService(namedJdbc, dataSource, objectMapper, AnswerLimits.DEFAULTS);
     }
 
     private CompiledQuery selectQuery(String sql) {

@@ -1,8 +1,7 @@
 package io.github.excalibase.compiler;
 
 import io.github.excalibase.SqlDialect;
-import io.github.excalibase.errors.DataError;
-import io.github.excalibase.errors.DataErrorException;
+import io.github.excalibase.errors.ResultTooLarge;
 import io.github.excalibase.security.PermissionCheckFailedException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
@@ -17,7 +16,6 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 
-import java.nio.charset.StandardCharsets;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -25,6 +23,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -98,8 +97,10 @@ public final class KeyedWrites {
     public static KeyedWrite all(List<KeyedWrite> writes) {
         return (jdbc, represent) -> {
             List<String> rows = new ArrayList<>();
+            AnswerSum sum = AnswerSum.of(jdbc.getJdbcOperations());
             for (KeyedWrite write : writes) {
                 String row = write.run(jdbc, represent);
+                if (represent) sum.add(row);
                 if (row != null) rows.add(row);
             }
             return represent ? array(rows) : null;
@@ -391,20 +392,18 @@ public final class KeyedWrites {
             PreparedStatement statement = creator.createPreparedStatement(connection);
             statement.setFetchSize(fetchSize);
             return statement;
-        }, (ResultSetExtractor<List<String>>) results -> within(results, bounded.maxAnswerBytes()));
+        }, (ResultSetExtractor<List<String>>) results -> within(results, new AnswerSum(bounded.maxAnswerBytes())));
     }
 
-    private static List<String> within(ResultSet results, long limit) throws SQLException {
+    private static List<String> within(ResultSet results, AnswerSum sum) throws SQLException {
         List<String> rows = new ArrayList<>();
-        long bytes = 0;
         while (results.next()) {
             String row = results.getString(1);
-            bytes += row == null ? 0 : row.getBytes(StandardCharsets.UTF_8).length;
-            if (bytes > limit) {
-                throw new DataErrorException(DataError.resultTooLarge());
-            }
+            sum.add(row);
             rows.add(row);
         }
+        // A row over MySQL's packet bound arrives as NULL with a warning, which the template does not see on a stream.
+        ResultTooLarge.refuseIfCut(results.getStatement().getWarnings(), rows.stream().allMatch(Objects::isNull));
         return rows;
     }
 

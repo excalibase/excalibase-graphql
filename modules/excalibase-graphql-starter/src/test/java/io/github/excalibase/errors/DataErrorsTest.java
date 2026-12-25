@@ -248,4 +248,29 @@ class DataErrorsTest {
         assertThat(error.code()).isEqualTo("database_read_only");
         assertThat(error.message()).contains("Reading works").contains("If its disk is nearly full");
     }
+
+    /** Stands for the driver's class, which the engine knows by name and by where it was thrown. */
+    private static final class PacketTooBigException extends SQLException {
+        PacketTooBigException(String thrownIn) {
+            super("Packet for query is too large");
+            setStackTrace(new StackTraceElement[] {
+                    new StackTraceElement("com.mysql.cj.jdbc.ClientPreparedStatement", thrownIn, "Statement.java", 1)});
+        }
+    }
+
+    @Test
+    void aStatementTooLargeToSend_isNotCalledALargeResult() {
+        DataError error = DataErrors.describe(new RuntimeException(new PacketTooBigException("executeUpdateInternal")), null).orElseThrow();
+
+        assertThat(error.status()).isEqualTo(413);
+        assertThat(error.code()).isEqualTo("payload_too_large");
+        assertThat(error.message()).contains("Nothing was written");
+    }
+
+    @Test
+    void aPacketTooLargeFromAQuery_isALargeResult() {
+        DataError error = DataErrors.describe(new PacketTooBigException("executeQuery"), null).orElseThrow();
+
+        assertThat(error.code()).isEqualTo(DataError.RESULT_TOO_LARGE);
+    }
 }

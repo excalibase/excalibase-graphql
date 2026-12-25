@@ -112,7 +112,18 @@ final class MongoQueryEngine implements QueryEngine {
                 .variables(variables == null ? Map.of() : variables)
                 .graphQLContext(Map.of(CALLER, caller, VIEW, view))
                 .build();
-        return AnswerBudget.forRequest(maxAnswerBytes, () -> engineFor(view).execute(input).toSpecification());
+        return AnswerBudget.forRequest(maxAnswerBytes, () -> bounded(engineFor(view).execute(input)));
+    }
+
+    /** An answer built past the limit is dropped whole: the refusal is all the client gets. */
+    private static Map<String, Object> bounded(ExecutionResult result) {
+        if (!AnswerBudget.answeredOver()) {
+            return result.toSpecification();
+        }
+        var refusal = GraphqlErrorBuilder.newError()
+                .message(new AnswerTooLargeException(AnswerBudget.hasWritten()).getMessage())
+                .extensions(Map.of("code", DataError.RESULT_TOO_LARGE)).build();
+        return ExecutionResult.newExecutionResult().data(null).addError(refusal).build().toSpecification();
     }
 
     @Override
@@ -163,7 +174,8 @@ final class MongoQueryEngine implements QueryEngine {
                 .defaultDataFetcherExceptionHandler(new SafeErrors())
                 .instrumentation(new ChainedInstrumentation(List.of(
                         new MaxQueryDepthInstrumentation(maxHops + DEPTH_BESIDE_RELATIONS),
-                        new MaxQueryComplexityInstrumentation(maxFields))))
+                        new MaxQueryComplexityInstrumentation(maxFields),
+                        new AnswerSizeInstrumentation())))
                 .build());
     }
 

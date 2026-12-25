@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import io.github.excalibase.compiler.AnswerSum;
 import io.github.excalibase.compiler.MutationSequence;
 import io.github.excalibase.utils.SqlUtils;
 
@@ -31,8 +32,10 @@ final class MutationSequenceRunner {
 
     private final Connection connection;
     private final Map<String, Object> params;
+    private final AnswerSum sum;
 
-    MutationSequenceRunner(Connection connection, Map<String, Object> params) {
+    MutationSequenceRunner(Connection connection, Map<String, Object> params, long maxAnswerBytes) {
+        this.sum = new AnswerSum(maxAnswerBytes);
         this.connection = connection;
         this.params = new HashMap<>(params);
     }
@@ -44,6 +47,7 @@ final class MutationSequenceRunner {
                 case MutationSequence.Statement statement -> value(statement.sql());
                 case MutationSequence.NestedInsert nested -> nestedInsert(nested);
             };
+            sum.add(value);
             data.append(data.length() > 1 ? "," : "").append(ROWS.writeValueAsString(step.responseKey()))
                     .append(':').append(value);
         }

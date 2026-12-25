@@ -157,8 +157,10 @@ returning `{ edges { node, cursor }, pageInfo, totalCount }` — see the
   DocumentDB; `APP_MAX_ANSWER_BYTES`) and `app.max-answer-bytes-mysql` (default 12 MiB; `APP_MAX_ANSWER_BYTES_MYSQL`).
   Over it the request is refused with `413` and code `result_too_large` (GraphQL: an error carrying that code):
   select fewer columns or lower the limit. A SQL write that would answer more is rolled back; MongoDB and DocumentDB
-  have no transaction there, so the message says when the change was already made. A write that asks for no rows back
-  (no `Prefer: return=representation`) does not gather them.
+  have no transaction there, so the message says when the write was already saved. A write that asks for no rows back
+  (no `Prefer: return=representation`) does not gather them, except a bulk `PATCH` on MongoDB and DocumentDB: it is
+  judged on every document it reaches before the first is changed, so it is refused, and nothing is changed, when those
+  documents are over the limit.
 - `limit` and `offset` must be non-negative integers; anything else is refused with `400`.
 - `offset` is uncapped but beware: `OFFSET 1000000` reads and discards a
   million rows before returning the next page. Prefer cursor-style
