@@ -11,6 +11,7 @@ import io.github.excalibase.errors.ResultTooLarge;
 import io.github.excalibase.compiler.BoundedAnswers;
 import io.github.excalibase.config.datasource.AnswerLimits;
 import io.github.excalibase.config.datasource.CutResultAwareJdbcTemplate;
+import io.github.excalibase.config.datasource.DataSourceConfig;
 import io.github.excalibase.spi.MutationExecutor;
 import io.github.excalibase.utils.SqlUtils;
 import io.github.excalibase.http.Reply;
@@ -94,16 +95,15 @@ public class QueryExecutionService {
             throws SQLException, JsonProcessingException {
         try (Connection conn = dataSource.getConnection()) {
             boolean autoCommit = conn.getAutoCommit();
+            boolean committed = false;
             try {
                 conn.setAutoCommit(false);
                 HttpResponse<Object> result = dispatchInsideTx(conn, compiled, params, mutationExecutor);
                 commit(conn);
+                committed = true;
                 return result;
-            } catch (SQLException | JsonProcessingException | RuntimeException e) {
-                rollbackQuietly(conn, e);
-                throw e;
             } finally {
-                restoreAutoCommit(conn, autoCommit);
+                endTransaction(conn, committed, autoCommit);
             }
         }
     }
@@ -116,16 +116,15 @@ public class QueryExecutionService {
             throws SQLException, JsonProcessingException {
         try (Connection conn = dataSource.getConnection()) {
             boolean autoCommit = conn.getAutoCommit();
+            boolean committed = false;
             try {
                 conn.setAutoCommit(false);
                 String json = new MutationSequenceRunner(conn, compiled.params(), maxAnswerBytes).run(compiled.sequence());
                 commit(conn);
+                committed = true;
                 return wrapResult(json);
-            } catch (SQLException | JsonProcessingException | RuntimeException e) {
-                rollbackQuietly(conn, e);
-                throw e;
             } finally {
-                restoreAutoCommit(conn, autoCommit);
+                endTransaction(conn, committed, autoCommit);
             }
         }
     }
@@ -143,21 +142,35 @@ public class QueryExecutionService {
         }
     }
 
+    /**
+     * Rolls back unless the commit succeeded, whatever ended the work, an {@link Error} included: restoring
+     * autocommit on an open transaction commits it. A connection that will not roll back is given up instead.
+     */
+    private static void endTransaction(Connection conn, boolean committed, boolean autoCommit) {
+        if (committed || rolledBack(conn)) {
+            restoreAutoCommit(conn, autoCommit);
+        } else {
+            DataSourceConfig.discard(conn);
+        }
+    }
+
+    /** A failure here is only logged: it must not replace the failure that made the rollback necessary. */
+    private static boolean rolledBack(Connection conn) {
+        try {
+            conn.rollback();
+            return true;
+        } catch (SQLException e) {
+            log.warn("write_rollback_failed: {}", e.getMessage());
+            return false;
+        }
+    }
+
     /** On a connection that was lost this fails too, and must not replace the failure that lost it. */
     private static void restoreAutoCommit(Connection conn, boolean autoCommit) {
         try {
             conn.setAutoCommit(autoCommit);
         } catch (SQLException e) {
             log.debug("autocommit not restored: {}", e.getMessage());
-        }
-    }
-
-    /** The rollback of a dead connection must not hide the failure that made it necessary. */
-    private static void rollbackQuietly(Connection conn, Exception failure) {
-        try {
-            conn.rollback();
-        } catch (SQLException e) {
-            failure.addSuppressed(e);
         }
     }
 

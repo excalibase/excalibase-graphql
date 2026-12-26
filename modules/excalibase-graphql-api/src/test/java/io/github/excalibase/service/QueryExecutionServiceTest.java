@@ -208,6 +208,26 @@ class QueryExecutionServiceTest {
         assertThat(response.body()).isEqualTo(Map.of("data", Map.of()));
     }
 
+    @Test
+    @DisplayName("a write whose rollback fails too gives its connection up instead of restoring autocommit, which commits")
+    void rollbackFails_connectionIsAborted_notCommitted() throws Exception {
+        Connection connection = mock(Connection.class);
+        when(dataSource.getConnection()).thenReturn(connection);
+        when(connection.getAutoCommit()).thenReturn(true);
+        doThrow(new java.sql.SQLException("cannot roll back")).when(connection).rollback();
+        MutationExecutor exec = (c, p, jdbc) -> {
+            throw new StackOverflowError("thrown by the test");
+        };
+        CompiledQuery write = twoPhase();
+        MapSqlParameterSource none = new MapSqlParameterSource();
+
+        assertThatThrownBy(() -> service.executeInContext(write, none, exec))
+                .isInstanceOf(StackOverflowError.class);
+
+        verify(connection, never()).setAutoCommit(true);
+        verify(connection).abort(any());
+    }
+
     private static CompiledQuery twoPhase() {
         return CompiledQuery.twoPhase(new TwoPhaseWrite() { }, Map.of());
     }
