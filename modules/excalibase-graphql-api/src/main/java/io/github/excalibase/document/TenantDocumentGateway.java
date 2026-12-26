@@ -56,9 +56,10 @@ public class TenantDocumentGateway implements DocumentGateway, AutoCloseable {
     public TenantDocumentGateway(DynamicDataSourceManager databases, @Nullable PermissionProvider permissions,
                                  @Value("${app.mongodb.max-time-ms:5000}") long maxTimeMs,
                                  @Value("${app.max-rows:30}") int maxRows,
+                                 @Value("${app.max-answer-bytes:8388608}") long maxAnswerBytes,
                                  @Value("${app.database-type:postgres}") String databaseType) {
         this(databases, permissions, QueryEngineFactory::create, TenantTrust::sslContext,
-                new TenantDocumentEngines.Limits(maxTimeMs, maxRows), databaseType);
+                new TenantDocumentEngines.Limits(maxTimeMs, maxRows, maxAnswerBytes), databaseType);
     }
 
     /** @param databaseType {@code app.database-type}: a document type means one project's deployment, refused here */

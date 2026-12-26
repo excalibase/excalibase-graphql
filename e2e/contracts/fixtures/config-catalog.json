@@ -256,6 +256,22 @@
       "declaredIn": "yaml"
     },
     {
+      "property": "app.max-answer-bytes",
+      "default": "8388608",
+      "envForms": [
+        "APP_MAX_ANSWER_BYTES"
+      ],
+      "declaredIn": "yaml"
+    },
+    {
+      "property": "app.max-answer-bytes-mysql",
+      "default": "12582912",
+      "envForms": [
+        "APP_MAX_ANSWER_BYTES_MYSQL"
+      ],
+      "declaredIn": "yaml"
+    },
+    {
       "property": "app.cap-nested-lists",
       "default": "false",
       "envForms": [

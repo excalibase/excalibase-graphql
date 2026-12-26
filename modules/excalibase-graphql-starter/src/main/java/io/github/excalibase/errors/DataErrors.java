@@ -9,6 +9,7 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.TransactionSystemException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
@@ -33,6 +34,12 @@ public final class DataErrors {
         if (raised.isPresent()) {
             return raised;
         }
+        if (statementOverDriverLimit(failure)) {
+            return Optional.of(DataError.statementTooLarge());
+        }
+        if (answerOverDriverLimit(failure)) {
+            return Optional.of(DataError.resultTooLarge());
+        }
         if (commitOutcomeUnknown(failure)) {
             return Optional.of(DataError.commitUnknown());
         }
@@ -40,6 +47,44 @@ public final class DataErrors {
             return Optional.of(DataError.projectUnavailable());
         }
         return sqlException(failure).flatMap(sql -> dialect != null ? dialect.describeError(sql) : fromSqlState(sql));
+    }
+
+    /**
+     * MySQL's driver holds what it sends to the same packet bound as what it reads, under the same class and words.
+     * A write statement answers no rows, so one refused while being run was refused for what it sends.
+     */
+    private static boolean statementOverDriverLimit(Throwable failure) {
+        return chain(failure).stream().anyMatch(current -> overMysqlPacketBound(current)
+                && Arrays.stream(current.getStackTrace()).anyMatch(DataErrors::runsAWrite));
+    }
+
+    private static boolean runsAWrite(StackTraceElement frame) {
+        return frame.getClassName().startsWith("com.mysql.")
+                && (frame.getMethodName().startsWith("executeUpdate") || frame.getMethodName().startsWith("executeLargeUpdate"));
+    }
+
+    /**
+     * The driver stopped reading an answer over its bound. Postgres reports it as a lost connection (08S01), which
+     * it must not be taken for: it is known by the setting's name in its words.
+     */
+    private static boolean answerOverDriverLimit(Throwable failure) {
+        return chain(failure).stream().anyMatch(current -> current instanceof SQLException sql
+                && (overMysqlPacketBound(sql) || overResultBuffer(sql)));
+    }
+
+    /**
+     * MySQL's driver refused a packet over its bound. A build for another database has no such driver, so it is known
+     * by its state and words, and by the missing vendor code: an error the database raises always has one.
+     */
+    public static boolean overMysqlPacketBound(Throwable failure) {
+        return failure instanceof SQLException sql && sql.getErrorCode() == 0 && "S1000".equals(sql.getSQLState())
+                && sql.getMessage() != null && sql.getMessage().startsWith("Packet for query is too large");
+    }
+
+    /** The state as well as the name: a message a database function raises must not pass for the driver's. */
+    private static boolean overResultBuffer(SQLException failure) {
+        return "08S01".equals(failure.getSQLState()) && failure.getMessage() != null
+                && failure.getMessage().contains("maxResultBuffer");
     }
 
     /** The SQLSTATE classes every database shares: integrity (23) and data (22) failures. */

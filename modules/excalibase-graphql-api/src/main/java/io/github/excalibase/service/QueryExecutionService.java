@@ -8,6 +8,8 @@ import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.errors.ResultTooLarge;
+import io.github.excalibase.compiler.BoundedAnswers;
+import io.github.excalibase.config.datasource.AnswerLimits;
 import io.github.excalibase.config.datasource.CutResultAwareJdbcTemplate;
 import io.github.excalibase.spi.MutationExecutor;
 import io.github.excalibase.utils.SqlUtils;
@@ -16,6 +18,7 @@ import io.micronaut.http.HttpResponse;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,9 +48,14 @@ public class QueryExecutionService {
     private final DataSource dataSource;
     private final ObjectMapper objectMapper;
 
+    private final long maxAnswerBytes;
+
+    @Inject
     public QueryExecutionService(NamedParameterJdbcTemplate namedJdbc,
                                  DataSource dataSource,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 AnswerLimits limits) {
+        this.maxAnswerBytes = limits.bytes();
         this.namedJdbc = namedJdbc;
         this.dataSource = dataSource;
         this.objectMapper = objectMapper;
@@ -110,7 +118,7 @@ public class QueryExecutionService {
             boolean autoCommit = conn.getAutoCommit();
             try {
                 conn.setAutoCommit(false);
-                String json = new MutationSequenceRunner(conn, compiled.params()).run(compiled.sequence());
+                String json = new MutationSequenceRunner(conn, compiled.params(), maxAnswerBytes).run(compiled.sequence());
                 commit(conn);
                 return wrapResult(json);
             } catch (SQLException | JsonProcessingException | RuntimeException e) {
@@ -190,7 +198,8 @@ public class QueryExecutionService {
         // Wrap the active connection so the existing MutationExecutor SPI works
         // inside our manual transaction. suppressClose=true keeps lifecycle ours.
         SingleConnectionDataSource scds = new SingleConnectionDataSource(conn, true);
-        NamedParameterJdbcTemplate connBoundJdbc = new NamedParameterJdbcTemplate(new CutResultAwareJdbcTemplate(scds));
+        NamedParameterJdbcTemplate connBoundJdbc = new NamedParameterJdbcTemplate(namedJdbc.getJdbcOperations() instanceof BoundedAnswers bounded
+                ? new CutResultAwareJdbcTemplate(scds, bounded.maxAnswerBytes()) : new CutResultAwareJdbcTemplate(scds));
         String json = mutationExecutor.execute(compiled, params, connBoundJdbc);
         return wrapResult(json);
     }

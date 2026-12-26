@@ -59,6 +59,24 @@ class DataErrorsTest {
     }
 
     @Test
+    @DisplayName("a driver that stopped reading an answer over its bound is a too-large result, not an outage")
+    void anAnswerOverTheDriversBound_isTooLarge() {
+        var postgres = new SQLException("Result set exceeded maxResultBuffer limit.", "08S01");
+
+        assertThat(DataErrors.describe(new DataAccessResourceFailureException("read", postgres), null))
+                .map(DataError::code).contains(DataError.RESULT_TOO_LARGE);
+    }
+
+    @Test
+    @DisplayName("a message a database function raised does not pass for the driver's")
+    void aRaisedMessageNamingTheSetting_isNotTooLarge() {
+        var raised = new SQLException("ERROR: maxResultBuffer", "P0001");
+
+        assertThat(DataErrors.describe(raised, null).map(DataError::code))
+                .isNotEqualTo(Optional.of(DataError.RESULT_TOO_LARGE));
+    }
+
+    @Test
     @DisplayName("a database that cannot be reached is a 503 project_unavailable, with none of the driver's text")
     void anUnreachableDatabase_isServiceUnavailable() {
         for (Throwable failure : new Throwable[] {state("08006"), state("08001"), state("57P01"), state("57P03"),
@@ -229,5 +247,39 @@ class DataErrorsTest {
         assertThat(error.status()).isEqualTo(409);
         assertThat(error.code()).isEqualTo("database_read_only");
         assertThat(error.message()).contains("Reading works").contains("If its disk is nearly full");
+    }
+
+    /** What the driver throws: its state and words, no vendor code, and where it was thrown. */
+    private static final class PacketTooBigException extends SQLException {
+        PacketTooBigException(String thrownIn) {
+            super("Packet for query is too large (1200000 > 1048576).", "S1000");
+            setStackTrace(new StackTraceElement[] {
+                    new StackTraceElement("com.mysql.cj.jdbc.ClientPreparedStatement", thrownIn, "Statement.java", 1)});
+        }
+    }
+
+    @Test
+    void aStatementTooLargeToSend_isNotCalledALargeResult() {
+        DataError error = DataErrors.describe(new RuntimeException(new PacketTooBigException("executeUpdateInternal")), null).orElseThrow();
+
+        assertThat(error.status()).isEqualTo(413);
+        assertThat(error.code()).isEqualTo("payload_too_large");
+        assertThat(error.message()).contains("Nothing was written");
+    }
+
+    @Test
+    void aPacketTooLargeFromAQuery_isALargeResult() {
+        DataError error = DataErrors.describe(new PacketTooBigException("executeQuery"), null).orElseThrow();
+
+        assertThat(error.code()).isEqualTo(DataError.RESULT_TOO_LARGE);
+    }
+
+    /** A message a customer's own trigger raises has a vendor code, whatever state and words it chose. */
+    @Test
+    void anErrorTheDatabaseRaisesWithTheDriversWords_isNotCalledALargeResult() {
+        SQLException raised = new SQLException("Packet for query is too large (2 > 1).", "S1000", 1644);
+
+        assertThat(DataErrors.overMysqlPacketBound(raised)).isFalse();
+        assertThat(DataErrors.describe(raised, null)).isEmpty();
     }
 }

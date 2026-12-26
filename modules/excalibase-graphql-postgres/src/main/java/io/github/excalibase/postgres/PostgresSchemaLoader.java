@@ -5,7 +5,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.spi.PlatformSql;
 import io.github.excalibase.spi.SchemaLoader;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import java.util.function.Consumer;
 import org.springframework.jdbc.core.RowCallbackHandler;
 
 import io.github.excalibase.spi.SchemaIntrospectionException;
@@ -34,6 +37,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
     );
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int INTROSPECTION_FETCH_ROWS = 100;
 
     /**
      * EXC-1083: objects that belong to an extension (postgis's {@code spatial_ref_sys}, pgvector's functions) are
@@ -281,15 +285,40 @@ public class PostgresSchemaLoader implements SchemaLoader {
         Map<String, List<String[]>> fkColumns = new LinkedHashMap<>();
         Map<String, String[]> fkTables = new HashMap<>();
 
-        jdbc.query(BULK_INTROSPECTION_QUERY, ps -> {
+        inBatches(jdbc, batched -> batched.query(BULK_INTROSPECTION_QUERY, ps -> {
             // 10 CTEs take the schema-array param; the extensions CTE takes none.
             for (int i = 1; i <= 10; i++) {
                 ps.setArray(i, ps.getConnection().createArrayOf("text", schemaArray));
             }
-        }, (RowCallbackHandler) rs -> dispatchIntrospectionRow(rs.getString(1), schemaArray, perSchema, fkTables, fkColumns));
+        }, (RowCallbackHandler) rs -> dispatchIntrospectionRow(rs.getString(1), schemaArray, perSchema, fkTables, fkColumns)));
 
         postProcessForeignKeys(fkColumns, fkTables, perSchema);
         removeExcludedViews(perSchema);
+    }
+
+    /**
+     * Reads in batches of {@link #INTROSPECTION_FETCH_ROWS} rows. The connection's bound on one answer
+     * ({@code maxResultBuffer}) then applies to each batch, so a large schema is still read whole. The driver
+     * keeps a cursor only inside a transaction.
+     */
+    private static void inBatches(JdbcTemplate jdbc, Consumer<JdbcTemplate> read) {
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                JdbcTemplate batched = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
+                batched.setFetchSize(INTROSPECTION_FETCH_ROWS);
+                batched.setQueryTimeout(jdbc.getQueryTimeout());
+                read.accept(batched);
+                if (autoCommit) connection.commit();
+            } finally {
+                if (autoCommit) {
+                    connection.rollback();
+                    connection.setAutoCommit(true);
+                }
+            }
+            return null;
+        });
     }
 
     /** Dispatch a single introspection row (one JSON blob) to the appropriate handler. */

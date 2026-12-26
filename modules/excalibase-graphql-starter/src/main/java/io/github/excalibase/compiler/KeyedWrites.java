@@ -1,20 +1,29 @@
 package io.github.excalibase.compiler;
 
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.errors.ResultTooLarge;
 import io.github.excalibase.security.PermissionCheckFailedException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.PreparedStatementCreator;
+import org.springframework.jdbc.core.PreparedStatementCreatorFactory;
+import org.springframework.jdbc.core.ResultSetExtractor;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterUtils;
+import org.springframework.jdbc.core.namedparam.ParsedSql;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -88,8 +97,10 @@ public final class KeyedWrites {
     public static KeyedWrite all(List<KeyedWrite> writes) {
         return (jdbc, represent) -> {
             List<String> rows = new ArrayList<>();
+            AnswerSum sum = AnswerSum.of(jdbc.getJdbcOperations());
             for (KeyedWrite write : writes) {
                 String row = write.run(jdbc, represent);
+                if (represent) sum.add(row);
                 if (row != null) rows.add(row);
             }
             return represent ? array(rows) : null;
@@ -258,15 +269,14 @@ public final class KeyedWrites {
     private KeyedWrite updateRows(String dml, String where, Map<String, Object> params, Map<String, Object> set) {
         return (jdbc, represent) -> {
             if (!represent && check == null) {
-                jdbc.update(dml, params);
-                return null;
+                return String.valueOf(jdbc.update(dml, params));
             }
             requireKeys();
             List<List<Object>> matched = jdbc.query(lockedKeysSql(where), params, (rs, rowNum) -> keyOf(rs));
             jdbc.update(dml, params);
             List<List<Object>> changed = matched.stream().map(key -> moved(key, set)).toList();
             if (check != null) verify(jdbc, changed, changed.size());
-            return represent ? read(jdbc, changed, true) : null;
+            return represent ? read(jdbc, changed, true) : String.valueOf(changed.size());
         };
     }
 
@@ -292,14 +302,14 @@ public final class KeyedWrites {
 
     private KeyedWrite deleteRows(String dml, String where, Map<String, Object> params) {
         return (jdbc, represent) -> {
-            String rows = null;
-            if (represent) {
-                rows = "[]";
-                if (readBack != null) {
-                    Map<String, Object> readParams = new LinkedHashMap<>(params);
-                    readParams.putAll(readBack.params());
-                    rows = array(jdbc.queryForList(lockedRowsSql(where), readParams, String.class));
-                }
+            if (!represent) {
+                return String.valueOf(jdbc.update(dml, params));
+            }
+            String rows = "[]";
+            if (readBack != null) {
+                Map<String, Object> readParams = new LinkedHashMap<>(params);
+                readParams.putAll(readBack.params());
+                rows = array(rowsReadBack(jdbc, lockedRowsSql(where), readParams));
             }
             jdbc.update(dml, params);
             return rows;
@@ -358,9 +368,43 @@ public final class KeyedWrites {
         if (readBack != null && readBack.aggregate()) return aggregate(jdbc, written);
         if (readBack == null || written.isEmpty()) return many ? "[]" : null;
         Map<String, Object> params = new LinkedHashMap<>(readBack.params());
-        List<String> rows = jdbc.queryForList(readSql(written, params), params, String.class);
+        List<String> rows = rowsReadBack(jdbc, readSql(written, params), params);
         if (many) return array(rows);
         return rows.isEmpty() ? null : rows.getFirst();
+    }
+
+    /**
+     * The rows {@code sql} answers. Where the driver bounds only one row, they are added up as they arrive and
+     * refused once over the template's limit, which rolls the write back.
+     */
+    private List<String> rowsReadBack(NamedParameterJdbcTemplate jdbc, String sql, Map<String, Object> params) {
+        int fetchSize = dialect.readBackFetchSize();
+        if (fetchSize == 0 || !(jdbc.getJdbcOperations() instanceof BoundedAnswers bounded)) {
+            return jdbc.queryForList(sql, params, String.class);
+        }
+        ParsedSql parsed = NamedParameterUtils.parseSqlStatement(sql);
+        SqlParameterSource source = new MapSqlParameterSource(params);
+        PreparedStatementCreator creator = new PreparedStatementCreatorFactory(
+                NamedParameterUtils.substituteNamedParameters(parsed, source),
+                NamedParameterUtils.buildSqlParameterList(parsed, source))
+                .newPreparedStatementCreator(NamedParameterUtils.buildValueArray(parsed, source, null));
+        return jdbc.getJdbcOperations().query(connection -> {
+            PreparedStatement statement = creator.createPreparedStatement(connection);
+            statement.setFetchSize(fetchSize);
+            return statement;
+        }, (ResultSetExtractor<List<String>>) results -> within(results, new AnswerSum(bounded.maxAnswerBytes())));
+    }
+
+    private static List<String> within(ResultSet results, AnswerSum sum) throws SQLException {
+        List<String> rows = new ArrayList<>();
+        while (results.next()) {
+            String row = results.getString(1);
+            sum.add(row);
+            rows.add(row);
+        }
+        // A row over MySQL's packet bound arrives as NULL with a warning, which the template does not see on a stream.
+        ResultTooLarge.refuseIfCut(results.getStatement().getWarnings(), rows.stream().allMatch(Objects::isNull));
+        return rows;
     }
 
     /** The row keyed {@code key}, locked, when it also meets {@code condition} (when set). */

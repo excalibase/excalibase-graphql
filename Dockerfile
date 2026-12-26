@@ -48,6 +48,7 @@ ENV JAVA_OPTS="--enable-native-access=ALL-UNNAMED \
                -XX:MaxRAMPercentage=60.0 \
                -XX:MinRAMPercentage=25.0 \
                -XX:MaxMetaspaceSize=256m \
+               -XX:+ExitOnOutOfMemoryError \
                -XX:+UseContainerSupport"
 
 ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app.jar"]

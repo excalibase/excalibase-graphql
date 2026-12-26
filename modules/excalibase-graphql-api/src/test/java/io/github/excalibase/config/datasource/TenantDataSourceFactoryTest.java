@@ -201,6 +201,32 @@ class TenantDataSourceFactoryTest {
         () -> new TenantDataSourceFactory(TenantDbSslMode.DISABLE, 2, root, tooShort));
   }
 
+  @Test
+  @DisplayName("every pool bounds the bytes of one answer: 8 MiB on Postgres, 12 MiB on MySQL, or what is set")
+  void poolsBoundTheAnswerSize() {
+    TenantDataSourceFactory defaults = new TenantDataSourceFactory(TenantDbSslMode.DISABLE, 2, root);
+    TenantDataSourceFactory set = new TenantDataSourceFactory(TenantDbSslMode.DISABLE, 2,
+        TenantDataSourceFactory.DEFAULT_READ_TIMEOUT, new AnswerLimits(1_000, 2_000));
+
+    try (TenantTrustStore trustStore = TenantTrustStore.write(root, pki.caCertificate)) {
+      assertEquals("8388608", defaults.postgresConfig(vaultRecord(null), null)
+          .getDataSourceProperties().getProperty("maxResultBuffer"));
+      assertEquals("12582912", defaults.mysqlConfig(mysqlRecord(pki.caCertificate), trustStore)
+          .getDataSourceProperties().getProperty("maxAllowedPacket"));
+      assertEquals("1000", set.postgresConfig(vaultRecord(null), null)
+          .getDataSourceProperties().getProperty("maxResultBuffer"));
+      assertEquals("2000", set.mysqlConfig(mysqlRecord(pki.caCertificate), trustStore)
+          .getDataSourceProperties().getProperty("maxAllowedPacket"));
+    }
+  }
+
+  @Test
+  @DisplayName("a limit that is not positive stops the start")
+  void answerLimitMustBePositive() {
+    assertThrows(IllegalArgumentException.class, () -> new AnswerLimits(0, 1));
+    assertThrows(IllegalArgumentException.class, () -> new AnswerLimits(1, 0));
+  }
+
   private static void assertEmpty(Path dir) throws IOException {
     try (Stream<Path> entries = Files.list(dir)) {
       assertEquals(0, entries.count());

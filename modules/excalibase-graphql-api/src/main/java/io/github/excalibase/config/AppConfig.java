@@ -12,6 +12,7 @@ import io.github.excalibase.config.ws.OpenSocketStatusSweeper;
 import io.github.excalibase.config.ws.WsRuntime;
 import io.github.excalibase.config.datasource.HttpProjectWaker;
 import io.github.excalibase.config.datasource.SleepingDatabases;
+import io.github.excalibase.config.datasource.AnswerLimits;
 import io.github.excalibase.config.datasource.TenantDataSourceFactory;
 import io.github.excalibase.config.datasource.TenantDbSslMode;
 import io.github.excalibase.cors.ProjectCorsConfigurationSource;
@@ -471,11 +472,12 @@ public class AppConfig {
             @Value("${app.cache.schema-ttl-minutes:30}") int ttlMinutes,
             @Value("${app.hikari.tenant-pool-size:5}") int poolSize,
             TenantDbSslMode sslMode,
-            @Value("${app.tenant-db.read-timeout-seconds:60}") int readTimeoutSeconds) {
+            @Value("${app.tenant-db.read-timeout-seconds:60}") int readTimeoutSeconds, AnswerLimits answerLimits) {
         VaultCredentialService vault = new VaultCredentialService(
                 security.multiTenant().provisioningUrl(), provisioningTokenSource);
         DynamicDataSourceManager manager = new DynamicDataSourceManager(vault,
-                new TenantDataSourceFactory(sslMode, poolSize, Duration.ofSeconds(readTimeoutSeconds)), ttlMinutes);
+                new TenantDataSourceFactory(sslMode, poolSize, Duration.ofSeconds(readTimeoutSeconds), answerLimits),
+                ttlMinutes);
         // A serverless database that sleeps is reached past the waker: refused connections have it woken here.
         manager.useSleepingDatabases(new SleepingDatabases(
                 new HttpProjectWaker(security.multiTenant().provisioningUrl(), provisioningTokenSource),
