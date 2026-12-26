@@ -184,6 +184,13 @@ public record DataError(int status, String code, String message, String constrai
                 "The result is too large to return in one response; select fewer columns or lower the limit", null, null);
     }
 
+    /** The same refusal for a write whose transaction is rolled back, which the client must be told. */
+    public DataError asRolledBackWrite() {
+        return equals(resultTooLarge()) ? new DataError(PAYLOAD_TOO_LARGE, RESULT_TOO_LARGE,
+                "The result of this write is too large to return in one response, so the write was rolled back and "
+                        + "nothing was changed; ask for fewer columns or write fewer rows", null, null) : this;
+    }
+
     /** The data of one statement was over what the driver sends, so the database never got it. */
     public static DataError statementTooLarge() {
         return new DataError(PAYLOAD_TOO_LARGE, "payload_too_large", "The data to be written is too large to send to "

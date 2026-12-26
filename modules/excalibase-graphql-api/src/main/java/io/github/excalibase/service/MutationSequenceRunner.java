@@ -33,9 +33,12 @@ final class MutationSequenceRunner {
     private final Connection connection;
     private final Map<String, Object> params;
     private final AnswerSum sum;
+    /** The written rows a nested insert keeps in memory until its answer is built, which its answer may not show. */
+    private final AnswerSum kept;
 
     MutationSequenceRunner(Connection connection, Map<String, Object> params, long maxAnswerBytes) {
         this.sum = new AnswerSum(maxAnswerBytes);
+        this.kept = new AnswerSum(maxAnswerBytes);
         this.connection = connection;
         this.params = new HashMap<>(params);
     }
@@ -59,6 +62,7 @@ final class MutationSequenceRunner {
         int written = 0;
         for (MutationSequence.InsertNode root : nested.roots()) {
             Written result = insert(root, null);
+            kept.add(result.rows());
             rows.addAll((ArrayNode) ROWS.readTree(result.rows()));
             written += result.total();
         }
@@ -86,6 +90,7 @@ final class MutationSequenceRunner {
                         + before.relationship() + "\" since insert to table \"" + before.node().table()
                         + "\" affects zero rows");
             }
+            kept.add(target.rows());
             params.put(before.rowParam(), target.rows());
             count += target.total();
         }
@@ -94,6 +99,9 @@ final class MutationSequenceRunner {
         if (!node.after().isEmpty() && own.own() != 1) {
             throw new IllegalArgumentException("cannot proceed to insert array relations since insert to table \""
                     + node.table() + "\" affects zero rows");
+        }
+        if (!node.after().isEmpty()) {
+            kept.add(own.rows());
         }
         for (MutationSequence.InsertNode child : node.after()) {
             count += insert(child, own.rows()).total();

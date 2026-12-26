@@ -99,7 +99,7 @@ final class MongoRest {
         } catch (RequestException e) {
             return failure(400, BAD_REQUEST, e.getMessage());
         } catch (AnswerTooLargeException e) {
-            return tooLarge(e.getMessage());
+            return tooLarge(e.getMessage(), e.extensions());
         } catch (RuntimeException e) {
             if (NotWritable.is(e)) {
                 log.warn("MongoDB takes no writes now: {}", e.getClass().getSimpleName());
@@ -305,7 +305,7 @@ final class MongoRest {
             return notWritable();
         }
         if (extensions instanceof Map<?, ?> map && DataError.RESULT_TOO_LARGE.equals(map.get("code"))) {
-            return tooLarge(message);
+            return tooLarge(message, map);
         }
         if (INTERNAL_MESSAGE.equals(message)) {
             return failure(500, INTERNAL, message);
@@ -316,8 +316,12 @@ final class MongoRest {
         return failure(400, BAD_REQUEST, message);
     }
 
-    private static DocumentRestResponse tooLarge(String message) {
-        return failure(DataError.resultTooLarge().status(), DataError.RESULT_TOO_LARGE, message);
+    private static DocumentRestResponse tooLarge(String message, Map<?, ?> extensions) {
+        Map<String, Object> body = new LinkedHashMap<>(PermissionErrors.restBody(DataError.RESULT_TOO_LARGE, message));
+        if (Boolean.TRUE.equals(extensions.get(AnswerTooLargeException.SAVED))) {
+            body.put(AnswerTooLargeException.SAVED, true);
+        }
+        return new DocumentRestResponse(DataError.resultTooLarge().status(), body);
     }
 
     private static DocumentRestResponse denied() {

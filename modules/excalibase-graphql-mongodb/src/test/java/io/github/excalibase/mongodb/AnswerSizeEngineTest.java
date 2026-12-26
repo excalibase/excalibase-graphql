@@ -153,6 +153,8 @@ class AnswerSizeEngineTest extends AbstractEngineTest {
 
         assertTooLarge(answer);
         assertThat(firstError(answer).get("message").toString()).contains("write was saved");
+        assertThat(firstError(answer).get("extensions")).asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("saved", true);
         assertThat(count(engine, "{total: {eq: 500}}")).isEqualTo(1);
     }
 
@@ -167,6 +169,25 @@ class AnswerSizeEngineTest extends AbstractEngineTest {
 
         assertTooLarge(answer);
         assertThat(firstError(answer).get("message").toString()).contains("write was saved");
+        assertThat(firstError(answer).get("extensions")).asInstanceOf(InstanceOfAssertFactories.MAP)
+                .containsEntry("saved", true);
         assertThat(count(engine, "{total: {eq: 501}}")).isEqualTo(1);
+    }
+
+    /** An application tells the two refusals apart by the field, not by the words. */
+    @Test
+    void onlyASavedWriteCarriesTheSavedField() {
+        QueryEngine engine = engine();
+
+        DocumentRestResponse saved = call(engine, Method.POST, "",
+                Map.of("total", 502, STATUS, "v".repeat(LIMIT + 10)), true);
+        DocumentRestResponse refused = call(engine, Method.GET, ALL + "&limit=20", null, false);
+
+        assertTooLarge(saved);
+        assertThat(saved.body()).asInstanceOf(InstanceOfAssertFactories.MAP).containsEntry("saved", true);
+        assertTooLarge(refused);
+        assertThat(refused.body()).asInstanceOf(InstanceOfAssertFactories.MAP).doesNotContainKey("saved");
+        assertThat(engine.execute("{ orders(limit: 20) { status } }", Map.of(), service()).toString())
+                .doesNotContain("saved=");
     }
 }

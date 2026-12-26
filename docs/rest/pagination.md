@@ -157,7 +157,8 @@ returning `{ edges { node, cursor }, pageInfo, totalCount }` — see the
   DocumentDB; `APP_MAX_ANSWER_BYTES`) and `app.max-answer-bytes-mysql` (default 12 MiB; `APP_MAX_ANSWER_BYTES_MYSQL`).
   Over it the request is refused with `413` and code `result_too_large` (GraphQL: an error carrying that code):
   select fewer columns or lower the limit. A SQL write that would answer more is rolled back; MongoDB and DocumentDB
-  have no transaction there, so the message says when the write was already saved. A write that asks for no rows back
+  have no transaction there, so when the write was already saved the message says so and the refusal carries
+  `saved: true` (REST body; GraphQL `extensions`): do not send it again. A write that asks for no rows back
   (no `Prefer: return=representation`) does not gather them, except a bulk `PATCH` on MongoDB and DocumentDB: it is
   judged on every document it reaches before the first is changed, so it is refused, and nothing is changed, when those
   documents are over the limit.

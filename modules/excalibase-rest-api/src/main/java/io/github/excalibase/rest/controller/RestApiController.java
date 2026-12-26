@@ -376,7 +376,9 @@ public class RestApiController {
                 Math.clamp(paging("limit", first(readParams, "limit"), maxRows), 1, maxRows),
                 paging("offset", first(readParams, "offset"), 0), false);
         var compiled = compiler.compileFunctionSelect(query, call, params, !callable.returnsSet());
-        return executeCallInTx(compiled, new ErrorScope(dialect, parsed.allFilters()), rows -> {
+        ErrorScope scope = new ErrorScope(dialect, parsed.allFilters(), List.of(),
+                callable.operation() == ExposedFunction.Operation.MUTATION);
+        return executeCallInTx(compiled, scope, rows -> {
             List<?> data = rowsOf(rows.get("body"), parsed.columns);
             if (callable.returnsSet()) return Reply.ok(Map.of("data", data));
             // A JSON tree keeps "data": null; the API's non-null inclusion would drop it from a map.
@@ -580,9 +582,10 @@ public class RestApiController {
      * What a failure is judged against: the dialect that reads its error, the filters that may name its column;
      * and the order a written row's fields are represented in.
      */
-    private record ErrorScope(SqlDialect dialect, List<RestQueryCompiler.FilterSpec> filters, List<String> keys) {
+    private record ErrorScope(SqlDialect dialect, List<RestQueryCompiler.FilterSpec> filters, List<String> keys,
+                              boolean writes) {
         ErrorScope(SqlDialect dialect, List<RestQueryCompiler.FilterSpec> filters) {
-            this(dialect, filters, List.of());
+            this(dialect, filters, List.of(), false);
         }
     }
 
@@ -605,7 +608,9 @@ public class RestApiController {
                 return handler.handle(rows);
             } catch (Exception e) {
                 status.setRollbackOnly();
-                return RestErrors.of(e, scope.dialect(), scope.filters(), "Query execution failed", meters);
+                return scope.writes()
+                        ? RestErrors.ofWrite(e, scope.dialect(), scope.filters(), "Query execution failed", meters)
+                        : RestErrors.of(e, scope.dialect(), scope.filters(), "Query execution failed", meters);
             }
         }, commitLost);
     }
@@ -681,6 +686,15 @@ public class RestApiController {
             }
             log.warn("rest_transaction_end_failed rolledBack={}: {}", rolledBack.get(), e.getMessage());
             return rolledBack.get() ? made : commitLost.apply(made);
+        } catch (DataAccessException e) {
+            // A rollback that failed is reported this way (a driver that dropped its connection over a refused
+            // answer). Nothing was committed, so the answer made stands. A commit that failed is the caller's to map.
+            T made = answer.get();
+            if (made == null || !rolledBack.get()) {
+                throw e;
+            }
+            log.warn("rest_transaction_rollback_failed: {}", e.getMessage());
+            return made;
         }
     }
 
@@ -700,7 +714,7 @@ public class RestApiController {
     }
 
     private HttpResponse<Object> mutationFailed(Exception e, Dml dml) {
-        return RestErrors.of(e, dml.scope().dialect(), dml.scope().filters(), "Mutation execution failed",
+        return RestErrors.ofWrite(e, dml.scope().dialect(), dml.scope().filters(), "Mutation execution failed",
                     meters);
     }
 
@@ -775,7 +789,7 @@ public class RestApiController {
     private record RequestContext(String tableKey, RestQueryCompiler compiler, SchemaInfo schemaInfo,
                                   TableAccess access, SqlDialect dialect) {
         ErrorScope scope(List<RestQueryCompiler.FilterSpec> filters) {
-            return new ErrorScope(dialect, filters, new ArrayList<>(schemaInfo.getColumns(tableKey)));
+            return new ErrorScope(dialect, filters, new ArrayList<>(schemaInfo.getColumns(tableKey)), false);
         }
     }
 

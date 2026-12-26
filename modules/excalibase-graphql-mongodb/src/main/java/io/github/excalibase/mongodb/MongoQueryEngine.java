@@ -120,9 +120,10 @@ final class MongoQueryEngine implements QueryEngine {
         if (!AnswerBudget.answeredOver()) {
             return result.toSpecification();
         }
+        var tooLarge = new AnswerTooLargeException(AnswerBudget.hasWritten());
         var refusal = GraphqlErrorBuilder.newError()
-                .message(new AnswerTooLargeException(AnswerBudget.hasWritten()).getMessage())
-                .extensions(Map.of("code", DataError.RESULT_TOO_LARGE)).build();
+                .message(tooLarge.getMessage())
+                .extensions(tooLarge.extensions()).build();
         return ExecutionResult.newExecutionResult().data(null).addError(refusal).build().toSpecification();
     }
 
@@ -339,9 +340,9 @@ final class MongoQueryEngine implements QueryEngine {
                 DataFetcherExceptionHandlerParameters parameters) {
             Throwable cause = parameters.getException();
             String message = "Internal server error";
-            if (cause instanceof AnswerTooLargeException) {
+            if (cause instanceof AnswerTooLargeException refused) {
                 var tooLarge = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())
-                        .message(cause.getMessage()).extensions(Map.of("code", DataError.RESULT_TOO_LARGE)).build();
+                        .message(refused.getMessage()).extensions(refused.extensions()).build();
                 return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(tooLarge).build());
             }
             if (Outage.is(cause)) {

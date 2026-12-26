@@ -13,6 +13,7 @@ import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.HttpAnswer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.util.Collections;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -57,6 +58,13 @@ class AnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         setup.execute("CREATE TABLE child (id SERIAL PRIMARY KEY, parent_id INT REFERENCES parent(id))");
         setup.execute("INSERT INTO parent (v) VALUES (repeat('x', 100000))");
         setup.execute("INSERT INTO child (parent_id) SELECT 1 FROM generate_series(1, 20)");
+        // Rows that are big as written, whatever the request sends or asks back.
+        setup.execute("CREATE TABLE heavy (id SERIAL PRIMARY KEY, v TEXT DEFAULT repeat('x', 400000))");
+        setup.execute("CREATE TABLE heavy_child (id SERIAL PRIMARY KEY, heavy_id INT REFERENCES heavy(id), "
+                + "v TEXT DEFAULT repeat('x', 400000))");
+        setup.execute("CREATE TABLE heavy_leaf (id SERIAL PRIMARY KEY, child_id INT REFERENCES heavy_child(id))");
+        setup.execute("CREATE FUNCTION retag_bulk() RETURNS SETOF bulk LANGUAGE sql VOLATILE "
+                + "AS 'UPDATE bulk SET tag = ''f'' RETURNING *'");
         serveRules();
 
         Map<String, String> properties = EngineProperties.datasource(postgres);
@@ -83,9 +91,12 @@ class AnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         String rules = PermissionDocs.document(PROJECT, 1,
                 List.of(entry("public.big", "anon", everything()), entry("public.bulk", "anon", everything()),
                         entry("public.small", "anon", everything()), entry("public.parent", "anon", everything()),
-                        entry("public.child", "anon", everything())),
-                List.of(tracked("public.all_big", "QUERY", true, null)),
-                List.of(callable("public.all_big", "anon")));
+                        entry("public.child", "anon", everything()),
+                        entry("public.heavy", "anon", everything()), entry("public.heavy_child", "anon", everything()),
+                        entry("public.heavy_leaf", "anon", everything())),
+                List.of(tracked("public.all_big", "QUERY", true, null),
+                        tracked("public.retag_bulk", "MUTATION", true, null)),
+                List.of(callable("public.all_big", "anon"), callable("public.retag_bulk", "anon")));
         PermissionDocs.serve(policies, PROJECT, () -> rules);
         policies.start();
     }
@@ -153,6 +164,15 @@ class AnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    void aFunctionThatWritesAndAnswersOverTheLimit_saysItWasRolledBack() {
+        HttpAnswer answer = http.postJson(REST + "rpc/retag_bulk", Map.of());
+
+        assertRefused(answer);
+        assertThat(answer.json().path("message").asText()).contains("rolled back");
+        assertThat(count("tag = 't'")).isEqualTo(20);
+    }
+
+    @Test
     void aGraphqlWriteAnsweringOverTheLimit_isRefused_andNothingIsWritten() {
         assertGraphqlRefused(http.graphql(GRAPHQL,
                 "mutation { updatePublicBulk(where: { id: { lte: 20 } }, input: { tag: \"u\" }) { id v } }"));
@@ -180,6 +200,42 @@ class AnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
 
         assertThat(count("tag = 't'")).isEqualTo(20);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM parent", Integer.class)).isEqualTo(1);
+    }
+
+    /** Each root's row is under the limit; the rows kept until the answer is built are not. */
+    @Test
+    void aNestedInsertWhoseRootsOnlyTogetherPassTheLimit_isRefused_andNothingIsWritten() {
+        String root = "{ publicHeavyChild: { data: [{ v: \"s\" }] } }";
+        String roots = String.join(", ", Collections.nCopies(10, root));
+
+        assertHeavyRefused("createManyPublicHeavy(inputs: [" + roots + "]) { id }");
+    }
+
+    /** A child that has children of its own is kept too, to be bound into them. */
+    @Test
+    void aNestedInsertWhoseParentRowsOnlyTogetherPassTheLimit_isRefused_andNothingIsWritten() {
+        String child = "{ publicHeavyLeaf: { data: [{}] } }";
+        String children = String.join(", ", Collections.nCopies(5, child));
+
+        assertHeavyRefused("createPublicHeavy(input: { v: \"s\", publicHeavyChild: { data: [" + children + "] } }) { id }");
+    }
+
+    @Test
+    void aNestedInsertUnderTheLimit_isWritten() {
+        HttpAnswer answer = http.graphql(GRAPHQL,
+                "mutation { createPublicHeavy(input: { publicHeavyChild: { data: [{ v: \"s\" }] } }) { id } }");
+
+        assertThat(answer.json().path("data").path("createPublicHeavy").path("id").isNumber()).as(head(answer)).isTrue();
+        jdbc.execute("TRUNCATE heavy CASCADE");
+    }
+
+    private void assertHeavyRefused(String mutation) {
+        HttpAnswer answer = http.graphql(GRAPHQL, "mutation { " + mutation + " }");
+
+        assertGraphqlRefused(answer);
+        assertThat(answer.json().path("errors").path(0).path("message").asText()).contains("rolled back");
+        assertThat(jdbc.queryForObject("SELECT (SELECT count(*) FROM heavy) + (SELECT count(*) FROM heavy_child)",
+                Integer.class)).isZero();
     }
 
     @Test

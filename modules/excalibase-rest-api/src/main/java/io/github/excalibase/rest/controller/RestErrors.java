@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -43,6 +44,19 @@ final class RestErrors {
     static HttpResponse<Object> of(Exception failure, SqlDialect dialect,
                                      List<RestQueryCompiler.FilterSpec> filters, String serverFault,
                                      MeterRegistry meters) {
+        return of(failure, dialect, filters, serverFault, meters, UnaryOperator.identity());
+    }
+
+    /** As {@link #of}, for a request that wrote and whose transaction the failure rolls back. */
+    static HttpResponse<Object> ofWrite(Exception failure, SqlDialect dialect,
+                                          List<RestQueryCompiler.FilterSpec> filters, String serverFault,
+                                          MeterRegistry meters) {
+        return of(failure, dialect, filters, serverFault, meters, DataError::asRolledBackWrite);
+    }
+
+    private static HttpResponse<Object> of(Exception failure, SqlDialect dialect,
+                                             List<RestQueryCompiler.FilterSpec> filters, String serverFault,
+                                             MeterRegistry meters, UnaryOperator<DataError> told) {
         return DataErrors.describe(failure, dialect)
                 .filter(error -> RefusedStatements.namedByCaller(error, failure, CurrentRequest.text()))
                 .map(error -> {
@@ -50,6 +64,7 @@ final class RestErrors {
                     return error;
                 })
                 .map(error -> attribute(error, filters))
+                .map(told)
                 .map(RestErrors::response)
                 .orElseGet(() -> {
                     RefusedStatements.codeOnly(failure).ifPresentOrElse(

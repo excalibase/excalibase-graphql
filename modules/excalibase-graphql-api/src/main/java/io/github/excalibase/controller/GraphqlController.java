@@ -161,9 +161,11 @@ public class GraphqlController {
 
         HttpResponse<Object> answer = observability.observe(query, null, () -> {
             GraphqlSchemaManager.EngineState state = null;
+            boolean writing = false;
             try {
                 state = schemaManager.resolveEngineState(principal);
                 Document document = parsedQueries.parse(finalQuery);
+                writing = isMutation(document);
                 if (state.compiler().isIntrospection(document)) {
                     state.compiler().enforceLimits(document);
                     HttpResponse<Object> introspection = handleIntrospection(state, finalQuery, variables);
@@ -178,7 +180,7 @@ public class GraphqlController {
                 SqlCompiler.CompiledQuery compiled = state.compiler().compile(document, variables);
                 return SelectionOrder.apply(dispatchCompiled(compiled, state, finalUserId, finalClaims, isMutation(document)), document);
             } catch (Exception e) {
-                return errorResponse(e, state == null ? null : state.compiler().dialect(), principal);
+                return errorResponse(e, state == null ? null : state.compiler().dialect(), principal, writing);
             } catch (StackOverflowError e) {
                 log.warn("GraphQL request refused: nesting too deep for the compiler");
                 return Reply.badRequest().body(Map.of(
@@ -228,7 +230,7 @@ public class GraphqlController {
             log.warn("document_project_unavailable: {}", e.getMessage());
             return projectUnavailable();
         } catch (Exception e) {
-            return errorResponse(e, null, caller);
+            return errorResponse(e, null, caller, false);
         }
     }
 
@@ -254,7 +256,8 @@ public class GraphqlController {
      * malformed value, a column it may not write) carries its code too; a request the compiler rejects
      * keeps its message; anything else is the server's fault, logged here and answered 500 without detail.
      */
-    private HttpResponse<Object> errorResponse(Exception e, SqlDialect dialect, Principal principal) {
+    /** @param writing the request is a mutation, whose transaction a failure rolls back */
+    private HttpResponse<Object> errorResponse(Exception e, SqlDialect dialect, Principal principal, boolean writing) {
         if (e instanceof PermissionsUnavailableException) {
             return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
                     PermissionErrors.graphqlError(PermissionsUnavailableException.CODE, "Permissions unavailable"))));
@@ -283,7 +286,8 @@ public class GraphqlController {
                     List.of(PermissionErrors.graphqlError(failed.get().code(), failed.get().getMessage()))));
         }
         Optional<DataError> dataError = DataErrors.describe(e, dialect)
-                .filter(error -> RefusedStatements.namedByCaller(error, e, CurrentRequest.text()));
+                .filter(error -> RefusedStatements.namedByCaller(error, e, CurrentRequest.text()))
+                .map(error -> writing ? error.asRolledBackWrite() : error);
         if (dataError.isPresent()) {
             log.info("GraphQL request refused: {}", dataError.get().code());
             RefusedStatements.record(dataError.get(), CurrentRequest.project(), meters);

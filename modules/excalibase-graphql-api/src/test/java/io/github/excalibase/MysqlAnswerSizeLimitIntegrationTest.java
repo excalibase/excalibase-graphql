@@ -27,30 +27,40 @@ class MysqlAnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
     private static final String PREFER = "Prefer";
     private static final String ALL_ROWS = "bulk?id=lte.20";
 
-    static final MySQLContainer<?> mysql = new MySQLContainer<>("mysql:8.4");
+    /** A server whose packet limit is under the engine's: it cuts the answer itself and warns. */
+    static final MySQLContainer<?> SMALL_PACKETS = new MySQLContainer<>("mysql:8.4")
+            .withCommand("--max-allowed-packet=1M");
 
     private JdbcTemplate jdbc;
 
+    MySQLContainer<?> server() {
+        return SMALL_PACKETS;
+    }
+
     @Override
     public Map<String, String> getProperties() {
-        mysql.start();
+        server().start();
         JdbcTemplate setup = database();
         setup.execute("CREATE TABLE bulk (id INT PRIMARY KEY, tag VARCHAR(10), v LONGTEXT)");
         setup.execute("CREATE TABLE small (id INT PRIMARY KEY, v VARCHAR(10))");
         setup.execute("INSERT INTO small VALUES (1, 'one')");
+        // A row over the limit that costs almost nothing to send: the database fills its big columns.
+        setup.execute("CREATE TABLE wide (id INT PRIMARY KEY, tag VARCHAR(10), "
+                + "a LONGTEXT DEFAULT (REPEAT('x', 600000)), b LONGTEXT DEFAULT (REPEAT('y', 600000)))");
         setup.execute("CREATE TABLE parent (id INT PRIMARY KEY, v LONGTEXT)");
         setup.execute("CREATE TABLE child (id INT PRIMARY KEY, parent_id INT, FOREIGN KEY (parent_id) REFERENCES parent(id))");
         setup.execute("INSERT INTO parent VALUES (1, REPEAT('x', 100000))");
         for (int id = 1; id <= 20; id++) {
             setup.execute("INSERT INTO child VALUES (" + id + ", 1)");
         }
-        Map<String, String> properties = EngineProperties.mysql(mysql, "test-proj");
+        Map<String, String> properties = EngineProperties.mysql(server(), "test-proj");
         properties.put("app.max-answer-bytes-mysql", "1048576");
         return properties;
     }
 
-    private static JdbcTemplate database() {
-        return new JdbcTemplate(new DriverManagerDataSource(mysql.getJdbcUrl(), mysql.getUsername(), mysql.getPassword()));
+    private JdbcTemplate database() {
+        return new JdbcTemplate(new DriverManagerDataSource(server().getJdbcUrl(), server().getUsername(),
+                server().getPassword()));
     }
 
     /** 20 rows of 100 KB: each a small packet, twice the limit together. */
@@ -61,6 +71,8 @@ class MysqlAnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         for (int id = 1; id <= 20; id++) {
             jdbc.execute("INSERT INTO bulk VALUES (" + id + ", 't', REPEAT('x', 100000))");
         }
+        jdbc.execute("TRUNCATE TABLE wide");
+        jdbc.execute("INSERT INTO wide (id, tag) VALUES (1, 't')");
     }
 
     private static String head(HttpAnswer answer) {
@@ -76,6 +88,22 @@ class MysqlAnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
         assertThat(answer.status()).as(head(answer)).isEqualTo(200);
         JsonNode error = answer.json().path("errors").path(0);
         assertThat(error.path("extensions").path("code").asText()).as(head(answer)).isEqualTo("result_too_large");
+    }
+
+    private void assertWriteRefused(HttpAnswer answer) {
+        assertRefused(answer);
+        assertThat(answer.json().path("message").asText()).contains("rolled back");
+        HttpAnswer next = http.get(REST + "small");
+        assertThat(next.status()).as(head(next)).isEqualTo(200);
+    }
+
+    private void assertGraphqlServes() {
+        HttpAnswer next = http.graphql(GRAPHQL, "{ testSmall { id } }");
+        assertThat(next.json().path("data").path("testSmall")).as(head(next)).hasSize(1);
+    }
+
+    private String wideRows() {
+        return jdbc.queryForObject("SELECT group_concat(id, tag ORDER BY id) FROM wide", String.class);
     }
 
     private int count(String where) {
@@ -96,13 +124,66 @@ class MysqlAnswerSizeLimitIntegrationTest extends EngineIntegrationTest {
 
     @Test
     void aGraphqlReadOverTheLimit_isRefused() {
-        assertGraphqlRefused(http.graphql(GRAPHQL, "{ testBulk { id v } }"));
+        for (int i = 0; i < 4; i++) {
+            assertGraphqlRefused(http.graphql(GRAPHQL, "{ testBulk { id v } }"));
+            assertGraphqlServes();
+        }
+    }
+
+    @Test
+    void aRestWriteOfOneRowOverTheLimit_saysItWasRolledBack_andTheNextRequestIsServed() {
+        Map<String, Object> added = Map.of("id", 2, "tag", "n");
+        Map<String, Object> merged = Map.of("id", 1, "tag", "m");
+        String merge = "resolution=merge-duplicates," + REPRESENT;
+
+        assertWriteRefused(http.postJson(REST + "wide", added, PREFER, REPRESENT));
+        assertWriteRefused(http.postJson(REST + "wide", List.of(added), PREFER, REPRESENT));
+        assertWriteRefused(http.patchJson(REST + "wide?id=eq.1", Map.of("tag", "p"), PREFER, REPRESENT));
+        assertWriteRefused(http.delete(REST + "wide?id=eq.1", PREFER, REPRESENT));
+        assertWriteRefused(http.postJson(REST + "wide", merged, PREFER, merge));
+        assertWriteRefused(http.postJson(REST + "wide", List.of(merged), PREFER, merge));
+        assertWriteRefused(http.postJson(REST + "wide", added, PREFER, "tx=rollback," + REPRESENT));
+
+        assertThat(wideRows()).isEqualTo("1t");
+    }
+
+    @Test
+    void aGraphqlWriteOfOneRowOverTheLimit_saysItWasRolledBack_andTheNextRequestIsServed() {
+        for (String mutation : List.of(
+                "createTestWide(input: { id: 2, tag: \"n\" }) { id a b }",
+                "createManyTestWide(inputs: [{ id: 2, tag: \"n\" }]) { id a b }",
+                "updateTestWide(where: { id: { eq: 1 } }, input: { tag: \"u\" }) { id a b }",
+                "deleteTestWide(where: { id: { eq: 1 } }) { id a b }")) {
+            HttpAnswer answer = http.graphql(GRAPHQL, "mutation { " + mutation + " }");
+
+            assertGraphqlRefused(answer);
+            assertThat(answer.json().path("errors").path(0).path("message").asText()).contains("rolled back");
+            assertGraphqlServes();
+        }
+        assertThat(wideRows()).isEqualTo("1t");
+    }
+
+    @Test
+    void graphqlVariablesTooLargeToSend_areRefused_andNothingIsWritten() {
+        Map<String, Object> variables = Map.of("v", "y".repeat(1_200_000));
+        for (String mutation : List.of(
+                "createTestBulk(input: { id: 30, v: $v }) { id }",
+                "updateTestBulk(where: { id: { eq: 1 } }, input: { v: $v }) { id }")) {
+            HttpAnswer answer = http.postJson(GRAPHQL,
+                    Map.of("query", "mutation($v: String) { " + mutation + " }", "variables", variables));
+
+            assertThat(answer.json().path("errors").path(0).path("extensions").path("code").asText())
+                    .as(head(answer)).isEqualTo("payload_too_large");
+            assertGraphqlServes();
+        }
+        assertThat(count("v LIKE 'x%'")).isEqualTo(20);
+        assertThat(count("true")).isEqualTo(20);
     }
 
     @Test
     void rowsAWriteReadsBack_thatOnlyTogetherPassTheLimit_areRefused_andNothingIsWritten() {
-        assertRefused(http.patchJson(REST + ALL_ROWS, Map.of("tag", "u"), PREFER, REPRESENT));
-        assertRefused(http.delete(REST + ALL_ROWS, PREFER, REPRESENT));
+        assertWriteRefused(http.patchJson(REST + ALL_ROWS, Map.of("tag", "u"), PREFER, REPRESENT));
+        assertWriteRefused(http.delete(REST + ALL_ROWS, PREFER, REPRESENT));
 
         assertThat(count("tag = 't'")).isEqualTo(20);
     }
