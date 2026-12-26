@@ -249,10 +249,10 @@ class DataErrorsTest {
         assertThat(error.message()).contains("Reading works").contains("If its disk is nearly full");
     }
 
-    /** Stands for the driver's class, which the engine knows by name and by where it was thrown. */
+    /** What the driver throws: its state and words, no vendor code, and where it was thrown. */
     private static final class PacketTooBigException extends SQLException {
         PacketTooBigException(String thrownIn) {
-            super("Packet for query is too large");
+            super("Packet for query is too large (1200000 > 1048576).", "S1000");
             setStackTrace(new StackTraceElement[] {
                     new StackTraceElement("com.mysql.cj.jdbc.ClientPreparedStatement", thrownIn, "Statement.java", 1)});
         }
@@ -272,5 +272,14 @@ class DataErrorsTest {
         DataError error = DataErrors.describe(new PacketTooBigException("executeQuery"), null).orElseThrow();
 
         assertThat(error.code()).isEqualTo(DataError.RESULT_TOO_LARGE);
+    }
+
+    /** A message a customer's own trigger raises has a vendor code, whatever state and words it chose. */
+    @Test
+    void anErrorTheDatabaseRaisesWithTheDriversWords_isNotCalledALargeResult() {
+        SQLException raised = new SQLException("Packet for query is too large (2 > 1).", "S1000", 1644);
+
+        assertThat(DataErrors.overMysqlPacketBound(raised)).isFalse();
+        assertThat(DataErrors.describe(raised, null)).isEmpty();
     }
 }

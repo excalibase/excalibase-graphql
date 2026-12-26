@@ -1,6 +1,7 @@
 package io.github.excalibase.config.datasource;
 
 import io.github.excalibase.compiler.BoundedAnswers;
+import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.errors.ResultTooLarge;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -82,7 +83,7 @@ public class CutResultAwareJdbcTemplate extends JdbcTemplate implements BoundedA
      * pool hears that it is closed and drops it instead of handing it to the next request.
      */
     private static void discardIfOverDriverBound(PreparedStatement statement, SQLException failure) {
-        if (!"PacketTooBigException".equals(failure.getClass().getSimpleName())) {
+        if (!DataErrors.overMysqlPacketBound(failure)) {
             return;
         }
         try {

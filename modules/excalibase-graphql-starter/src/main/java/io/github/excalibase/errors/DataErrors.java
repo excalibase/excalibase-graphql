@@ -54,7 +54,7 @@ public final class DataErrors {
      * A write statement answers no rows, so one refused while being run was refused for what it sends.
      */
     private static boolean statementOverDriverLimit(Throwable failure) {
-        return chain(failure).stream().anyMatch(current -> "PacketTooBigException".equals(current.getClass().getSimpleName())
+        return chain(failure).stream().anyMatch(current -> overMysqlPacketBound(current)
                 && Arrays.stream(current.getStackTrace()).anyMatch(DataErrors::runsAWrite));
     }
 
@@ -65,11 +65,20 @@ public final class DataErrors {
 
     /**
      * The driver stopped reading an answer over its bound. Postgres reports it as a lost connection (08S01), which
-     * it must not be taken for: it is known by the setting's name in its words, MySQL's by its own class.
+     * it must not be taken for: it is known by the setting's name in its words.
      */
     private static boolean answerOverDriverLimit(Throwable failure) {
         return chain(failure).stream().anyMatch(current -> current instanceof SQLException sql
-                && (sql.getClass().getSimpleName().equals("PacketTooBigException") || overResultBuffer(sql)));
+                && (overMysqlPacketBound(sql) || overResultBuffer(sql)));
+    }
+
+    /**
+     * MySQL's driver refused a packet over its bound. A build for another database has no such driver, so it is known
+     * by its state and words, and by the missing vendor code: an error the database raises always has one.
+     */
+    public static boolean overMysqlPacketBound(Throwable failure) {
+        return failure instanceof SQLException sql && sql.getErrorCode() == 0 && "S1000".equals(sql.getSQLState())
+                && sql.getMessage() != null && sql.getMessage().startsWith("Packet for query is too large");
     }
 
     /** The state as well as the name: a message a database function raises must not pass for the driver's. */

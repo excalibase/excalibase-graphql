@@ -255,8 +255,9 @@ public class GraphqlController {
      * the request with 503. A failure the client can act on (a violated constraint, a raised message, a
      * malformed value, a column it may not write) carries its code too; a request the compiler rejects
      * keeps its message; anything else is the server's fault, logged here and answered 500 without detail.
+     *
+     * @param writing the request is a mutation, whose transaction a failure rolls back
      */
-    /** @param writing the request is a mutation, whose transaction a failure rolls back */
     private HttpResponse<Object> errorResponse(Exception e, SqlDialect dialect, Principal principal, boolean writing) {
         if (e instanceof PermissionsUnavailableException) {
             return Reply.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of(ERRORS_KEY, List.of(
