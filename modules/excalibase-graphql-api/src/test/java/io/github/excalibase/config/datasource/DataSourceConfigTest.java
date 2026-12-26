@@ -3,11 +3,25 @@ package io.github.excalibase.config.datasource;
 import com.zaxxer.hikari.HikariDataSource;
 import org.junit.jupiter.api.DisplayName;
 
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
 import java.time.Duration;
+import javax.sql.DataSource;
+import org.springframework.transaction.support.TransactionCallback;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /** There is no built-in database: single-database mode names one, multi-tenant mode has none. */
 class DataSourceConfigTest {
@@ -78,5 +92,55 @@ class DataSourceConfigTest {
 
     private static DataSourceConfig.DataSourceSettings properties(String url) {
         return new DataSourceConfig.DataSourceSettings(url, "app_user", "secret", "");
+    }
+
+    @Test
+    @DisplayName("a transaction whose rollback fails gives its connection up before autocommit is restored")
+    void transactionTemplate_rollbackFails_connectionIsAborted() throws Exception {
+        DataSource pool = mock(DataSource.class);
+        Connection connection = mock(Connection.class);
+        when(pool.getConnection()).thenReturn(connection);
+        when(connection.getAutoCommit()).thenReturn(true);
+        doThrow(new SQLException("cannot roll back")).when(connection).rollback();
+        DataSourceConfig config = new DataSourceConfig();
+        var transactions = config.transactionTemplate(config.transactionManager(pool));
+
+        TransactionCallback<Object> failing = status -> {
+            throw new StackOverflowError("thrown by the test");
+        };
+
+        assertThatThrownBy(() -> transactions.execute(failing)).isInstanceOf(RuntimeException.class);
+
+        var order = inOrder(connection);
+        order.verify(connection).abort(any());
+        order.verify(connection).setAutoCommit(true);
+        verify(connection, never()).commit();
+    }
+
+    @Test
+    @DisplayName("a discarded connection commits nothing, on a driver whose abort does nothing too")
+    void discard_openTransaction_isNeverCommitted(@TempDir Path directory) throws Exception {
+        try (HikariDataSource pool = new HikariDataSource()) {
+            pool.setJdbcUrl("jdbc:sqlite:" + directory.resolve("discard.db"));
+            pool.setMaximumPoolSize(1);
+            try (Connection setUp = pool.getConnection(); var statement = setUp.createStatement()) {
+                statement.execute("CREATE TABLE written (id INT)");
+            }
+            Connection connection = pool.getConnection();
+            connection.setAutoCommit(false);
+            try (var statement = connection.createStatement()) {
+                statement.executeUpdate("INSERT INTO written VALUES (1)");
+            }
+
+            Connection driver = connection.unwrap(Connection.class);
+
+            DataSourceConfig.discard(connection);
+
+            assertThat(driver.isClosed()).isTrue();
+        }
+        try (Connection reader = DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("discard.db"));
+             var rows = reader.createStatement().executeQuery("SELECT COUNT(*) FROM written")) {
+            assertThat(rows.getInt(1)).isZero();
+        }
     }
 }

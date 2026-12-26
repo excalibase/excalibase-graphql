@@ -1,8 +1,19 @@
 package io.github.excalibase;
 
+import io.github.excalibase.config.datasource.AnswerLimits;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.HttpAnswer;
+import io.github.excalibase.support.DatabaseAccess;
+import io.github.excalibase.compiler.MutationSequence;
+import io.github.excalibase.compiler.SqlCompiler.CompiledQuery;
+import io.github.excalibase.compiler.TwoPhaseWrite;
+import io.github.excalibase.service.QueryExecutionService;
+import io.github.excalibase.spi.MutationExecutor;
+import com.zaxxer.hikari.HikariDataSource;
+import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import javax.sql.DataSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.testcontainers.containers.MySQLContainer;
@@ -15,7 +26,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static io.github.excalibase.support.Expect.jsonPath;
 import static io.github.excalibase.support.Expect.status;
 
@@ -143,6 +156,58 @@ class MysqlMutationVariablesIntegrationTest extends EngineIntegrationTest {
                 }
                 return row;
             }
+        }
+    }
+
+    private static final String HALF_WRITE = "INSERT INTO failed_write (id) VALUES (1)";
+
+    @Test
+    void keyedWrite_meetingAnError_leavesNothingBehind() throws Exception {
+        MutationExecutor halfWay = (compiled, params, bound) -> {
+            bound.getJdbcTemplate().update(HALF_WRITE);
+            throw new StackOverflowError("thrown by the test");
+        };
+        CompiledQuery write = CompiledQuery.twoPhase(new TwoPhaseWrite() { }, Map.of());
+
+        assertNothingLeft(pool -> service(pool).executeInContext(write, new MapSqlParameterSource(), halfWay));
+    }
+
+    @Test
+    void sequencedWrite_meetingAnError_leavesNothingBehind() throws Exception {
+        CompiledQuery write = CompiledQuery.sequenced(
+                new MutationSequence(List.of(new MutationSequence.Statement("a", "SELECT 1"))), Map.of());
+
+        assertNothingLeft(pool -> service(DatabaseAccess.writingThenFailing(pool, HALF_WRITE)).executeSequence(write));
+    }
+
+    private static QueryExecutionService service(DataSource pool) {
+        return new QueryExecutionService(new NamedParameterJdbcTemplate(pool), pool, MAPPER, AnswerLimits.DEFAULTS);
+    }
+
+    @FunctionalInterface
+    private interface Request {
+        void send(DataSource pool) throws Exception;
+    }
+
+    /** Sends the request through a pool of one connection, then looks at the table and at that connection. */
+    private static void assertNothingLeft(Request request) throws Exception {
+        var direct = DatabaseAccess.template(mysql);
+        direct.execute("CREATE TABLE failed_write (id INT)");
+        try (HikariDataSource pool = new HikariDataSource()) {
+            pool.setJdbcUrl(mysql.getJdbcUrl());
+            pool.setUsername(mysql.getUsername());
+            pool.setPassword(mysql.getPassword());
+            pool.setMaximumPoolSize(1);
+
+            assertThatThrownBy(() -> request.send(pool)).isInstanceOf(StackOverflowError.class);
+
+            assertThat(direct.queryForObject("SELECT COUNT(*) FROM failed_write", Integer.class)).isZero();
+            assertThat(pool.getHikariPoolMXBean().getActiveConnections()).isZero();
+            try (var next = pool.getConnection()) {
+                assertThat(next.getAutoCommit()).isTrue();
+            }
+        } finally {
+            direct.execute("DROP TABLE failed_write");
         }
     }
 }

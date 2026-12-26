@@ -16,11 +16,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.datasource.JdbcTransactionObjectSupport;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import javax.sql.DataSource;
+import java.sql.Connection;
+import java.sql.SQLException;
 import java.time.Duration;
 
 /**
@@ -143,7 +147,35 @@ public class DataSourceConfig {
 
     @Singleton
     PlatformTransactionManager transactionManager(DataSource dataSource) {
-        return new JdbcTransactionManager(dataSource);
+        return new JdbcTransactionManager(dataSource) {
+            /** Spring restores autocommit afterwards even when the rollback failed, which would commit. */
+            @Override
+            protected void doRollback(DefaultTransactionStatus status) {
+                boolean done = false;
+                try {
+                    super.doRollback(status);
+                    done = true;
+                } finally {
+                    if (!done) {
+                        discard(((JdbcTransactionObjectSupport) status.getTransaction())
+                                .getConnectionHolder().getConnection());
+                    }
+                }
+            }
+        };
+    }
+
+    /** Gives up a connection whose transaction could not be rolled back, so that nothing can commit it. */
+    public static void discard(Connection connection) {
+        try {
+            connection.abort(Runnable::run);
+            // A driver whose abort does nothing (SQLite): close the driver's connection under the pool's.
+            if (connection.isWrapperFor(Connection.class)) {
+                connection.unwrap(Connection.class).close();
+            }
+        } catch (SQLException e) {
+            log.warn("connection_discard_failed: {}", e.getMessage());
+        }
     }
 
     @Singleton
