@@ -30,7 +30,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.ObjLongConsumer;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * Reads a project's permission document from the control plane
@@ -48,6 +50,8 @@ import java.util.function.LongSupplier;
  *   <li>A rule that breaks the grammar is left out of the document, which denies it (a permission only
  *       ever allows), and everything else is served (EXC-1068). Every such rule is logged and counted on
  *       each read.</li>
+ *   <li>An evict wins over a read under way: what that read brings back, rules or a failure, is not kept,
+ *       announced or counted, and those waiting on it get the outcome of a read made after the evict.</li>
  *   <li>A document whose own shape is unreadable is refused, never cached and never partly applied. The
  *       last good copy stands in for at most one TTL from the first refusal; after that the project is
  *       unavailable until a valid document arrives. Every refusal is logged and counted.</li>
@@ -128,9 +132,9 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
         ControlPlaneRead<PermissionSet> running = inFlight.putIfAbsent(projectId, mine);
         ControlPlaneRead<PermissionSet> read = running == null ? mine : running;
         if (running == null) {
-            mine.start(() -> readOnce(projectId), () -> inFlight.remove(projectId, mine));
+            mine.start(() -> readOnce(projectId, mine), () -> inFlight.remove(projectId, mine));
         }
-        if (current != null && stillValid(projectId) && read.unanswered()) {
+        if (current != null && stillValid(projectId) && read.unanswered() && cache.get(projectId) == current) {
             return current.permissions();
         }
         return read.await();
@@ -154,7 +158,7 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
     }
 
     /** One read for all current callers: the cache if a previous read just refilled it, else one attempt. */
-    private PermissionSet readOnce(String projectId) {
+    private PermissionSet readOnce(String projectId, ControlPlaneRead<PermissionSet> mine) {
         long nowMs = clock.getAsLong();
         Cached current = cache.get(projectId);
         if (isFresh(current, nowMs)) {
@@ -164,21 +168,53 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
             return withoutAttempt(projectId, current, nowMs);
         }
         lastAttemptAt.put(projectId, nowMs);
+        Supplier<PermissionSet> outcome = attempt(projectId, current, nowMs);
+        PermissionSet answer = unlessEvicted(projectId, mine, outcome);
+        if (answer == null) {
+            return permissionsFor(projectId);
+        }
+        announceIfChanged(projectId, current, answer);
+        return answer;
+    }
+
+    /** Asks the control plane once; what the answer changes here is left to the returned step. */
+    private Supplier<PermissionSet> attempt(String projectId, Cached current, long nowMs) {
         try {
             PermissionSet fresh = fetch(projectId);
-            cache.put(projectId, new Cached(fresh, nowMs));
-            announceIfChanged(projectId, current, fresh);
-            firstRefusalAt.remove(projectId);
-            endOutage(projectId);
-            return fresh;
+            return () -> keep(projectId, fresh, nowMs);
         } catch (UnknownProjectException e) {
-            evict(projectId);
-            throw e;
+            return () -> {
+                forget(projectId);
+                throw e;
+            };
         } catch (RefusedDocumentException e) {
-            return withinRefusalWindow(projectId, current, nowMs, e);
+            return () -> withinRefusalWindow(projectId, current, nowMs, e);
         } catch (PermissionsUnavailableException e) {
-            return afterFailedAttempt(projectId, current, nowMs, e);
+            return () -> afterFailedAttempt(projectId, current, nowMs, e);
         }
+    }
+
+    /**
+     * Runs {@code step} only while no evict has dropped this read, and an evict that arrives meanwhile waits and
+     * then clears what the step wrote. Null when the read was dropped.
+     */
+    private PermissionSet unlessEvicted(String projectId, ControlPlaneRead<PermissionSet> mine,
+                                        Supplier<PermissionSet> step) {
+        AtomicReference<PermissionSet> answer = new AtomicReference<>();
+        inFlight.computeIfPresent(projectId, (key, running) -> {
+            if (running == mine) {
+                answer.set(step.get());
+            }
+            return running;
+        });
+        return answer.get();
+    }
+
+    private PermissionSet keep(String projectId, PermissionSet fresh, long nowMs) {
+        cache.put(projectId, new Cached(fresh, nowMs));
+        firstRefusalAt.remove(projectId);
+        endOutage(projectId);
+        return fresh;
     }
 
     /** Outside an outage every read may ask; during one, at most one attempt per retry interval. */
@@ -278,6 +314,11 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
 
     @Override
     public void evict(String projectId) {
+        inFlight.remove(projectId);
+        forget(projectId);
+    }
+
+    private void forget(String projectId) {
         cache.remove(projectId);
         lastAttemptAt.remove(projectId);
         firstRefusalAt.remove(projectId);
@@ -287,6 +328,7 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
 
     @Override
     public void evictAll() {
+        inFlight.clear();
         cache.clear();
         lastAttemptAt.clear();
         firstRefusalAt.clear();
