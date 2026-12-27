@@ -75,6 +75,7 @@
         <reactor.version>3.8.7</reactor.version>
         <logback.version>1.6.5</logback.version>
         <slf4j.version>2.0.19</slf4j.version>
+        <protobuf.version>4.32.1</protobuf.version>
         <kotlin-stdlib.version>2.3.21</kotlin-stdlib.version>
         <mysql.connector.version>9.3.0</mysql.connector.version>
         <!-- Apache-2.0; bundles its native libraries and a GraalVM feature (META-INF/native-image) -->
@@ -177,6 +178,12 @@
                 <groupId>io.projectreactor</groupId>
                 <artifactId>reactor-core</artifactId>
                 <version>${reactor.version}</version>
+            </dependency>
+            <!-- micrometer-registry-otlp 1.16 brings opentelemetry-proto 1.8, which does not load on the platform's protobuf 4.29 -->
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>${protobuf.version}</version>
             </dependency>
             <!-- logback 1.6.5 is built against slf4j 2.0.19 -->
             <dependency>
