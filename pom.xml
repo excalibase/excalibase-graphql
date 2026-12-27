@@ -73,6 +73,7 @@
         <commons-lang3.version>3.18.0</commons-lang3.version>
         <micrometer.version>1.16.7</micrometer.version>
         <reactor.version>3.8.7</reactor.version>
+        <logback.version>1.6.5</logback.version>
         <kotlin-stdlib.version>2.3.21</kotlin-stdlib.version>
         <mysql.connector.version>9.3.0</mysql.connector.version>
         <!-- Apache-2.0; bundles its native libraries and a GraalVM feature (META-INF/native-image) -->
@@ -175,6 +176,17 @@
                 <groupId>io.projectreactor</groupId>
                 <artifactId>reactor-core</artifactId>
                 <version>${reactor.version}</version>
+            </dependency>
+            <!-- Ahead of the platform BOM: logback below 1.6.5 has published advisories -->
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-classic</artifactId>
+                <version>${logback.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-core</artifactId>
+                <version>${logback.version}</version>
             </dependency>
             <!-- Micronaut's platform BOM imports kotlin-bom 1.9.25, which downgrades the kotlin-stdlib OkHttp (the OTLP sender)
                  declares itself (2.1.21) to a 1.9.x with CVE-2020-29582, fixed in 2.1.0 -->
