@@ -114,6 +114,7 @@
     "uri"
   ],
   "jvm_classes_loaded_classes": [],
+  "jvm_classes_loaded_count_classes_total": [],
   "jvm_classes_unloaded_classes_total": [],
   "jvm_gc_concurrent_phase_time_seconds_count": [
     "action",

@@ -24,6 +24,7 @@
   "http.server.requests",
   "http.server.requests.active",
   "jvm.classes.loaded",
+  "jvm.classes.loaded.count",
   "jvm.classes.unloaded",
   "jvm.info",
   "jvm.memory.committed",
