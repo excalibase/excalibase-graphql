@@ -74,6 +74,7 @@
         <micrometer.version>1.16.7</micrometer.version>
         <reactor.version>3.8.7</reactor.version>
         <logback.version>1.6.5</logback.version>
+        <slf4j.version>2.0.19</slf4j.version>
         <kotlin-stdlib.version>2.3.21</kotlin-stdlib.version>
         <mysql.connector.version>9.3.0</mysql.connector.version>
         <!-- Apache-2.0; bundles its native libraries and a GraalVM feature (META-INF/native-image) -->
@@ -176,6 +177,14 @@
                 <groupId>io.projectreactor</groupId>
                 <artifactId>reactor-core</artifactId>
                 <version>${reactor.version}</version>
+            </dependency>
+            <!-- logback 1.6.5 is built against slf4j 2.0.19 -->
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-bom</artifactId>
+                <version>${slf4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
             <!-- Ahead of the platform BOM: logback below 1.6.5 has published advisories -->
             <dependency>
