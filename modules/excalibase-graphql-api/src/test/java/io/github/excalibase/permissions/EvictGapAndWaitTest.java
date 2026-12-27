@@ -327,13 +327,13 @@ class EvictGapAndWaitTest {
         theAnswerWasNotKept();
     }
 
-    /** Events keep arriving until the caller has its answer, or the limit has passed. */
-    private void evictUntilDone(FutureTask<Long> caller, Duration limit) throws InterruptedException {
-        long end = System.nanoTime() + limit.toNanos();
-        while (!caller.isDone() && System.nanoTime() < end) {
-            provider.evict("proj1");
-            Thread.sleep(5);
-        }
+    /** Events keep arriving until the caller has its answer; fails when the limit passes first. */
+    private void evictUntilDone(FutureTask<Long> caller, Duration limit) {
+        await().pollInSameThread().pollDelay(Duration.ZERO).pollInterval(Duration.ofMillis(5)).atMost(limit)
+                .until(() -> {
+                    provider.evict("proj1");
+                    return caller.isDone();
+                });
     }
 
     @Test
