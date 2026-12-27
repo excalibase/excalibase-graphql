@@ -5,7 +5,7 @@
     <parent>
         <groupId>io.micronaut.platform</groupId>
         <artifactId>micronaut-parent</artifactId>
-        <version>4.10.24</version>
+        <version>4.10.26</version>
         <relativePath/>
     </parent>
 
@@ -57,20 +57,25 @@
         <release.version>25</release.version>
         <micronaut.runtime>netty</micronaut.runtime>
         <!-- Spring Framework is used as plain libraries (JdbcTemplate, TransactionTemplate), on its current line -->
-        <spring.framework.version>7.0.10</spring.framework.version>
+        <spring.framework.version>7.0.12</spring.framework.version>
         <!-- The MongoDB driver line the plugin is tested on; the platform BOM would otherwise pick an older one for the app module -->
         <mongodb.driver.version>5.15.0</mongodb.driver.version>
-        <micronaut.platform.version>4.10.24</micronaut.platform.version>
-        <!-- Pinned to patch Snyk HIGH CVEs in jackson-core 2.19.4 -->
-        <jackson.version>2.21.7</jackson.version>
+        <micronaut.platform.version>4.10.26</micronaut.platform.version>
+        <!-- Ahead of the platform BOM: below 2.21.10 jackson-databind has published advisories -->
+        <jackson.version>2.21.10</jackson.version>
         <!-- A test fork that hangs is killed after 40 minutes; the slowest module takes about 15 -->
         <surefire.timeout>2400</surefire.timeout>
         <native-maven-plugin.version>0.10.6</native-maven-plugin.version>
         <!-- databases -->
-        <postgresql.version>42.7.12</postgresql.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <opentelemetry.version>1.67.0</opentelemetry.version>
         <assertj.version>3.27.7</assertj.version>
         <commons-lang3.version>3.18.0</commons-lang3.version>
+        <micrometer.version>1.16.7</micrometer.version>
+        <reactor.version>3.8.7</reactor.version>
+        <logback.version>1.6.5</logback.version>
+        <slf4j.version>2.0.19</slf4j.version>
+        <protobuf.version>4.32.1</protobuf.version>
         <kotlin-stdlib.version>2.3.21</kotlin-stdlib.version>
         <mysql.connector.version>9.3.0</mysql.connector.version>
         <!-- Apache-2.0; bundles its native libraries and a GraalVM feature (META-INF/native-image) -->
@@ -85,6 +90,10 @@
         <groovy-all.version>4.0.24</groovy-all.version>
         <spock-core.version>2.4-M4-groovy-4.0</spock-core.version>
         <groovy-json.version>4.0.24</groovy-json.version>
+        <!-- groovy-all brings these into the tests only, on versions with published advisories -->
+        <ant.version>1.10.18</ant.version>
+        <ivy.version>2.6.0</ivy.version>
+        <asm.version>9.11.1</asm.version>
 
         <!--nats-->
         <jnats.version>2.22.0</jnats.version>
@@ -126,6 +135,75 @@
                 <artifactId>commons-lang3</artifactId>
                 <version>${commons-lang3.version}</version>
             </dependency>
+            <dependency>
+                <groupId>org.apache.ant</groupId>
+                <artifactId>ant</artifactId>
+                <version>${ant.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.ivy</groupId>
+                <artifactId>ivy</artifactId>
+                <version>${ivy.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm</artifactId>
+                <version>${asm.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm-analysis</artifactId>
+                <version>${asm.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm-tree</artifactId>
+                <version>${asm.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm-util</artifactId>
+                <version>${asm.version}</version>
+            </dependency>
+            <!-- Ahead of the platform BOM: micrometer-core below 1.16.7 has published advisories -->
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-bom</artifactId>
+                <version>${micrometer.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- Ahead of the platform BOM: reactor-core below 3.8.7 has published advisories -->
+            <dependency>
+                <groupId>io.projectreactor</groupId>
+                <artifactId>reactor-core</artifactId>
+                <version>${reactor.version}</version>
+            </dependency>
+            <!-- micrometer-registry-otlp 1.16 brings opentelemetry-proto 1.8, which does not load on the platform's protobuf 4.29 -->
+            <dependency>
+                <groupId>com.google.protobuf</groupId>
+                <artifactId>protobuf-java</artifactId>
+                <version>${protobuf.version}</version>
+            </dependency>
+            <!-- logback 1.6.5 is built against slf4j 2.0.19 -->
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-bom</artifactId>
+                <version>${slf4j.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- Ahead of the platform BOM: logback below 1.6.5 has published advisories -->
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-classic</artifactId>
+                <version>${logback.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ch.qos.logback</groupId>
+                <artifactId>logback-core</artifactId>
+                <version>${logback.version}</version>
+            </dependency>
             <!-- Micronaut's platform BOM imports kotlin-bom 1.9.25, which downgrades the kotlin-stdlib OkHttp (the OTLP sender)
                  declares itself (2.1.21) to a 1.9.x with CVE-2020-29582, fixed in 2.1.0 -->
             <dependency>
@@ -143,7 +221,7 @@
                 <artifactId>bcprov-lts8on</artifactId>
                 <version>${bouncycastle.version}</version>
             </dependency>
-            <!-- Patched Jackson line (several High advisories below 2.21.7); the BOM keeps core, databind, datatypes aligned -->
+            <!-- Patched Jackson line (several advisories below 2.21.10); the BOM keeps core, databind, datatypes aligned -->
             <dependency>
                 <groupId>com.fasterxml.jackson</groupId>
                 <artifactId>jackson-bom</artifactId>

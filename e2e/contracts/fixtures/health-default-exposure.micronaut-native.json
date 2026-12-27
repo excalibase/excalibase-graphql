@@ -199,6 +199,7 @@
         "hikaricp.connections.timeout",
         "hikaricp.connections.usage",
         "jvm.classes.loaded",
+        "jvm.classes.loaded.count",
         "jvm.classes.unloaded",
         "jvm.gc.live.data.size",
         "jvm.gc.max.data.size",

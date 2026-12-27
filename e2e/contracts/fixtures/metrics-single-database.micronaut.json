@@ -171,6 +171,7 @@
     "id"
   ],
   "jvm_classes_loaded_classes": [],
+  "jvm_classes_loaded_count_classes_total": [],
   "jvm_classes_unloaded_classes_total": [],
   "jvm_compilation_time_ms_total": [
     "compiler"

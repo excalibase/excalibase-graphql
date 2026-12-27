@@ -27,6 +27,7 @@
   "jvm.buffer.memory.used",
   "jvm.buffer.total.capacity",
   "jvm.classes.loaded",
+  "jvm.classes.loaded.count",
   "jvm.classes.unloaded",
   "jvm.compilation.time",
   "jvm.info",

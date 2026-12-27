@@ -4,6 +4,8 @@ import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import java.util.Map;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 
 import static io.github.excalibase.support.Expect.content;
@@ -256,6 +258,17 @@ class RestControllerIntegrationTest extends EngineIntegrationTest {
     void createWithoutReturn() throws Exception {
       http.post(BASE + "/products", "{\"name\":\"Silent Create\",\"price\":1.00}", "Content-Type", "application/json")
           .expect(status().isCreated());
+    }
+
+    @ParameterizedTest @Order(3)
+    @ValueSource(strings = {"1e131072", "999999.99e-262144"})
+    @DisplayName("a number the database cannot hold is refused, never stored as a different number")
+    void numberOutsideNumericRangeIsRefused(String number) {
+      http.post(BASE + "/products", "{\"name\":\"Out Of Range\",\"price\":\"" + number + "\"}",
+              "Content-Type", "application/json")
+          .expect(status().isBadRequest());
+      http.get(BASE + "/products?name=eq.Out%20Of%20Range")
+          .expect(jsonPath("$.data", hasSize(0)));
     }
   }
 
