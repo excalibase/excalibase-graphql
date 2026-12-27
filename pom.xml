@@ -85,6 +85,10 @@
         <groovy-all.version>4.0.24</groovy-all.version>
         <spock-core.version>2.4-M4-groovy-4.0</spock-core.version>
         <groovy-json.version>4.0.24</groovy-json.version>
+        <!-- groovy-all brings these into the tests only, on versions with published advisories -->
+        <ant.version>1.10.18</ant.version>
+        <ivy.version>2.6.0</ivy.version>
+        <asm.version>9.11</asm.version>
 
         <!--nats-->
         <jnats.version>2.22.0</jnats.version>
@@ -125,6 +129,36 @@
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-lang3</artifactId>
                 <version>${commons-lang3.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.ant</groupId>
+                <artifactId>ant</artifactId>
+                <version>${ant.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.ivy</groupId>
+                <artifactId>ivy</artifactId>
+                <version>${ivy.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm</artifactId>
+                <version>${asm.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm-analysis</artifactId>
+                <version>${asm.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm-tree</artifactId>
+                <version>${asm.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.ow2.asm</groupId>
+                <artifactId>asm-util</artifactId>
+                <version>${asm.version}</version>
             </dependency>
             <!-- Micronaut's platform BOM imports kotlin-bom 1.9.25, which downgrades the kotlin-stdlib OkHttp (the OTLP sender)
                  declares itself (2.1.21) to a 1.9.x with CVE-2020-29582, fixed in 2.1.0 -->
