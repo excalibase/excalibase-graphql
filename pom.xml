@@ -71,6 +71,7 @@
         <opentelemetry.version>1.67.0</opentelemetry.version>
         <assertj.version>3.27.7</assertj.version>
         <commons-lang3.version>3.18.0</commons-lang3.version>
+        <micrometer.version>1.16.7</micrometer.version>
         <kotlin-stdlib.version>2.3.21</kotlin-stdlib.version>
         <mysql.connector.version>9.3.0</mysql.connector.version>
         <!-- Apache-2.0; bundles its native libraries and a GraalVM feature (META-INF/native-image) -->
@@ -159,6 +160,14 @@
                 <groupId>org.ow2.asm</groupId>
                 <artifactId>asm-util</artifactId>
                 <version>${asm.version}</version>
+            </dependency>
+            <!-- Ahead of the platform BOM: micrometer-core below 1.16.7 has published advisories -->
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-bom</artifactId>
+                <version>${micrometer.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
             </dependency>
             <!-- Micronaut's platform BOM imports kotlin-bom 1.9.25, which downgrades the kotlin-stdlib OkHttp (the OTLP sender)
                  declares itself (2.1.21) to a 1.9.x with CVE-2020-29582, fixed in 2.1.0 -->
