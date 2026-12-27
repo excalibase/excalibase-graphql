@@ -61,8 +61,8 @@
         <!-- The MongoDB driver line the plugin is tested on; the platform BOM would otherwise pick an older one for the app module -->
         <mongodb.driver.version>5.15.0</mongodb.driver.version>
         <micronaut.platform.version>4.10.26</micronaut.platform.version>
-        <!-- Pinned to patch Snyk HIGH CVEs in jackson-core 2.19.4 -->
-        <jackson.version>2.21.7</jackson.version>
+        <!-- Ahead of the platform BOM: below 2.21.10 jackson-databind has published advisories -->
+        <jackson.version>2.21.10</jackson.version>
         <!-- A test fork that hangs is killed after 40 minutes; the slowest module takes about 15 -->
         <surefire.timeout>2400</surefire.timeout>
         <native-maven-plugin.version>0.10.6</native-maven-plugin.version>
@@ -143,7 +143,7 @@
                 <artifactId>bcprov-lts8on</artifactId>
                 <version>${bouncycastle.version}</version>
             </dependency>
-            <!-- Patched Jackson line (several High advisories below 2.21.7); the BOM keeps core, databind, datatypes aligned -->
+            <!-- Patched Jackson line (several advisories below 2.21.10); the BOM keeps core, databind, datatypes aligned -->
             <dependency>
                 <groupId>com.fasterxml.jackson</groupId>
                 <artifactId>jackson-bom</artifactId>
