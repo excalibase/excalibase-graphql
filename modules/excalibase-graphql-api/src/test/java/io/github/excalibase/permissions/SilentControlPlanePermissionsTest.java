@@ -67,7 +67,7 @@ class SilentControlPlanePermissionsTest {
 
         List<Together.Call> calls = Together.call(CALLERS, () -> assertThat(version()).isEqualTo(7));
 
-        assertThat(calls).allSatisfy(call -> {
+        assertThat(calls).isNotEmpty().allSatisfy(call -> {
             assertThat(call.failure()).isNull();
             assertThat(call.took()).isLessThan(NOT_HELD);
         });
@@ -81,7 +81,7 @@ class SilentControlPlanePermissionsTest {
 
         List<Together.Call> calls = Together.call(CALLERS, this::version);
 
-        assertThat(calls).allSatisfy(call -> {
+        assertThat(calls).isNotEmpty().allSatisfy(call -> {
             assertThat(call.failure()).isInstanceOf(PermissionsUnavailableException.class);
             assertThat(call.took()).isLessThan(ONE_TIMEOUT);
         });

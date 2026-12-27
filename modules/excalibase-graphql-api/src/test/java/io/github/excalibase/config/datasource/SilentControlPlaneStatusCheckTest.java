@@ -94,7 +94,7 @@ class SilentControlPlaneStatusCheckTest {
         List<Together.Call> calls = Together.call(1,
                 () -> assertThat(manager.getDataSource("org", PROJECT)).isSameAs(opened));
 
-        assertThat(calls).allSatisfy(call -> assertThat(call.took()).isLessThan(NOT_HELD));
+        assertThat(calls).isNotEmpty().allSatisfy(call -> assertThat(call.took()).isLessThan(NOT_HELD));
     }
 
     @Test
@@ -105,7 +105,7 @@ class SilentControlPlaneStatusCheckTest {
 
         List<Together.Call> calls = Together.call(CALLERS, () -> manager.getDataSource("org", PROJECT));
 
-        assertThat(calls).allSatisfy(call -> {
+        assertThat(calls).isNotEmpty().allSatisfy(call -> {
             assertThat(call.failure()).isNull();
             assertThat(call.took()).isLessThan(NOT_HELD);
         });
@@ -120,7 +120,7 @@ class SilentControlPlaneStatusCheckTest {
 
         List<Together.Call> calls = Together.call(CALLERS, () -> manager.getDataSource("org", PROJECT));
 
-        assertThat(calls).allSatisfy(call -> {
+        assertThat(calls).isNotEmpty().allSatisfy(call -> {
             assertThat(call.failure()).isInstanceOf(VaultCredentialException.class);
             assertThat(call.took()).isLessThan(ONE_TIMEOUT);
         });
@@ -135,7 +135,7 @@ class SilentControlPlaneStatusCheckTest {
 
         List<Together.Call> calls = Together.call(CALLERS, () -> manager.getDataSource("org", PROJECT));
 
-        assertThat(calls).allSatisfy(call -> {
+        assertThat(calls).isNotEmpty().allSatisfy(call -> {
             assertThat(call.failure()).isInstanceOf(VaultCredentialException.class);
             assertThat(call.took()).isLessThan(ONE_TIMEOUT);
         });
