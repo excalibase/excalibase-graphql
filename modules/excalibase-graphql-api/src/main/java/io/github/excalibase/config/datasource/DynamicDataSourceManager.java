@@ -3,6 +3,7 @@ package io.github.excalibase.config.datasource;
 import com.zaxxer.hikari.HikariDataSource;
 import com.zaxxer.hikari.pool.HikariPool;
 import io.github.excalibase.cache.TTLCache;
+import io.github.excalibase.http.ControlPlaneRead;
 import io.github.excalibase.schema.TenantEngineNotServedException;
 import io.github.excalibase.service.VaultCredentialService;
 import io.github.excalibase.service.VaultCredentials;
@@ -25,9 +26,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
@@ -63,7 +64,7 @@ public class DynamicDataSourceManager {
   private final Clock clock;
   private final Duration statusTtl;
   private final Map<String, Checked> checks = new ConcurrentHashMap<>();
-  private final Map<String, ReentrantLock> checkLocks = new ConcurrentHashMap<>();
+  private final Map<String, StatusCheck> statusChecks = new ConcurrentHashMap<>();
   // Set once at startup where provisioning can wake a project's serverless database; null otherwise.
   private final AtomicReference<SleepingDatabases> sleeping = new AtomicReference<>();
   private final AtomicReference<Consumer<String>> unavailableListener = new AtomicReference<>(projectId -> { });
@@ -79,6 +80,9 @@ public class DynamicDataSourceManager {
 
   /** What the vault last said about a project, and when: the record its pool was built from. */
   private record Checked(VaultCredentials credentials, Instant at, long generation) {}
+
+  /** A check on its way, and the reconnect generation it was started in. */
+  private record StatusCheck(ControlPlaneRead<Void> read, long generation) {}
 
   /** Production constructor — pools built by {@code dataSourceFactory}, rebuilt at most hourly. */
   public DynamicDataSourceManager(VaultCredentialService vaultService, TenantDataSourceFactory dataSourceFactory,
@@ -172,7 +176,7 @@ public class DynamicDataSourceManager {
     }
     TenantDatabase held = cache.get(projectId);
     if (held != null && statusDue(projectId)) {
-      held = recheck(orgSlug, projectId, held);
+      held = recheck(orgSlug, projectId);
     }
     if (held != null) {
       return held;
@@ -239,8 +243,8 @@ public class DynamicDataSourceManager {
     documentListeners.add(listener);
   }
 
-  int checkLockCount() {
-    return checkLocks.size();
+  int statusChecksInFlight() {
+    return statusChecks.size();
   }
 
   private boolean statusDue(String projectId) {
@@ -254,42 +258,72 @@ public class DynamicDataSourceManager {
    * Asks the vault again about a project whose pool is open. Unchanged: the pool stays, nothing is rebuilt. Changed:
    * the old pool is retired with the grace period and null comes back, so a new one is built. An answer about the
    * project (404 suspended, 423 paused, 409 no database) evicts the pool and refuses. A vault that cannot be reached
-   * keeps the last good pool for up to {@link #MAX_STALE} since its last good check.
+   * keeps the last good pool for up to {@link #MAX_STALE} since its last good check, and while the pool is that
+   * recent no request waits long for a vault that says nothing: it is served, and the answer is applied when it comes.
    */
-  private TenantDatabase recheck(String orgSlug, String projectId, TenantDatabase held) {
-    ReentrantLock lock = checkLocks.computeIfAbsent(projectId, key -> new ReentrantLock());
-    lock.lock();
+  private TenantDatabase recheck(String orgSlug, String projectId) {
+    StatusCheck check = statusChecks.compute(projectId, (key, running) -> {
+      if (running != null && running.generation() >= recheckGeneration.get()) {
+        return running;
+      }
+      return statusDue(projectId) ? startCheck(orgSlug, projectId) : null;
+    });
+    if (check != null && (!recentlyChecked(projectId) || !check.read().unanswered())) {
+      check.read().await();
+    }
+    return cache.get(projectId);
+  }
+
+  private StatusCheck startCheck(String orgSlug, String projectId) {
+    StatusCheck check = new StatusCheck(new ControlPlaneRead<>(), recheckGeneration.get());
+    check.read().start(() -> {
+      apply(orgSlug, projectId, check);
+      return null;
+    }, () -> statusChecks.remove(projectId, check));
+    return check;
+  }
+
+  /** An eviction drops the check, so a record read before it is not filed against what is built after it. */
+  private void apply(String orgSlug, String projectId, StatusCheck check) {
+    VaultCredentials fresh;
     try {
-      if (!statusDue(projectId)) {
-        return cache.get(projectId);
+      fresh = vaultService.fetchCredentials(orgSlug, projectId);
+    } catch (UnknownProjectException | ProjectPausedException | ProjectWithoutDatabaseException answer) {
+      evictNow(projectId);
+      unavailableListener.get().accept(projectId);
+      throw answer;
+    } catch (RuntimeException unreachable) {
+      keepWhileUnreachable(projectId, unreachable);
+      return;
+    }
+    AtomicBoolean changed = new AtomicBoolean();
+    statusChecks.computeIfPresent(projectId, (key, current) -> {
+      if (current == check) {
+        Checked last = checks.get(projectId);
+        if (last != null && last.credentials().equals(fresh)) {
+          checks.put(projectId, new Checked(fresh, clock.instant(), check.generation()));
+        } else {
+          changed.set(true);
+        }
       }
-      Checked last = checks.get(projectId);
-      VaultCredentials fresh;
-      try {
-        fresh = vaultService.fetchCredentials(orgSlug, projectId);
-      } catch (UnknownProjectException | ProjectPausedException | ProjectWithoutDatabaseException answer) {
-        evictNow(projectId);
-        unavailableListener.get().accept(projectId);
-        throw answer;
-      } catch (RuntimeException unreachable) {
-        return keepWhileUnreachable(projectId, held, last, unreachable);
-      }
-      if (last != null && last.credentials().equals(fresh)) {
-        checks.put(projectId, new Checked(fresh, clock.instant(), recheckGeneration.get()));
-        return held;
-      }
+      return current;
+    });
+    if (changed.get()) {
       log.info("tenant_record_changed tenant={}: building a new pool, the old one is retired", projectId);
       evict(projectId);
-      return null;
-    } finally {
-      lock.unlock();
     }
   }
 
-  private TenantDatabase keepWhileUnreachable(String projectId, TenantDatabase held, Checked last, RuntimeException failure) {
-    if (last != null && clock.instant().isBefore(last.at().plus(MAX_STALE))) {
+  /** Whether the last good check is recent enough for the pool to be served through an outage. */
+  private boolean recentlyChecked(String projectId) {
+    Checked last = checks.get(projectId);
+    return last != null && clock.instant().isBefore(last.at().plus(MAX_STALE));
+  }
+
+  private void keepWhileUnreachable(String projectId, RuntimeException failure) {
+    if (recentlyChecked(projectId)) {
       log.warn("tenant_status_unavailable tenant={}: keeping the last good pool: {}", projectId, failure.getMessage());
-      return held;
+      return;
     }
     evict(projectId);
     throw failure;
@@ -348,8 +382,8 @@ public class DynamicDataSourceManager {
    */
   public void evict(String cacheKey) {
     refusals.remove(cacheKey);
+    statusChecks.remove(cacheKey);
     checks.remove(cacheKey);
-    checkLocks.remove(cacheKey);
     cache.remove(cacheKey);
   }
 
@@ -359,8 +393,8 @@ public class DynamicDataSourceManager {
    */
   public void evictNow(String cacheKey) {
     refusals.remove(cacheKey);
+    statusChecks.remove(cacheKey);
     checks.remove(cacheKey);
-    checkLocks.remove(cacheKey);
     TenantDatabase removed = cache.remove(cacheKey);
     if (removed == null) {
       return;
@@ -392,6 +426,7 @@ public class DynamicDataSourceManager {
 
   public void destroy() {
     cache.clear();
+    statusChecks.clear();
     checks.clear();
     cache.shutdown();
     refusals.shutdown();

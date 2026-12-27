@@ -1,6 +1,7 @@
 package io.github.excalibase.permissions;
 
 import io.github.excalibase.http.ControlPlaneHttpClient;
+import io.github.excalibase.http.ControlPlaneRead;
 import com.fasterxml.jackson.core.StreamReadFeature;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -28,8 +29,6 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.ObjLongConsumer;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
@@ -44,7 +43,8 @@ import java.util.function.LongSupplier;
  *       Through an outage the control plane is asked at most once per retry interval; reads in between
  *       answer from the cache or refuse at once. Every failed attempt is logged at ERROR and counted; the
  *       staleness is a gauge per project.</li>
- *   <li>Concurrent reads of one project share a single fetch.</li>
+ *   <li>Concurrent reads of one project share a single fetch. A caller with a copy that is still valid does not
+ *       wait long for it ({@link ControlPlaneRead}): a silent control plane is served as a refused one.</li>
  *   <li>A rule that breaks the grammar is left out of the document, which denies it (a permission only
  *       ever allows), and everything else is served (EXC-1068). Every such rule is logged and counted on
  *       each read.</li>
@@ -83,7 +83,7 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
     private final LongSupplier clock;
     private final MeterRegistry meters;
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
-    private final Map<String, CompletableFuture<PermissionSet>> inFlight = new ConcurrentHashMap<>();
+    private final Map<String, ControlPlaneRead<PermissionSet>> inFlight = new ConcurrentHashMap<>();
     private final Map<String, Long> lastAttemptAt = new ConcurrentHashMap<>();
     private final Map<String, Long> firstRefusalAt = new ConcurrentHashMap<>();
     private final Map<String, Long> firstFailureAt = new ConcurrentHashMap<>();
@@ -124,33 +124,29 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
         if (isFresh(current, clock.getAsLong())) {
             return current.permissions();
         }
-        CompletableFuture<PermissionSet> mine = new CompletableFuture<>();
-        CompletableFuture<PermissionSet> running = inFlight.putIfAbsent(projectId, mine);
-        if (running != null) {
-            return join(running);
+        ControlPlaneRead<PermissionSet> mine = new ControlPlaneRead<>();
+        ControlPlaneRead<PermissionSet> running = inFlight.putIfAbsent(projectId, mine);
+        ControlPlaneRead<PermissionSet> read = running == null ? mine : running;
+        if (running == null) {
+            mine.start(() -> readOnce(projectId), () -> inFlight.remove(projectId, mine));
         }
-        try {
-            PermissionSet permissions = readOnce(projectId);
-            mine.complete(permissions);
-            return permissions;
-        } catch (RuntimeException e) {
-            mine.completeExceptionally(e);
-            throw e;
-        } finally {
-            inFlight.remove(projectId, mine);
+        if (current != null && stillValid(projectId) && read.unanswered()) {
+            return current.permissions();
         }
+        return read.await();
     }
 
-    /** Callers that arrive while a read is in flight share its outcome instead of starting another. */
-    private static PermissionSet join(CompletableFuture<PermissionSet> running) {
-        try {
-            return running.join();
-        } catch (CompletionException e) {
-            if (e.getCause() instanceof RuntimeException cause) {
-                throw cause;
-            }
-            throw e;
-        }
+    /** Whether a cached copy would still be served if the control plane refused the connection now. */
+    private boolean stillValid(String projectId) {
+        long nowMs = clock.getAsLong();
+        Long failing = firstFailureAt.get(projectId);
+        Long refused = firstRefusalAt.get(projectId);
+        return (failing == null || nowMs - failing < policy.maxStaleMillis())
+                && (refused == null || nowMs - refused < policy.ttlMillis());
+    }
+
+    int readsInFlight() {
+        return inFlight.size();
     }
 
     private boolean isFresh(Cached cached, long nowMs) {
@@ -320,7 +316,7 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
                 .GET()
                 .build();
         try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString());
+            return ControlPlaneHttpClient.send(http, request);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new PermissionsUnavailableException("interrupted reading the permissions of " + projectId, e);

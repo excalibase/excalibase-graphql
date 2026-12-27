@@ -1,6 +1,7 @@
 package io.github.excalibase.cors;
 
 import io.github.excalibase.http.ControlPlaneHttpClient;
+import io.github.excalibase.http.ControlPlaneRead;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.security.TokenFileSource;
@@ -16,8 +17,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongSupplier;
 
@@ -32,7 +31,8 @@ import java.util.function.LongSupplier;
  *
  * <p>Same contract as the RLS policy provider: on a fetch failure it serves the
  * last good copy if one is cached, else it throws {@link CorsOriginsFetchException}.
- * It never returns an empty list on error — the caller reads empty as "this
+ * A request holding a list does not wait long for the read ({@link ControlPlaneRead}), so a silent control plane
+ * is served as a refused one. It never returns an empty list on error — the caller reads empty as "this
  * project allows no origin", which is a decision only provisioning may make.
  */
 public final class ProvisioningProjectCorsProvider implements ProjectCorsProvider {
@@ -57,7 +57,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
         private final Object lock = new Object();
         private long changes;
         private Cached held;
-        private CompletableFuture<List<String>> reading;
+        private ControlPlaneRead<List<String>> reading;
         private long readingChanges;
         private boolean failed;
         private long failedAt;
@@ -93,31 +93,45 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
     public List<String> originsFor(String projectId) {
         long nowMs = clock.getAsLong();
         Project project = projects.computeIfAbsent(projectId, id -> new Project());
-        CompletableFuture<List<String>> read;
+        ControlPlaneRead<List<String>> read;
         boolean mine;
+        Cached held;
         long changes;
         synchronized (project.lock) {
-            Cached held = project.held;
+            held = project.held;
             boolean fresh = held != null && held.changes() == project.changes && nowMs - held.fetchedAt() < ttlMillis;
             if (fresh || (held != null && project.waitsAfterFailure(nowMs))) {
                 return held.origins();
             }
             mine = project.reading == null || project.readingChanges != project.changes;
             if (mine) {
-                project.reading = new CompletableFuture<>();
+                project.reading = new ControlPlaneRead<>();
                 project.readingChanges = project.changes;
             }
             read = project.reading;
             changes = project.changes;
         }
         if (mine) {
-            read(projectId, project, new Cached(List.of(), nowMs, changes), read);
+            start(projectId, project, new Cached(List.of(), nowMs, changes), read);
         }
-        return await(read);
+        if (held != null && read.unanswered()) {
+            return held.origins();
+        }
+        return read.await();
     }
 
-    /** Fetches outside the project's lock and answers everyone waiting on {@code read}. */
-    private void read(String projectId, Project project, Cached asked, CompletableFuture<List<String>> read) {
+    private void start(String projectId, Project project, Cached asked, ControlPlaneRead<List<String>> read) {
+        read.start(() -> read(projectId, project, asked), () -> {
+            synchronized (project.lock) {
+                if (project.reading == read) {
+                    project.reading = null;
+                }
+            }
+        });
+    }
+
+    /** Fetches outside the project's lock; the outcome is every waiter's. */
+    private List<String> read(String projectId, Project project, Cached asked) {
         try {
             List<String> fresh = fetch(projectId);
             synchronized (project.lock) {
@@ -126,7 +140,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
                     project.held = new Cached(fresh, asked.fetchedAt(), asked.changes());
                 }
             }
-            read.complete(fresh);
+            return fresh;
         } catch (CorsOriginsFetchException e) {
             Cached held;
             synchronized (project.lock) {
@@ -136,37 +150,17 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
                 project.failedChanges = asked.changes();
             }
             if (held != null) {
-                read.complete(held.origins());   // stale-while-error
-            } else {
-                // Nothing to keep: a made-up project id must not stay in memory.
-                projects.remove(projectId, project);
-                read.completeExceptionally(e);   // fail-closed: nothing to fall back on
+                return held.origins();   // stale-while-error
             }
-        } finally {
-            // An unexpected failure must not leave the waiters waiting.
-            read.completeExceptionally(new CorsOriginsFetchException("reading cors origins failed", null));
-            synchronized (project.lock) {
-                if (project.reading == read) {
-                    project.reading = null;
-                }
-            }
+            // Nothing to keep: a made-up project id must not stay in memory.
+            projects.remove(projectId, project);
+            throw e;   // fail-closed: nothing to fall back on
         }
     }
 
     /** How many projects are held, for tests. */
     int heldProjects() {
         return projects.size();
-    }
-
-    private static List<String> await(CompletableFuture<List<String>> read) {
-        try {
-            return read.join();
-        } catch (CompletionException e) {
-            if (e.getCause() instanceof CorsOriginsFetchException failure) {
-                throw failure;
-            }
-            throw e;
-        }
     }
 
     @Override
@@ -209,7 +203,7 @@ public final class ProvisioningProjectCorsProvider implements ProjectCorsProvide
                 .GET()
                 .build();
         try {
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = ControlPlaneHttpClient.send(http, request);
             // The marked 404 of a project that is down still carries its allowlist, so a browser app can read
             // the 503; one without a list grants nothing.
             if (response.statusCode() == 404 && response.headers().firstValue("X-Excalibase-Project-State").isPresent()) {
