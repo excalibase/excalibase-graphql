@@ -73,8 +73,7 @@ public class VaultCredentialService {
         throw new VaultCredentialException("Cannot authenticate to provisioning", e);
       }
 
-      HttpResponse<String> resp = httpClient.send(reqBuilder.build(),
-          HttpResponse.BodyHandlers.ofString());
+      HttpResponse<String> resp = ControlPlaneHttpClient.send(httpClient, reqBuilder.build());
 
       if (resp.statusCode() == 404) {
         // Provisioning marks the 404 of a project that is there but down.

@@ -45,7 +45,7 @@ public final class ProvisioningDatabaseKeys implements CachedDatabaseIds.Lookup 
                     .timeout(TIMEOUT)
                     .GET()
                     .build();
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = ControlPlaneHttpClient.send(http, request);
             return answer(response, path);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

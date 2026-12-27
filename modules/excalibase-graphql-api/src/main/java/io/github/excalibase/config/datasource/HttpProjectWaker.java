@@ -49,7 +49,7 @@ public class HttpProjectWaker implements ProjectWaker {
                     .POST(HttpRequest.BodyPublishers.noBody())
                     .timeout(TIMEOUT)
                     .build();
-            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = ControlPlaneHttpClient.send(httpClient, request);
             return outcome(projectId, response);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();

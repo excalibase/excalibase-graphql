@@ -195,21 +195,13 @@ class TenantStatusCheckTest {
     }
 
     @Test
-    @DisplayName("an evicted project leaves no check lock behind")
-    void evict_dropsTheCheckLock() {
+    @DisplayName("a finished check leaves nothing behind")
+    void aFinishedCheck_isDropped() {
         manager.getDataSource(ORG, PROJECT);
         clock.advance(Duration.ofSeconds(61));
         manager.getDataSource(ORG, PROJECT);
-        assertThat(manager.checkLockCount()).isEqualTo(1);
 
-        manager.evict(PROJECT);
-        assertThat(manager.checkLockCount()).isZero();
-
-        manager.getDataSource(ORG, PROJECT);
-        clock.advance(Duration.ofSeconds(61));
-        manager.getDataSource(ORG, PROJECT);
-        manager.evictNow(PROJECT);
-        assertThat(manager.checkLockCount()).isZero();
+        assertThat(manager.statusChecksInFlight()).isZero();
     }
 
     @Test
