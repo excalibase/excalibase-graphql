@@ -23,6 +23,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.List;
@@ -50,8 +51,10 @@ import java.util.function.Supplier;
  *   <li>A rule that breaks the grammar is left out of the document, which denies it (a permission only
  *       ever allows), and everything else is served (EXC-1068). Every such rule is logged and counted on
  *       each read.</li>
- *   <li>An evict wins over a read under way: what that read brings back, rules or a failure, is not kept,
- *       announced or counted, and those waiting on it get the outcome of a read made after the evict.</li>
+ *   <li>An evict is one step: a request that starts after it returned gets rules read after it. What a read
+ *       under way brings back is not kept or announced and leaves the outage state alone, and those waiting on it
+ *       read once more. When an evict drops that second read too they get its answer, still not kept, so events
+ *       that keep arriving cannot keep them waiting.</li>
  *   <li>A document whose own shape is unreadable is refused, never cached and never partly applied. The
  *       last good copy stands in for at most one TTL from the first refusal; after that the project is
  *       unavailable until a valid document arrives. Every refusal is logged and counted.</li>
@@ -87,7 +90,7 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
     private final LongSupplier clock;
     private final MeterRegistry meters;
     private final Map<String, Cached> cache = new ConcurrentHashMap<>();
-    private final Map<String, ControlPlaneRead<PermissionSet>> inFlight = new ConcurrentHashMap<>();
+    private final Map<String, ControlPlaneRead<Outcome>> inFlight = new ConcurrentHashMap<>();
     private final Map<String, Long> lastAttemptAt = new ConcurrentHashMap<>();
     private final Map<String, Long> firstRefusalAt = new ConcurrentHashMap<>();
     private final Map<String, Long> firstFailureAt = new ConcurrentHashMap<>();
@@ -96,6 +99,13 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
     private final List<ObjLongConsumer<String>> listeners = new CopyOnWriteArrayList<>();
 
     private record Cached(PermissionSet permissions, long fetchedAt) {}
+
+    /** What a read hands those waiting on it; {@code dropped} when an evict overtook it. */
+    private record Outcome(Supplier<PermissionSet> answer, boolean dropped) {
+        static Outcome kept(PermissionSet permissions) {
+            return new Outcome(() -> permissions, false);
+        }
+    }
 
     /** A document the control plane served but the grammar refused. */
     private static final class RefusedDocumentException extends PermissionsUnavailableException {
@@ -124,20 +134,31 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
         if (projectId == null || projectId.isBlank()) {
             throw new IllegalArgumentException("projectId is required");
         }
-        Cached current = cache.get(projectId);
-        if (isFresh(current, clock.getAsLong())) {
-            return current.permissions();
+        for (boolean again = false; ; again = true) {
+            Cached current = cache.get(projectId);
+            if (isFresh(current, clock.getAsLong())) {
+                return current.permissions();
+            }
+            ControlPlaneRead<Outcome> read = joinRead(projectId);
+            if (current != null && stillValid(projectId) && read.unanswered() && cache.get(projectId) == current) {
+                return current.permissions();
+            }
+            Outcome outcome = read.await();
+            if (!outcome.dropped() || again) {
+                return outcome.answer().get();
+            }
         }
-        ControlPlaneRead<PermissionSet> mine = new ControlPlaneRead<>();
-        ControlPlaneRead<PermissionSet> running = inFlight.putIfAbsent(projectId, mine);
-        ControlPlaneRead<PermissionSet> read = running == null ? mine : running;
-        if (running == null) {
-            mine.start(() -> readOnce(projectId, mine), () -> inFlight.remove(projectId, mine));
+    }
+
+    /** The read of the project under way, or one started now. */
+    private ControlPlaneRead<Outcome> joinRead(String projectId) {
+        ControlPlaneRead<Outcome> mine = new ControlPlaneRead<>();
+        ControlPlaneRead<Outcome> running = inFlight.putIfAbsent(projectId, mine);
+        if (running != null) {
+            return running;
         }
-        if (current != null && stillValid(projectId) && read.unanswered() && cache.get(projectId) == current) {
-            return current.permissions();
-        }
-        return read.await();
+        mine.start(() -> readOnce(projectId, mine), () -> inFlight.remove(projectId, mine));
+        return mine;
     }
 
     /** Whether a cached copy would still be served if the control plane refused the connection now. */
@@ -158,39 +179,48 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
     }
 
     /** One read for all current callers: the cache if a previous read just refilled it, else one attempt. */
-    private PermissionSet readOnce(String projectId, ControlPlaneRead<PermissionSet> mine) {
+    private Outcome readOnce(String projectId, ControlPlaneRead<Outcome> mine) {
         long nowMs = clock.getAsLong();
         Cached current = cache.get(projectId);
         if (isFresh(current, nowMs)) {
-            return current.permissions();
+            return Outcome.kept(current.permissions());
         }
         if (!attemptDue(projectId, nowMs)) {
-            return withoutAttempt(projectId, current, nowMs);
+            return Outcome.kept(withoutAttempt(projectId, current, nowMs));
         }
         lastAttemptAt.put(projectId, nowMs);
-        Supplier<PermissionSet> outcome = attempt(projectId, current, nowMs);
-        PermissionSet answer = unlessEvicted(projectId, mine, outcome);
-        if (answer == null) {
-            return permissionsFor(projectId);
+        Supplier<PermissionSet> fetched = attempt(projectId);
+        PermissionSet kept = unlessEvicted(projectId, mine, () -> apply(projectId, current, nowMs, fetched));
+        if (kept == null) {
+            return new Outcome(fetched, true);
         }
-        announceIfChanged(projectId, current, answer);
-        return answer;
+        announceIfChanged(projectId, current, kept);
+        return Outcome.kept(kept);
     }
 
-    /** Asks the control plane once; what the answer changes here is left to the returned step. */
-    private Supplier<PermissionSet> attempt(String projectId, Cached current, long nowMs) {
+    /** Asks the control plane once and changes nothing here: the rules it answered, or a throw of what it did. */
+    private Supplier<PermissionSet> attempt(String projectId) {
         try {
             PermissionSet fresh = fetch(projectId);
-            return () -> keep(projectId, fresh, nowMs);
-        } catch (UnknownProjectException e) {
+            return () -> fresh;
+        } catch (UnknownProjectException | PermissionsUnavailableException e) {
             return () -> {
-                forget(projectId);
                 throw e;
             };
+        }
+    }
+
+    /** Puts what the control plane did into the cache and the outage state, and answers by it. */
+    private PermissionSet apply(String projectId, Cached current, long nowMs, Supplier<PermissionSet> fetched) {
+        try {
+            return keep(projectId, fetched.get(), nowMs);
+        } catch (UnknownProjectException e) {
+            forget(projectId);
+            throw e;
         } catch (RefusedDocumentException e) {
-            return () -> withinRefusalWindow(projectId, current, nowMs, e);
+            return withinRefusalWindow(projectId, current, nowMs, e);
         } catch (PermissionsUnavailableException e) {
-            return () -> afterFailedAttempt(projectId, current, nowMs, e);
+            return afterFailedAttempt(projectId, current, nowMs, e);
         }
     }
 
@@ -198,7 +228,7 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
      * Runs {@code step} only while no evict has dropped this read, and an evict that arrives meanwhile waits and
      * then clears what the step wrote. Null when the read was dropped.
      */
-    private PermissionSet unlessEvicted(String projectId, ControlPlaneRead<PermissionSet> mine,
+    private PermissionSet unlessEvicted(String projectId, ControlPlaneRead<Outcome> mine,
                                         Supplier<PermissionSet> step) {
         AtomicReference<PermissionSet> answer = new AtomicReference<>();
         inFlight.computeIfPresent(projectId, (key, running) -> {
@@ -314,8 +344,10 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
 
     @Override
     public void evict(String projectId) {
-        inFlight.remove(projectId);
-        forget(projectId);
+        inFlight.compute(projectId, (key, running) -> {
+            forget(projectId);
+            return null;
+        });
     }
 
     private void forget(String projectId) {
@@ -328,12 +360,13 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
 
     @Override
     public void evictAll() {
-        inFlight.clear();
-        cache.clear();
-        lastAttemptAt.clear();
-        firstRefusalAt.clear();
-        firstFailureAt.clear();
-        expiryReported.clear();
+        Set<String> held = new HashSet<>(inFlight.keySet());
+        held.addAll(cache.keySet());
+        held.addAll(lastAttemptAt.keySet());
+        held.addAll(firstRefusalAt.keySet());
+        held.addAll(firstFailureAt.keySet());
+        held.addAll(expiryReported);
+        held.forEach(this::evict);
     }
 
     private PermissionSet fetch(String projectId) {
