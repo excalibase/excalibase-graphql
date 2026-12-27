@@ -91,7 +91,7 @@
         <!-- groovy-all brings these into the tests only, on versions with published advisories -->
         <ant.version>1.10.18</ant.version>
         <ivy.version>2.6.0</ivy.version>
-        <asm.version>9.11</asm.version>
+        <asm.version>9.11.1</asm.version>
 
         <!--nats-->
         <jnats.version>2.22.0</jnats.version>
