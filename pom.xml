@@ -67,7 +67,7 @@
         <surefire.timeout>2400</surefire.timeout>
         <native-maven-plugin.version>0.10.6</native-maven-plugin.version>
         <!-- databases -->
-        <postgresql.version>42.7.12</postgresql.version>
+        <postgresql.version>42.7.15</postgresql.version>
         <opentelemetry.version>1.67.0</opentelemetry.version>
         <assertj.version>3.27.7</assertj.version>
         <commons-lang3.version>3.18.0</commons-lang3.version>
