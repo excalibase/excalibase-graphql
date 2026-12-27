@@ -2,6 +2,7 @@ package io.github.excalibase.security;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.excalibase.http.ControlPlaneHttpClient;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -122,7 +123,7 @@ public class RevokedKeys implements AutoCloseable {
             if (version != null) {
                 request.header("If-None-Match", version);
             }
-            HttpResponse<String> response = http.send(request.build(), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = ControlPlaneHttpClient.send(http, request.build());
             if (response.statusCode() == 200) {
                 rows.set(parse(mapper.readTree(response.body())));
                 version = response.headers().firstValue("ETag").orElse(null);

@@ -10,12 +10,18 @@ import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /** A control plane that answers, answers late, or takes the connection and never answers, as a test says. */
 public final class FakeControlPlane implements AutoCloseable {
 
-    private record Behaviour(int status, String body, Duration delay, boolean silent) {
+    private enum Body { WHOLE, HALF_THEN_SILENCE, HALF_THEN_CLOSE }
+
+    private record Behaviour(int status, String body, Duration delay, boolean silent, Body sends) {
+        private Behaviour(int status, String body, Duration delay, boolean silent) {
+            this(status, body, delay, silent, Body.WHOLE);
+        }
     }
 
     private final HttpServer server;
@@ -53,6 +59,15 @@ public final class FakeControlPlane implements AutoCloseable {
         behaviour = new Behaviour(200, null, Duration.ZERO, false);
     }
 
+    public void stallsMidBody(String body) {
+        behaviour = new Behaviour(200, body, Duration.ZERO, false, Body.HALF_THEN_SILENCE);
+    }
+
+    /** Declares the whole body, sends half of it and closes the connection. */
+    public void cutsMidBody(String body) {
+        behaviour = new Behaviour(200, body, Duration.ZERO, false, Body.HALF_THEN_CLOSE);
+    }
+
     public void silent() {
         behaviour = new Behaviour(0, "", Duration.ZERO, true);
     }
@@ -66,7 +81,7 @@ public final class FakeControlPlane implements AutoCloseable {
                 exchange.close();
                 return;
             }
-            Thread.sleep(now.delay());
+            closed.await(now.delay().toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             exchange.close();
@@ -85,7 +100,19 @@ public final class FakeControlPlane implements AutoCloseable {
         }
         byte[] body = now.body().getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(now.status(), body.length == 0 ? -1 : body.length);
-        exchange.getResponseBody().write(body);
+        if (now.sends() == Body.WHOLE) {
+            exchange.getResponseBody().write(body);
+        } else {
+            exchange.getResponseBody().write(body, 0, body.length / 2);
+            exchange.getResponseBody().flush();
+            if (now.sends() == Body.HALF_THEN_SILENCE) {
+                try {
+                    closed.await();
+                } catch (InterruptedException _) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
         exchange.close();
     }
 

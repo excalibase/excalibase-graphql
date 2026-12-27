@@ -6,7 +6,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Locale;
@@ -15,7 +14,7 @@ import java.util.TreeMap;
 /**
  * The signed writes the {@code s3} source makes: a PUT that may carry a precondition, and a DELETE. They are signed
  * like the read (see {@link S3DocumentFetcher}): the credentials are read afresh each time, redirects are never
- * followed, the response body is never read and a failure names a status or an exception class and nothing else.
+ * followed, nothing is read from the response body and a failure names a status or an exception class and nothing else.
  */
 final class S3Http {
 
@@ -67,8 +66,7 @@ final class S3Http {
             request.header(condition.header(), condition.value());
         }
         try {
-            HttpResponse<Void> response = http.send(request.build(), HttpResponse.BodyHandlers.discarding());
-            return response.statusCode();
+            return ControlPlaneHttpClient.send(http, request.build()).statusCode();
         } catch (InterruptedException _) {
             Thread.currentThread().interrupt();
             throw new IOException("interrupted while writing the document");

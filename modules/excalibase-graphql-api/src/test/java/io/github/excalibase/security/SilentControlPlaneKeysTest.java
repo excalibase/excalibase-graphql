@@ -49,7 +49,9 @@ class SilentControlPlaneKeysTest {
         token.sign(new MACSigner("another-secret-another-secret-another"));
         JwtService service = new JwtService("the-right-secret-the-right-secret-000");
 
-        assertThatThrownBy(() -> service.verify(token.serialize(), "p1"))
+        String serialized = token.serialize();
+
+        assertThatThrownBy(() -> service.verify(serialized, "p1"))
                 .isInstanceOf(JwtVerificationException.class);
     }
 }
