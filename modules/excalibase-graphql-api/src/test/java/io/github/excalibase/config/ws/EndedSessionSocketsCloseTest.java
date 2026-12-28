@@ -102,9 +102,11 @@ class EndedSessionSocketsCloseTest {
         verify(other, never()).close(any());
         String old = bearer(ENDED);
         Map<String, Object> payload = Map.of("Authorization", old);
-        assertThatThrownBy(() -> WsSessionAuth.onConnectionInit(service, true, payload, attributes()))
+        Map<String, Object> fresh = attributes();
+        Map<String, String> noQuery = Map.of();
+        assertThatThrownBy(() -> WsSessionAuth.onConnectionInit(service, true, payload, fresh))
                 .isInstanceOf(WsSessionAuth.Failure.class);
-        assertThatThrownBy(() -> WsSessionAuth.onHandshake(service, old, Map.of(), "p1", attributes()))
+        assertThatThrownBy(() -> WsSessionAuth.onHandshake(service, old, noQuery, "p1", fresh))
                 .isInstanceOf(WsSessionAuth.Failure.class);
     }
 
@@ -115,8 +117,9 @@ class EndedSessionSocketsCloseTest {
         WsSession ended = open("ended", OTHER);
         String old = bearer(ENDED);
         Map<String, Object> payload = Map.of("Authorization", old);
+        Map<String, Object> fresh = attributes();
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(10)).untilAsserted(() ->
-                assertThatThrownBy(() -> WsSessionAuth.onConnectionInit(service, true, payload, attributes()))
+                assertThatThrownBy(() -> WsSessionAuth.onConnectionInit(service, true, payload, fresh))
                         .isInstanceOf(WsSessionAuth.Failure.class));
         int asked = platform.asked();
         platform.silent();
@@ -125,7 +128,7 @@ class EndedSessionSocketsCloseTest {
         org.awaitility.Awaitility.await().atMost(java.time.Duration.ofSeconds(25))
                 .until(() -> platform.asked() >= asked + 2);
 
-        assertThatThrownBy(() -> WsSessionAuth.onConnectionInit(service, true, payload, attributes()))
+        assertThatThrownBy(() -> WsSessionAuth.onConnectionInit(service, true, payload, fresh))
                 .isInstanceOf(WsSessionAuth.Failure.class);
         verify(ended, never()).close(any());
     }
