@@ -17,7 +17,9 @@ and permissions; this page lists what the filters and writes do.
 REST: `eq neq gt gte lt lte like ilike match imatch in notin is isdistinct isnotnull startswith endswith fts plfts
 phfts haskey jsoncontains contains cs jsoncontained containedin cd`.
 
-Not available, so absent from the schema and refused when reached: subscriptions (not supported yet), `webSearch` (no MySQL equivalent), JSON `eq` and
+Live updates (Beta) work for one configured database, [not yet for multi-tenant projects](../features/subscriptions.md#mysql).
+
+Not available, so absent from the schema and refused when reached: `webSearch` (no MySQL equivalent), JSON `eq` and
 `neq`, JSON `path`, arrays, vector search, network types, `distinctOn`, nested inserts, tracked functions.
 
 ### Regex

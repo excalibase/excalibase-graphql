@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.TableRef;
+import io.github.excalibase.config.datasource.DatabaseWakingException;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
@@ -15,6 +16,9 @@ import io.github.excalibase.schema.SubscriptionsUnsupportedException;
 import io.github.excalibase.schema.SurfaceNotServedException;
 import io.github.excalibase.security.Principal;
 import io.github.excalibase.security.ProjectPausedException;
+import io.github.excalibase.security.ProjectWithoutDatabaseException;
+import io.github.excalibase.security.UnknownProjectException;
+import io.github.excalibase.service.VaultCredentialException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -34,6 +38,7 @@ final class RealtimeGate {
 
     /** The code a subscription is refused under when nothing could deliver it. */
     static final String REALTIME_UNAVAILABLE = "realtime_unavailable";
+    private static final String PROJECT_UNAVAILABLE = "project_unavailable";
 
     private RealtimeGate() {
     }
@@ -140,10 +145,14 @@ final class RealtimeGate {
             // The database's settings are for the operator's log, never for whoever opened the subscription.
             log.warn("realtime_refused project={} reason={}", projectId, e.getMessage());
             return Opening.refused(ChangeStreamUnavailableException.CODE);
-        } catch (ProjectPausedException e) {
+        } catch (ProjectPausedException | DatabaseWakingException e) {
             return new Opening(null, e.error().code(), true);
         } catch (SchemaUnavailableException e) {
-            return new Opening(null, "project_unavailable", true);
+            return new Opening(null, PROJECT_UNAVAILABLE, true);
+        } catch (VaultCredentialException | UnknownProjectException | ProjectWithoutDatabaseException e) {
+            // The project's record cannot be read just now or is gone; what kind its database is may not be known at all.
+            log.warn("realtime_unreadable project={} reason={}", projectId, e.getMessage());
+            return new Opening(null, PROJECT_UNAVAILABLE, true);
         } catch (PermissionEvaluationException e) {
             return Opening.refused(e.code());
         } catch (IllegalStateException e) {

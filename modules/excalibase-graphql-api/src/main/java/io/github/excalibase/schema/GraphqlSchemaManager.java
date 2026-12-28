@@ -70,6 +70,8 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     private static final String NOT_SERVED_SUFFIX = " databases yet";
     private static final String MYSQL = "mysql";
     private static final String DOCUMENTDB = "documentdb";
+    private static final String NO_MYSQL_CHANGES = ChangeStreamUnavailableException.CODE
+            + ": live updates are not available for MySQL yet; ask the REST API regularly instead.";
     private static final int FINGERPRINT_TIMEOUT_SECONDS = 5;
     private static final int RELOAD_TIMEOUT_SECONDS = 60;
 
@@ -327,12 +329,43 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         try {
             handler = new IntrospectionHandler(view, plan.access(), plan.functions(),
                     reflection.engine().mutationCompiler().supportsNestedInserts(),
-                    reflection.engine().dialect().filterCapabilities(), reflection.engine().dialect().features());
+                    reflection.engine().dialect().filterCapabilities(), offeredFeatures(reflection));
         } catch (Exception e) {
             log.warn("IntrospectionHandler failed to build schema", e);
         }
         return new EngineState(compiler, handler, reflection.mutationExecutor(), plan, reflection.defaultSchema(),
                 reflection.probes(), permissionsVersion);
+    }
+
+    /**
+     * False for a MySQL database that came from a control plane: no change watcher runs for one yet, so no change of
+     * it ever arrives. The configured database is the operator's own, watched as they set it up. Package visible so a
+     * test of what lies behind the refusal can stand a watcher in.
+     */
+    boolean changeWatcherRuns(String type) {
+        return dataSourceManager == null || !MYSQL.equals(type);
+    }
+
+    /** What the schema offers: the database's own features, less live updates where no change would arrive. */
+    private Set<DialectFeature> offeredFeatures(Reflection reflection) {
+        Set<DialectFeature> features = reflection.engine().dialect().features();
+        if (changeWatcherRuns(reflection.databaseType())) {
+            return features;
+        }
+        return features.stream().filter(feature -> feature != DialectFeature.SUBSCRIPTIONS)
+                .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    }
+
+    /**
+     * Judged before a table is looked up: every subscription gets the same answer, whatever it names.
+     *
+     * @throws SubscriptionsUnsupportedException no change of this project's database would ever arrive
+     */
+    private void requireChangeWatcher(String orgSlug, String projectId) {
+        if (dataSourceManager != null
+                && !changeWatcherRuns(dataSourceManager.getDatabase(orgSlug, projectId).engine().type())) {
+            throw new SubscriptionsUnsupportedException(NO_MYSQL_CHANGES);
+        }
     }
 
     /**
@@ -528,6 +561,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         if (documentEngine != null) {
             return tenantDocumentRealtime(projectId, principal, subscriptionKey, documentEngine);
         }
+        requireChangeWatcher(orgSlug, projectId);
         EngineState state = resolveEngineState(orgSlug, projectId, principal);
         if (state == null) {
             return Optional.empty();

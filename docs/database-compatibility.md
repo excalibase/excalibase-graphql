@@ -89,7 +89,7 @@ refused with "needs a FULLTEXT index on this column alone".
 | Enums | `CREATE TYPE ... AS ENUM` | `ENUM` columns | |
 | Arrays, composite types | yes | not available | |
 | Permissions (roles, row filters, checks, presets) | yes, plus database RLS | yes, compiled into every statement | |
-| Realtime subscriptions | yes, from the watcher's logical replication stream | not supported yet: not in the schema, refused at the WebSocket | |
+| Realtime subscriptions | yes, from the watcher's logical replication stream | Beta: yes for one configured database, from the binlog; not yet for [multi-tenant projects](features/subscriptions.md#mysql): not in the schema, refused at the WebSocket | |
 | REST (PostgREST-style) | yes | yes, same operators as above | refused with the database's name |
 
 ## REST parity

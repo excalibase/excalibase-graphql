@@ -14,6 +14,7 @@ import com.nimbusds.jwt.SignedJWT;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.SubscriptionService;
 import io.github.excalibase.config.datasource.TestPki;
+import io.github.excalibase.schema.WatchedMysqlSchemaManager;
 import io.github.excalibase.support.ChangeSubscriber;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
@@ -62,6 +63,10 @@ import static org.awaitility.Awaitility.await;
  * (changes routed by the project in the NATS subject). Whatever one tenant's database does, the other's subscribers
  * hear nothing of it: not for the same table, not for the same row id, not for the same user id, and not with the
  * other tenant's token. Each tenant's own permissions still apply to every change it does deliver.
+ * <p>
+ * No change watcher runs for a MySQL project yet, so the engine refuses these subscriptions
+ * ({@link MysqlPlatformSubscriptionRefusalIntegrationTest}). This test stands one in, to keep what lies behind the
+ * refusal proven for the day it goes.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
@@ -169,6 +174,7 @@ class MysqlMultiTenantRealtimeIntegrationTest extends EngineIntegrationTest {
         properties.put("management.health.db.enabled", "false");
         properties.put("app.cors.provisioning-url", api);
         properties.put("app.database-type", "mysql");
+        properties.put(WatchedMysqlSchemaManager.PROPERTY, "true");
         properties.put("app.nats.enabled", "true");
         properties.put("app.nats.tenant-in-subject", "true");
         properties.put("app.security.jwt-enabled", "true");
