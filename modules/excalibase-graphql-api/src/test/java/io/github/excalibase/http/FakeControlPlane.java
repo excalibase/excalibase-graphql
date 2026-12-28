@@ -18,9 +18,9 @@ public final class FakeControlPlane implements AutoCloseable {
 
     private enum Body { WHOLE, HALF_THEN_SILENCE, HALF_THEN_CLOSE }
 
-    private record Behaviour(int status, String body, Duration delay, boolean silent, Body sends) {
+    private record Behaviour(int status, String body, Duration delay, boolean silent, Body sends, CountDownLatch held) {
         private Behaviour(int status, String body, Duration delay, boolean silent) {
-            this(status, body, delay, silent, Body.WHOLE);
+            this(status, body, delay, silent, Body.WHOLE, null);
         }
     }
 
@@ -54,18 +54,23 @@ public final class FakeControlPlane implements AutoCloseable {
         behaviour = new Behaviour(status, body, delay, false);
     }
 
+    /** Answers once the test opens {@code release}. */
+    public void answersWhen(CountDownLatch release, int status, String body) {
+        behaviour = new Behaviour(status, body, Duration.ZERO, false, Body.WHOLE, release);
+    }
+
     /** Sends the status line and headers, then nothing of the body. */
     public void stallsAfterHeaders() {
         behaviour = new Behaviour(200, null, Duration.ZERO, false);
     }
 
     public void stallsMidBody(String body) {
-        behaviour = new Behaviour(200, body, Duration.ZERO, false, Body.HALF_THEN_SILENCE);
+        behaviour = new Behaviour(200, body, Duration.ZERO, false, Body.HALF_THEN_SILENCE, null);
     }
 
     /** Declares the whole body, sends half of it and closes the connection. */
     public void cutsMidBody(String body) {
-        behaviour = new Behaviour(200, body, Duration.ZERO, false, Body.HALF_THEN_CLOSE);
+        behaviour = new Behaviour(200, body, Duration.ZERO, false, Body.HALF_THEN_CLOSE, null);
     }
 
     public void silent() {
@@ -80,6 +85,9 @@ public final class FakeControlPlane implements AutoCloseable {
                 closed.await();
                 exchange.close();
                 return;
+            }
+            if (now.held() != null) {
+                now.held().await();
             }
             closed.await(now.delay().toMillis(), TimeUnit.MILLISECONDS);
         } catch (InterruptedException _) {
