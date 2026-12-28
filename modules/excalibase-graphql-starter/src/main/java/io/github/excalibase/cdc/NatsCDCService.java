@@ -3,8 +3,11 @@ package io.github.excalibase.cdc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.nats.NatsOptionsFactory;
 import io.nats.client.*;
+import io.nats.client.api.AckPolicy;
 import io.nats.client.api.ConsumerConfiguration;
 import io.nats.client.api.DeliverPolicy;
+import io.nats.client.api.StreamInfo;
+import io.nats.client.impl.NatsJetStreamMetaData;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
@@ -14,12 +17,17 @@ import io.micronaut.context.annotation.Context;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.util.Deque;
 import java.util.List;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -37,6 +45,7 @@ public class NatsCDCService {
     // JetStream's "consumer not found" (API code 10014, HTTP-style 404).
     private static final int CONSUMER_NOT_FOUND = 10014;
     private static final int NOT_FOUND = 404;
+    private static final Duration COMPARE_WAIT = Duration.ofSeconds(2);
 
     private final SubscriptionService subscriptionService;
     private final ObjectMapper objectMapper;
@@ -44,6 +53,20 @@ public class NatsCDCService {
     private final List<Consumer<String>> changesMissedCallbacks = new CopyOnWriteArrayList<>();
     /** The server dropped our consumer; its successor starts at new messages. */
     private boolean consumerLost;
+    /** The newest stream and consumer positions received; a jump past either means something did not arrive. */
+    private volatile long lastStreamSequence;
+    private final AtomicLong lastConsumerSequence = new AtomicLong();
+    /** What had been received at the last check, when the stream already held more; -1 when it did not. */
+    private long behindAt = -1;
+    /** The newest change received, or stored when we subscribed; number and time of storing say which one it is. */
+    private final AtomicReference<Position> newest = new AtomicReference<>();
+    /** That change at every drop of the connection, until each was looked up in the stream again. */
+    private final Deque<Position> atDrops = new ConcurrentLinkedDeque<>();
+    /** Set where a jump is seen, reported by the next check: many jumps in between are one report. */
+    private final AtomicBoolean sequenceLost = new AtomicBoolean();
+
+    private record Position(long sequence, ZonedDateTime storedAt) {
+    }
 
     @Value("${app.nats.enabled:false}")
     private boolean natsEnabled;
@@ -133,21 +156,37 @@ public class NatsCDCService {
         watchdog.scheduleWithFixedDelay(this::ensureSubscribed, period, period, TimeUnit.MILLISECONDS);
     }
 
+    void onConnectionEvent(ConnectionListener.Events type) {
+        log.debug("NATS connection event: {}", type);
+        if (type == ConnectionListener.Events.DISCONNECTED) {
+            Position position = newest.get();
+            // The first may be under lookup just now, so only behind it an equal one is enough for both.
+            boolean noted = atDrops.size() > 1 && atDrops.peekLast().equals(position);
+            if (position != null && !noted) {
+                atDrops.add(position);
+            }
+        }
+    }
+
     /** Connects and subscribes when not subscribed, or when the server no longer has the consumer. */
     synchronized void ensureSubscribed() {
         try {
             if (natsConnection == null) {
                 natsConnection = Nats.connect(NatsOptionsFactory
                         .builder(natsUrl, natsUsername, natsPassword, natsInboxPrefix)
-                        .connectionListener((conn, type) -> log.debug("NATS connection event: {}", type))
+                        .connectionListener((conn, type) -> onConnectionEvent(type))
                         .build());
                 dispatcher = natsConnection.createDispatcher();
             }
-            if (subscription != null && consumerAlive()) {
+            if (sequenceLost.getAndSet(false)) {
+                log.warn("Changes did not arrive from stream '{}'; change streams close to be opened again", streamName);
+                changesMissed(null);
+            }
+            if (subscription != null && consumerAlive() && !silent() && !anotherStore()) {
                 return;
             }
             if (subscription != null) {
-                log.warn("NATS CDC consumer is gone from stream '{}'; subscribing again", streamName);
+                log.warn("NATS CDC consumer is gone from stream '{}' or delivers nothing; subscribing again", streamName);
                 dispatcher.unsubscribe(subscription);
                 subscription = null;
                 running.set(false);
@@ -169,9 +208,20 @@ public class NatsCDCService {
     private void subscribe() throws IOException, JetStreamApiException {
         // Realtime is live fan-out: every replica needs every event, and a
         // replica that restarts has no clients left to replay history to.
+        // The server keeps the consumer's position, so a restart of it skips nothing.
         String subject = subjectPrefix + ".>";
+        atDrops.clear(); // before the question: a drop after it is looked up
+        StreamInfo stream = natsConnection.jetStreamManagement().getStreamInfo(streamName);
+        lastStreamSequence = stream.getStreamState().getLastSequence();
+        lastConsumerSequence.set(0);
+        behindAt = -1;
+        newest.set(lastStreamSequence == 0 ? null
+                : new Position(lastStreamSequence, stream.getStreamState().getLastTime()));
+        // As many copies as the stream has: one copy goes silent for as long as its server is down.
         ConsumerConfiguration cc = ConsumerConfiguration.builder()
-                .deliverPolicy(DeliverPolicy.New)
+                .numReplicas(stream.getConfiguration().getReplicas())
+                .deliverPolicy(DeliverPolicy.ByStartSequence)
+                .startSequence(lastStreamSequence + 1)
                 .maxDeliver(MAX_DELIVERIES)
                 .build();
         PushSubscribeOptions opts = PushSubscribeOptions.builder()
@@ -182,6 +232,69 @@ public class NatsCDCService {
         subscription = js.subscribe(subject, dispatcher, this::handleMessage, false, opts);
         running.set(true);
         log.info("NATS CDC service started - subscribing to '{}' on stream '{}'", subject, streamName);
+    }
+
+    /**
+     * True when the stream held more than was received at the last check already and nothing came since. The server
+     * can keep a consumer it no longer serves, after all its copies restarted, and then does not say it is gone.
+     * True at once when the stream holds less than was received: it came back with an older store, and the consumer
+     * would wait for numbers that new changes reach only later.
+     */
+    private boolean silent() {
+        long received = lastStreamSequence;
+        long stored;
+        try {
+            stored = natsConnection.jetStreamManagement().getStreamInfo(streamName).getStreamState().getLastSequence();
+        } catch (IOException | JetStreamApiException | IllegalStateException e) {
+            log.debug("Could not ask stream '{}' for its last change: {}", streamName, e.getMessage());
+            behindAt = -1;
+            return false;
+        }
+        if (stored < received) {
+            return true;
+        }
+        boolean nothingCame = stored > received && behindAt == received;
+        behindAt = stored > received ? received : -1;
+        return nothingCame;
+    }
+
+    /**
+     * True when the server came back with an older store that new changes have filled past what was received: the
+     * consumer goes on behind them, without a hole in its numbers. Asked once after each drop, by reading the last
+     * change of before it again: under its number stands another change then.
+     */
+    private boolean anotherStore() throws IOException, JetStreamApiException, InterruptedException {
+        for (Position last = atDrops.peek(); last != null; last = atDrops.peek()) {
+            if (natsConnection.getStatus() != Connection.Status.CONNECTED) {
+                return false;
+            }
+            Message found = storedFrom(last.sequence());
+            if (found == null) {
+                return false; // no answer yet: the next check asks again
+            }
+            atDrops.poll();
+            NatsJetStreamMetaData position = found.metaData();
+            if (position.streamSequence() == last.sequence() && !position.timestamp().isEqual(last.storedAt())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The first change stored at or after this number, read by a consumer of its own; null without an answer. */
+    private Message storedFrom(long sequence) throws IOException, JetStreamApiException, InterruptedException {
+        ConsumerConfiguration once = ConsumerConfiguration.builder()
+                .deliverPolicy(DeliverPolicy.ByStartSequence)
+                .startSequence(sequence)
+                .ackPolicy(AckPolicy.None)
+                .build();
+        JetStreamSubscription lookup = natsConnection.jetStream().subscribe(subjectPrefix + ".>",
+                PushSubscribeOptions.builder().stream(streamName).configuration(once).build());
+        try {
+            return lookup.nextMessage(COMPARE_WAIT);
+        } finally {
+            lookup.unsubscribe();
+        }
     }
 
     /** False only when the server answers that the consumer does not exist; unknown otherwise counts as alive. */
@@ -224,7 +337,42 @@ public class NatsCDCService {
         return running.get();
     }
 
+    /**
+     * Notes where a message stands. The consumer's numbers have no holes unless a delivery was lost on its way.
+     * The stream's have one where a message is no longer stored: that matters when the store has dropped its
+     * oldest past what was received, not when single messages were removed from the middle.
+     */
+    private void notePosition(Message msg) {
+        if (!msg.isJetStream()) {
+            return;
+        }
+        NatsJetStreamMetaData position = msg.metaData();
+        long streamSequence = position.streamSequence();
+        long consumerSequence = position.consumerSequence();
+        if (!sequenceLost.get() && (consumerSequence > lastConsumerSequence.get() + 1
+                || streamSequence > lastStreamSequence + 1 && droppedPast(lastStreamSequence))) {
+            sequenceLost.set(true);
+        }
+        if (streamSequence >= lastStreamSequence) {
+            lastStreamSequence = streamSequence;
+            newest.set(new Position(streamSequence, position.timestamp()));
+        }
+        lastConsumerSequence.accumulateAndGet(consumerSequence, Math::max);
+    }
+
+    /** Whether the message after this position is gone from the store; an unanswered question counts as gone. */
+    private boolean droppedPast(long sequence) {
+        try {
+            return natsConnection.jetStreamManagement().getStreamInfo(streamName)
+                    .getStreamState().getFirstSequence() > sequence + 1;
+        } catch (IOException | JetStreamApiException e) {
+            log.warn("Could not ask stream '{}' what it still holds: {}", streamName, e.getMessage());
+            return true;
+        }
+    }
+
     private void handleMessage(Message msg) {
+        notePosition(msg);
         CDCEvent event;
         try {
             event = objectMapper.readValue(msg.getData(), CDCEvent.class);
