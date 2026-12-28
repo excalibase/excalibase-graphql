@@ -9,7 +9,7 @@
 [![MySQL](https://img.shields.io/badge/MySQL-8.4+-orange.svg)](https://www.mysql.com/)
 [![Docs](https://img.shields.io/badge/docs-excalibase.github.io-brightgreen.svg)](https://excalibase.github.io/excalibase-graphql/)
 
-**Instant GraphQL + REST APIs on your existing Postgres or MySQL.** Introspects the schema at startup, compiles each GraphQL request into one SQL statement, enforces per-role permissions in the engine (the same rules on MySQL, which has no row-level security), streams realtime changes over WebSocket, and ships a 134 MB native binary.
+**Instant GraphQL + REST APIs on your existing Postgres or MySQL.** Introspects the schema at startup, compiles each GraphQL request into one SQL statement, enforces per-role permissions in the engine (the same rules on MySQL, which has no row-level security), streams realtime changes over WebSocket (MySQL: [Beta, not yet for multi-tenant projects](docs/features/subscriptions.md#mysql)), and ships a 134 MB native binary.
 
 This is the API engine of [Excalibase](https://github.com/excalibase/excalibase), an open-source platform as a service: databases, generated APIs, permissions, end-user auth, functions and app hosting in one project. Hosted beta at [excalibase.io](https://excalibase.io).
 
@@ -24,7 +24,7 @@ This is the API engine of [Excalibase](https://github.com/excalibase/excalibase)
 | 🔄 | **Auto schema generation** — GraphQL types + REST endpoints from your tables, zero config | [GraphQL](docs/graphql/index.md) · [REST](docs/rest/index.md) |
 | 🔍 | **Rich filtering** — `eq/neq/gt/lt/in`, regex, FTS, JSON paths, vectors, arrays — per your DB | [Filtering](docs/graphql/filtering.md) · [DB compat](docs/database-compatibility.md) |
 | 🧭 | **Vector k-NN search** — pgvector-backed, cosine/L2/IP distance, HNSW indexes | [Search & Vector](docs/features/search-and-vector.md) |
-| 📡 | **Realtime subscriptions** — WebSocket, backed by WAL (Postgres) or binlog (MySQL) via NATS CDC, filtered by the subscriber's permissions | [Subscriptions](docs/features/subscriptions.md) |
+| 📡 | **Realtime subscriptions** — WebSocket, backed by WAL (Postgres) or binlog (MySQL, Beta) via NATS CDC, filtered by the subscriber's permissions. Not yet for MySQL projects of a multi-tenant engine | [Subscriptions](docs/features/subscriptions.md) |
 | 🔐 | **API permissions** — Hasura-style, one object per table, role and operation: rows, columns and write checks | [Permissions](docs/features/permissions.md) |
 | 🚀 | **Run it on your own** — one Postgres, permissions in a file, database or S3, an admin console on a private port | [Deploy guides](docs/deploy/standalone.md) |
 | 🗄️ | **Tracked functions** — Postgres functions returning table rows, per-role, results filtered by the return table's permissions | [Functions](docs/features/functions.md) |

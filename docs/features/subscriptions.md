@@ -64,11 +64,23 @@ See [excalibase-watcher on GitHub](https://github.com/excalibase/excalibase-watc
 | Database | CDC Method | Status |
 |----------|-----------|--------|
 | **PostgreSQL** | Logical replication (pgoutput) | Supported |
-| **MySQL** | Binary log (binlog) | Supported |
+| **MySQL** (Beta) | Binary log (binlog) | Supported for one configured database; not yet for [projects from a control plane](#mysql) |
 | **DocumentDB** | Logical replication of DocumentDB's own data tables | Engine side ready; delivers once the watcher's `documentdb` mode and the platform's setup ship |
 | **MongoDB** (a real MongoDB server) | none | Refused: `surface_not_served` |
 
 ### MySQL
+
+MySQL is in Beta. Live updates work when the engine serves one configured database (`spring.datasource.url`) with your
+own watcher on it. They do **not** work yet for a MySQL project of a multi-tenant engine, one whose database comes from
+a control plane (`app.security.multi-tenant.provisioning-url`): no watcher runs for it. There the schema has no
+`<field>Changes` subscriptions, and a subscription on `/graphql` or `/api/v1/realtime` is refused at once:
+
+```
+realtime_unavailable: live updates are not available for MySQL yet; ask the REST API regularly instead.
+```
+
+Queries and mutations are not affected, nor are the PostgreSQL and DocumentDB projects of the same engine. The rest of
+this section is about the one configured database.
 
 MySQL streams through the same watcher, NATS subjects and `<field>Changes` subscriptions as PostgreSQL, and every
 change passes the subscriber's select permission exactly as a read does: the rows the role may not see, and the
@@ -88,9 +100,9 @@ runs when the engine starts and when a subscription opens:
 
 - With `app.nats.enabled=true` and a configured database, it **refuses to start** and names every setting to fix.
   A database that is down at start is not judged then.
-- Every subscription is checked as it opens, on each project's own database (a sound answer is kept for a minute, a
-  refusal never). A setting changed while subscriptions are already open is not noticed by them. The client is told only `realtime_unavailable`; the settings to fix are in the engine log (`realtime_refused`).
-  The project's other subscribers are unaffected.
+- Every subscription is checked as it opens (a sound answer is kept for a minute, a refusal never). A setting changed
+  while subscriptions are already open is not noticed by them. The client is told only `realtime_unavailable`; the
+  settings to fix are in the engine log (`realtime_refused`).
 
 `binlog_row_image=FULL` matters for security, not only for completeness: a DELETE, or the old image of an UPDATE,
 is judged by the permission filter from the image alone, since the row is gone. This is why the engine
@@ -299,6 +311,7 @@ The engine closes live sockets itself in some cases, and clients should connect 
 | `1012` `permissions_changed` | the project's permissions changed |
 | `1012` `changes_missed` | some changes will never be delivered (the replication slot had to be made anew, or this engine lost its place on the bus). Connect again and read the data once. Closes are spread over about 10 seconds, at most once a minute per project |
 | `1013` `websocket_limit` | too many live connections |
+| `1013` `permissions_unavailable` | the project's permissions, record or database cannot be read just now, or its database is paused or waking; the message before the close names which |
 | `1006` (no close frame) | a network fault, or an engine copy that died without stopping |
 
 **Changes made while a client is disconnected are not sent again.** Read the data once after subscribing again. This holds for every live endpoint: GraphQL subscriptions, `/api/v1/realtime`, and DocumentDB change streams through either.
