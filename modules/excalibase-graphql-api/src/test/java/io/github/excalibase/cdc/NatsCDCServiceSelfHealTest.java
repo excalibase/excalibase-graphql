@@ -84,7 +84,7 @@ class NatsCDCServiceSelfHealTest {
     }
 
     @Test
-    @DisplayName("a consumer the server dropped is made again and later changes arrive")
+    @DisplayName("a consumer the server dropped is made again and goes on where it stopped")
     void resubscribesWhenTheConsumerIsGone() throws Exception {
         try (Connection admin = connect()) {
             admin.jetStreamManagement().addStream(StreamConfiguration.builder()
@@ -105,14 +105,12 @@ class NatsCDCServiceSelfHealTest {
             }
         }
 
-        await().atMost(Duration.ofSeconds(30)).ignoreExceptions().until(() -> {
-            publish(delivered.size() + 1);
-            Thread.sleep(500);
-            return delivered.size() >= 2;
-        });
-        assertThat(delivered.get(1).data()).isNotEqualTo(delivered.get(0).data());
-        // The new consumer starts at new messages: what was published in between is gone for every project.
-        assertThat(missed).containsExactly("null");
+        publish(2); // before the next check has made a new consumer
+        publish(3);
+
+        await().atMost(Duration.ofSeconds(30)).until(() -> delivered.size() >= 3);
+        assertThat(delivered).extracting(CDCEvent::data).containsExactly("{\"id\":1}", "{\"id\":2}", "{\"id\":3}");
+        assertThat(missed).as("the same store still held them: nothing was missed").isEmpty();
     }
 
     private void publish(int id) throws Exception {
