@@ -15,6 +15,8 @@ import io.nats.client.api.StreamConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.Network;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -104,6 +106,65 @@ class NatsCDCServiceMissedAfterRestartTest {
     }
 
     @Test
+    @DisplayName("three servers, checks faster than the choice of a new leader: every stored change still arrives, and nothing is said")
+    void everythingStoredArrivesWhenTheCheckIsFasterThanTheElection() throws Exception {
+        checkEvery = Duration.ofMillis(100);
+        startRealtime(3, -1);
+
+        kill(consumerLeader());
+        publish(300);
+
+        awaitAllDelivered();
+        assertThat(missed).isEmpty();
+    }
+
+    @ParameterizedTest(name = "{0} server(s)")
+    @ValueSource(ints = {1, 3})
+    @DisplayName("a consumer the server no longer has, on the same store: every stored change arrives and nothing is said")
+    void lostConsumerOnTheSameStoreSkipsNothing(int count) throws Exception {
+        checkEvery = Duration.ofSeconds(2);
+        startRealtime(count, -1);
+
+        deleteConsumer();
+        publish(300);
+
+        awaitAllDelivered();
+        assertThat(missed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a purged stream is said to have lost changes once, not at every check")
+    void purgedStreamIsReportedOnce() throws Exception {
+        startRealtime(1, -1);
+
+        try (Connection admin = connect()) {
+            admin.jetStreamManagement().deleteConsumer(STREAM, consumerName(admin));
+            publish(20);
+            admin.jetStreamManagement().purgeStream(STREAM);
+        }
+
+        await().atMost(PATIENCE).until(() -> !missed.isEmpty());
+        await().during(Duration.ofSeconds(6)).atMost(PATIENCE).until(() -> missed.size() == 1);
+        publish(1);
+        await().atMost(PATIENCE).until(() -> delivered.contains(published));
+    }
+
+    @Test
+    @DisplayName("another stream under the same name is read from now on, and said")
+    void anotherStreamStartsNewAndIsReported() throws Exception {
+        startRealtime(1, -1);
+
+        try (Connection admin = connect()) {
+            admin.jetStreamManagement().deleteStream(STREAM);
+            addStream(admin, 1, -1);
+        }
+
+        await().atMost(PATIENCE).until(() -> !missed.isEmpty());
+        publish(1);
+        await().atMost(PATIENCE).until(() -> delivered.contains(published));
+    }
+
+    @Test
     @DisplayName("three servers that all restart: every change stored since arrives, or it is said that changes were missed")
     void everythingStoredArrivesAfterAllThreeRestart() throws Exception {
         startRealtime(3, -1);
@@ -130,8 +191,7 @@ class NatsCDCServiceMissedAfterRestartTest {
         boot(count);
         await().atMost(PATIENCE).ignoreExceptions().until(() -> {
             try (Connection admin = connect()) {
-                admin.jetStreamManagement().addStream(StreamConfiguration.builder().name(STREAM).subjects("cdc.>")
-                        .storageType(StorageType.File).replicas(count).maxMessages(maxMessages).build());
+                addStream(admin, count, maxMessages);
                 return true;
             }
         });
@@ -150,6 +210,21 @@ class NatsCDCServiceMissedAfterRestartTest {
         service.start();
         publish(3);
         awaitAllDelivered();
+    }
+
+    private void addStream(Connection admin, int replicas, long maxMessages) throws Exception {
+        admin.jetStreamManagement().addStream(StreamConfiguration.builder().name(STREAM).subjects("cdc.>")
+                .storageType(StorageType.File).replicas(replicas).maxMessages(maxMessages).build());
+    }
+
+    private static String consumerName(Connection admin) throws Exception {
+        return admin.jetStreamManagement().getConsumers(STREAM).getFirst().getName();
+    }
+
+    private void deleteConsumer() throws Exception {
+        try (Connection admin = connect()) {
+            admin.jetStreamManagement().deleteConsumer(STREAM, consumerName(admin));
+        }
     }
 
     private void boot(int count) throws IOException {

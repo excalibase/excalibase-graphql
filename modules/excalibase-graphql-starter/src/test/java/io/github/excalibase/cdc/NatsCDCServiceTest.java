@@ -588,6 +588,7 @@ class NatsCDCServiceTest {
         check();
         assertThat(told).as("one check may just be early").isEmpty();
         check();
+        handle(positioned(5, 1)); // the new consumer delivers
         check();
         check();
 
@@ -853,6 +854,161 @@ class NatsCDCServiceTest {
                 org.mockito.ArgumentMatchers.anyBoolean(), any(io.nats.client.PushSubscribeOptions.class));
         check();
         stored.put(200L, storedUnder(200, lastStored.plusSeconds(7)));
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    /** Received up to 9 on a stream that holds up to 200, stored at {@link #storedAt}. */
+    private io.nats.client.JetStream behindOnAStreamThatHolds200() throws Exception {
+        io.nats.client.JetStream jetStream = lookedUpStream();
+        lastChangeOfTheStream(200);
+        handle(positioned(9, 1));
+        return jetStream;
+    }
+
+    private void loseTheConsumer() {
+        Fields.set(service, "subscription", null);
+        Fields.set(service, "consumerLost", true);
+    }
+
+    private List<Long> startedAt(io.nats.client.JetStream jetStream) throws Exception {
+        var options = org.mockito.ArgumentCaptor.forClass(io.nats.client.PushSubscribeOptions.class);
+        verify(jetStream, org.mockito.Mockito.atLeast(0)).subscribe(eq("cdc.>"), any(Dispatcher.class), any(),
+                eq(false), options.capture());
+        return options.getAllValues().stream().map(o -> o.getConsumerConfiguration().getStartSequence()).toList();
+    }
+
+    @Test
+    @DisplayName("a silent consumer on the same store is replaced after the last change received, and nothing is told")
+    void silentConsumer_sameStore_goesOnWhereItStoppedAndTellsNothing() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        stored.put(200L, storedUnder(200, storedAt));
+
+        check();
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(10L);
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a lost consumer on another store starts new and tells")
+    void lostConsumer_otherStore_startsNewAndTells() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        check(); // the check sees 200 stored
+        stored.put(200L, storedUnder(200, storedAt.plusSeconds(7)));
+        loseTheConsumer();
+
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(201L);
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("an older store that filled up again is not gone on from: the new consumer starts new")
+    void olderStoreFilledUpAgain_startsNew() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        drop();
+        stored.put(9L, storedUnder(9, storedAt.plusSeconds(7)));
+
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(201L);
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a drop that could not be looked up is not taken for the same store")
+    void lostConsumer_unansweredDrop_isNotTrusted() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        drop();
+        stored.put(200L, storedUnder(200, storedAt));
+        loseTheConsumer();
+
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(10L);
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a store that cannot be compared is gone on from, and told")
+    void lostConsumer_lookupWithoutAnswer_goesOnAndTells() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        check();
+        loseTheConsumer();
+
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(10L);
+        assertThat(told).containsExactly("null");
+    }
+
+    @ParameterizedTest(name = "the stream keeps nothing older than {0}")
+    @org.junit.jupiter.params.provider.ValueSource(longs = {50, 201})
+    @DisplayName("what the store dropped past the last change received is told once")
+    void lostConsumer_droppedPast_isToldOnce(long first) throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        var state = subscribedOn.jetStreamManagement().getStreamInfo("CDC").getStreamState();
+        org.mockito.Mockito.doReturn(first).when(state).getFirstSequence();
+        if (first <= 200) {
+            stored.put(200L, storedUnder(200, storedAt));
+        }
+        loseTheConsumer();
+
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(first);
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a new consumer that cannot be made at once still goes on where it stopped and still tells")
+    void lostConsumer_subscribeFailsFirst_keepsWhatItFound() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        drop();
+        stored.put(9L, storedUnder(9, storedAt.plusSeconds(7)));
+        org.mockito.Mockito.doThrow(new java.io.IOException("no leader"))
+                .doReturn(mock(JetStreamSubscription.class, org.mockito.Mockito.RETURNS_DEEP_STUBS))
+                .when(jetStream).subscribe(any(), any(Dispatcher.class), any(),
+                        org.mockito.ArgumentMatchers.anyBoolean(), any(io.nats.client.PushSubscribeOptions.class));
+
+        check();
+        assertThat(told).isEmpty();
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(201L, 201L);
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a lost consumer that still owed a change tells, because the new one does not bring it again")
+    void lostConsumer_changeNotHandledYet_tells() throws Exception {
+        List<String> told = told();
+        behindOnAStreamThatHolds200();
+        stored.put(200L, storedUnder(200, storedAt));
+        AtomicInteger reloads = new AtomicInteger();
+        service.setSchemaReloadCallback(() -> {
+            if (reloads.incrementAndGet() == 1) {
+                throw new IllegalStateException("database away");
+            }
+        });
+        Message ddl = positioned(10, 2);
+        when(ddl.getData()).thenReturn(objectMapper.writeValueAsBytes(
+                new CDCEvent("DDL", "public", "customers", "{}", 1L)));
+        handle(ddl);
+        check();
+        loseTheConsumer();
 
         check();
 
