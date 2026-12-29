@@ -206,9 +206,9 @@ public class WsRuntime implements ProjectSockets, SocketRestart {
         return JwtService.expiresAt(claims);
     }
 
-    // -- API keys --
+    // -- revoked keys and ended sign-ins --
 
-    /** Watches the keys behind open sockets, when there is a list of revoked ones. */
+    /** Watches the tokens behind open sockets, when there is a list of revoked ones. */
     @Inject
     void watchRevokedKeys(@Nullable JwtService jwtService) {
         RevokedKeys keys = jwtService == null ? null : jwtService.revokedKeys();
@@ -220,8 +220,8 @@ public class WsRuntime implements ProjectSockets, SocketRestart {
     }
 
     /**
-     * Closes, as for an expired token, each socket whose API key has been revoked: the client then signs in again
-     * and is refused. Sockets of signed-in users are not touched.
+     * Closes, as for an expired token, each socket whose API key has been revoked or whose sign-in has ended: the
+     * client then tries to sign in again and is refused. Every other socket stays open.
      */
     void closeRevokedKeySockets(RevokedKeys keys) {
         for (WsSession session : Set.copyOf(admitted)) {

@@ -17,7 +17,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -25,9 +27,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 
 /**
- * The API keys revoked recently enough that a token they made may still be alive (EXC-1221), read from
- * provisioning every five seconds. A request only looks into memory. Only a row on the list refuses a token: with
- * no list, or an old one, everything else is accepted, and the list's age is a metric an alert reads.
+ * The API keys revoked (EXC-1221) and the app-user sign-ins ended (EXC-1325) recently enough that a token of theirs
+ * may still be alive, read from provisioning every five seconds. A request only looks into memory. Only a row on
+ * the list refuses a token: with no list, or an old one, everything else is accepted, and the list's age is a metric
+ * an alert reads.
  */
 public class RevokedKeys implements AutoCloseable {
 
@@ -49,6 +52,7 @@ public class RevokedKeys implements AutoCloseable {
             Thread.ofPlatform().daemon().name("revoked-keys").factory());
 
     private final AtomicReference<Map<Key, Instant>> rows = new AtomicReference<>(Map.of());
+    private final AtomicReference<Set<String>> endedSessions = new AtomicReference<>(Set.of());
     private volatile long readAt;
     private String version;
     private long warnedAt;
@@ -93,9 +97,13 @@ public class RevokedKeys implements AutoCloseable {
         return at != null && (issuedAt == null || !issuedAt.isAfter(at.plus(CLOCK_SKEW)));
     }
 
-    /** The same for a token already verified. */
+    /** The same for a token already verified, which is also refused when the sign-in it belongs to has ended. */
     public boolean revoked(JwtClaims claims) {
-        return revoked(claims.projectId(), claims.keyId(), issuedAt(claims));
+        return revoked(claims.projectId(), claims.keyId(), issuedAt(claims)) || ended(claims);
+    }
+
+    private boolean ended(JwtClaims claims) {
+        return claims.extraClaims().get("session_id") instanceof String id && endedSessions.get().contains(id);
     }
 
     private static Instant issuedAt(JwtClaims claims) {
@@ -125,7 +133,15 @@ public class RevokedKeys implements AutoCloseable {
             }
             HttpResponse<String> response = ControlPlaneHttpClient.send(http, request.build());
             if (response.statusCode() == 200) {
-                rows.set(parse(mapper.readTree(response.body())));
+                JsonNode answer = mapper.readTree(response.body());
+                rows.set(parse(answer));
+                // Forgotten until the whole answer is taken, so a half-taken one is asked for again in full.
+                version = null;
+                // An older platform beside a newer one sends no such field. An ended sign-in never comes back, so
+                // the ones held stay.
+                if (answer.hasNonNull("sessions")) {
+                    endedSessions.set(parseSessions(answer.get("sessions")));
+                }
                 version = response.headers().firstValue("ETag").orElse(null);
             } else if (response.statusCode() != 304) {
                 warn("provisioning answered HTTP " + response.statusCode());
@@ -152,11 +168,28 @@ public class RevokedKeys implements AutoCloseable {
         return Map.copyOf(parsed);
     }
 
+    /** The ids of the ended sign-ins. */
+    private static Set<String> parseSessions(JsonNode sessions) {
+        if (!sessions.isArray()) {
+            throw new IllegalStateException("the sessions of the answer are no list");
+        }
+        Set<String> parsed = new HashSet<>();
+        for (JsonNode id : sessions) {
+            if (!id.isTextual()) {
+                throw new IllegalStateException("a session of the answer is no id");
+            }
+            if (!id.asText().isEmpty()) {
+                parsed.add(id.asText());
+            }
+        }
+        return Set.copyOf(parsed);
+    }
+
     private void warn(String reason) {
         long now = clock.getAsLong();
         if (now - warnedAt >= WARN_EVERY_MILLIS) {
             warnedAt = now;
-            log.warn("the list of revoked API keys cannot be read: {}", reason);
+            log.warn("the list of revoked API keys and ended sign-ins cannot be read: {}", reason);
         }
     }
 }

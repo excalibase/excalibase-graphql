@@ -267,7 +267,7 @@ public class JwtService {
 
     private void refuseRevokedKey(JwtClaims claims) throws JwtVerificationException {
         if (revokedKeys != null && revokedKeys.revoked(claims)) {
-            throw new JwtVerificationException("The API key of this token has been revoked");
+            throw new JwtVerificationException("This token has been revoked");
         }
     }
 
