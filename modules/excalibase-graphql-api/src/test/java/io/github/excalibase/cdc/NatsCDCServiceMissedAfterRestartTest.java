@@ -22,7 +22,9 @@ import org.testcontainers.containers.Network;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.lifecycle.Startables;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -98,11 +100,13 @@ class NatsCDCServiceMissedAfterRestartTest {
         checkEvery = Duration.ofSeconds(5);
         startRealtime(3, -1);
 
-        kill(consumerLeader());
+        int killed = consumerLeader();
+        boolean dropped = connectedTo(killed);
+        kill(killed);
         publish(300);
 
         awaitAllDelivered();
-        assertThat(missed).isEmpty();
+        assertToldOnlyAfterADrop(dropped);
     }
 
     @Test
@@ -113,11 +117,13 @@ class NatsCDCServiceMissedAfterRestartTest {
 
         // The stream on another server than the consumer: it answers while the consumer has no leader yet.
         separateLeaders();
-        kill(consumerLeader());
+        int killed = consumerLeader();
+        boolean dropped = connectedTo(killed);
+        kill(killed);
         publish(300);
 
         awaitAllDelivered();
-        assertThat(missed).isEmpty();
+        assertToldOnlyAfterADrop(dropped);
     }
 
     @Test
@@ -204,6 +210,49 @@ class NatsCDCServiceMissedAfterRestartTest {
         }
         publish(1);
         await().atMost(PATIENCE).until(() -> delivered.contains(published));
+    }
+
+    @Test
+    @DisplayName("an older store that lost changes realtime never saw: it is said that changes were missed")
+    void olderStoreThatLostUnseenChangesIsReported() throws Exception {
+        // Long enough for everything below to happen between two checks.
+        checkEvery = Duration.ofSeconds(20);
+        startRealtime(1, -1);
+        deleteConsumer();
+        byte[] older = snapshot();
+        publish(20); // stored, never delivered, seen by no check
+
+        kill(0);
+        restore(older);
+        start(0);
+        publish(30); // the same numbers again
+
+        await().atMost(PATIENCE).until(() -> delivered.contains(published));
+        assertThat(delivered).as("the 20 are gone").doesNotContain(4, 23);
+        await().atMost(PATIENCE).untilAsserted(() -> assertThat(missed).containsExactly("null"));
+    }
+
+    private byte[] snapshot() throws IOException {
+        try (InputStream data = servers.getFirst().getDockerClient()
+                .copyArchiveFromContainerCmd(servers.getFirst().getContainerId(), "/data").exec()) {
+            return data.readAllBytes();
+        }
+    }
+
+    private void restore(byte[] data) {
+        servers.getFirst().getDockerClient().copyArchiveToContainerCmd(servers.getFirst().getContainerId())
+                .withTarInputStream(new ByteArrayInputStream(data)).withRemotePath("/").exec();
+    }
+
+    private boolean connectedTo(int server) {
+        Connection engine = (Connection) Fields.get(service, "natsConnection");
+        return engine.getServerInfo().getServerName().equals("n" + server);
+    }
+
+    /** A dropped connection may mean an older store, so a replaced consumer then says so, once. */
+    private void assertToldOnlyAfterADrop(boolean dropped) {
+        System.out.println("ELECTION dropped=" + dropped + " told=" + missed.size());
+        assertThat(missed).hasSizeLessThanOrEqualTo(dropped ? 1 : 0);
     }
 
     private void startRealtime(int count, long maxMessages) throws Exception {

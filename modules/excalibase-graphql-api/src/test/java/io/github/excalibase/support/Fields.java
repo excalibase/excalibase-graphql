@@ -2,7 +2,7 @@ package io.github.excalibase.support;
 
 import java.lang.reflect.Field;
 
-/** Sets a private field the app fills from configuration, for a test that builds the class by hand. */
+/** Sets or reads a private field, for a test that builds the class by hand. */
 public final class Fields {
 
     private Fields() {
@@ -15,6 +15,16 @@ public final class Fields {
             field.set(target, value);
         } catch (ReflectiveOperationException failure) {
             throw new IllegalStateException("cannot set " + name + " on " + target.getClass().getName(), failure);
+        }
+    }
+
+    public static Object get(Object target, String name) {
+        try {
+            Field field = target.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(target);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("cannot read " + name + " of " + target.getClass().getName(), failure);
         }
     }
 }

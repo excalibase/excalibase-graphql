@@ -1037,6 +1037,122 @@ class NatsCDCServiceTest {
         assertThat(told).containsExactly("null");
     }
 
+    @Test
+    @DisplayName("a consumer replaced after a drop that was not caught up is told, once for that drop")
+    void lostConsumer_afterADropNotCaughtUp_isToldOnce() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(200L, storedUnder(200, storedAt));
+        drop();
+        check(); // the same store, still behind
+        loseTheConsumer();
+        check();
+        assertThat(told).containsExactly("null");
+
+        loseTheConsumer();
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(10L, 10L);
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("after a drop that was caught up, a replaced consumer tells nothing")
+    void lostConsumer_afterADropCaughtUp_tellsNothing() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = receivedAllThatIsStoredAfterADrop();
+        check();
+        loseTheConsumer();
+
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(11L);
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a change received while the stream was being asked counts as caught up")
+    void lostConsumer_caughtUpWhileTheStreamWasAsked_tellsNothing() throws Exception {
+        List<String> told = told();
+        behindOnAStreamThatHolds200();
+        lastChangeOfTheStream(10);
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(10L, storedUnder(10, storedAt));
+        drop();
+        JetStreamManagement management = subscribedOn.jetStreamManagement();
+        var stream = management.getStreamInfo("CDC");
+        Message next = positioned(10, 2);
+        AtomicInteger asked = new AtomicInteger();
+        org.mockito.Mockito.doAnswer(question -> {
+            if (asked.incrementAndGet() == 1) {
+                handle(next);
+            }
+            return stream;
+        }).when(management).getStreamInfo("CDC");
+        check();
+        loseTheConsumer();
+
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    @ParameterizedTest(name = "connected: {0}")
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    @DisplayName("nothing counts as caught up while the server does not answer about the consumer")
+    void lostConsumer_noAnswerAboutTheConsumer_stillTells(boolean connected) throws Exception {
+        List<String> told = told();
+        receivedAllThatIsStoredAfterADrop();
+        JetStreamSubscription subscription = mock(JetStreamSubscription.class);
+        org.mockito.Mockito.lenient().when(subscription.getConsumerInfo())
+                .thenThrow(new java.io.IOException("no leader"));
+        Fields.set(service, "subscription", subscription);
+        if (!connected) {
+            org.mockito.Mockito.lenient().when(subscribedOn.getStatus()).thenReturn(Connection.Status.RECONNECTING);
+        }
+        check();
+        org.mockito.Mockito.lenient().when(subscribedOn.getStatus()).thenReturn(Connection.Status.CONNECTED);
+        loseTheConsumer();
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a drop that comes in during the check is not taken as caught up by it")
+    void lostConsumer_dropDuringTheCheck_stillTells() throws Exception {
+        List<String> told = told();
+        receivedAllThatIsStoredAfterADrop();
+        JetStreamManagement management = subscribedOn.jetStreamManagement();
+        var stream = management.getStreamInfo("CDC");
+        AtomicInteger asked = new AtomicInteger();
+        org.mockito.Mockito.doAnswer(question -> {
+            if (asked.incrementAndGet() == 1) {
+                drop();
+            }
+            return stream;
+        }).when(management).getStreamInfo("CDC");
+        check();
+        loseTheConsumer();
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    /** Received up to 9, the connection dropped, then the tenth and last stored change came. */
+    private io.nats.client.JetStream receivedAllThatIsStoredAfterADrop() throws Exception {
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        lastChangeOfTheStream(10);
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(10L, storedUnder(10, storedAt));
+        drop();
+        handle(positioned(10, 2));
+        return jetStream;
+    }
+
     /** The stream's last change when the service subscribes. */
     private ZonedDateTime lastChangeOfTheStream(long held) throws Exception {
         var state = subscribedOn.jetStreamManagement().getStreamInfo("CDC").getStreamState();
