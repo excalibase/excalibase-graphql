@@ -1,11 +1,13 @@
 package io.github.excalibase.overload;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 
 import io.github.excalibase.support.EngineIntegrationTest;
 import java.io.IOException;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -16,6 +18,8 @@ import org.junit.jupiter.api.Test;
 class QuietConnectionIntegrationTest extends EngineIntegrationTest {
 
     private static final int CPUS = Runtime.getRuntime().availableProcessors();
+    /** Longer than the 5 seconds after which a connection counts as quiet. */
+    private static final Duration PAUSE = Duration.ofSeconds(6);
 
     @Override
     public Map<String, String> getProperties() {
@@ -59,12 +63,18 @@ class QuietConnectionIntegrationTest extends EngineIntegrationTest {
         return new String(answer, 0, length, StandardCharsets.US_ASCII).lines().findFirst().orElse("");
     }
 
+    /** The pause under test: these clients send nothing for all of it. */
+    private static void stayQuiet(List<Socket> clients) {
+        await().during(PAUSE).atMost(PAUSE.plusSeconds(5))
+                .until(() -> clients.stream().noneMatch(Socket::isClosed));
+    }
+
     @Test
     @DisplayName("a client that pauses 6 seconds sends its next request on the same connection and is answered")
     void pauseOfSixSeconds_keepsTheConnection() throws Exception {
         try (Socket socket = open()) {
             assertThat(send(socket)).contains("200");
-            Thread.sleep(6000);
+            stayQuiet(List.of(socket));
             assertThat(send(socket)).contains("200");
         }
     }
@@ -78,7 +88,7 @@ class QuietConnectionIntegrationTest extends EngineIntegrationTest {
                 quiet.add(open());
                 assertThat(send(quiet.get(i))).contains("200");
             }
-            Thread.sleep(6000);
+            stayQuiet(quiet);
             try (Socket newcomer = open()) {
                 assertThat(send(newcomer)).contains("200");
             }

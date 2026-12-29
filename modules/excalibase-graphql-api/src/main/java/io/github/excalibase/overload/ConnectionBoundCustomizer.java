@@ -69,8 +69,9 @@ final class ConnectionBoundCustomizer implements NettyServerCustomizer {
         }
         ChannelPipeline pipeline = connection.pipeline();
         boolean admin = ((InetSocketAddress) connection.localAddress()).getPort() == ports.admin();
-        KeepAliveRotation rotation = new KeepAliveRotation(bound, firstRequestMillis,
-                admin ? new AtomicInteger() : gate.idleConnections(), admin ? adminQuiet : gate.quiet());
+        AtomicInteger idle = admin ? new AtomicInteger() : gate.idleConnections();
+        QuietConnections quiet = admin ? adminQuiet : gate.quiet();
+        KeepAliveRotation rotation = new KeepAliveRotation(bound, firstRequestMillis, idle, quiet);
         if (pipeline.get(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC) != null) {
             pipeline.addAfter(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC, ROTATION, rotation);
         } else {
