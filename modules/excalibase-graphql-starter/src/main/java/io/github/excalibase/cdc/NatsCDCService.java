@@ -227,6 +227,21 @@ public class NatsCDCService {
         String subject = subjectPrefix + ".>";
         List<Position> drops = List.copyOf(atDrops);
         atDrops.clear(); // before the question: a drop after it is looked up
+        boolean made = false;
+        try {
+            subscribeAfter(subject, drops);
+            made = true;
+        } finally {
+            if (!made) {
+                drops.reversed().forEach(atDrops::addFirst); // still to be looked up
+            }
+        }
+        running.set(true);
+        log.info("NATS CDC service started - subscribing to '{}' on stream '{}'", subject, streamName);
+    }
+
+    private void subscribeAfter(String subject, List<Position> drops)
+            throws IOException, JetStreamApiException, InterruptedException {
         StreamInfo stream = natsConnection.jetStreamManagement().getStreamInfo(streamName);
         long after = consumerLost ? goOnAfter(stream.getStreamState(), drops) : startAfter(stream.getStreamState());
         lastConsumerSequence.set(0);
@@ -244,8 +259,6 @@ public class NatsCDCService {
                 .build();
         JetStream js = natsConnection.jetStream();
         subscription = js.subscribe(subject, dispatcher, this::handleMessage, false, opts);
-        running.set(true);
-        log.info("NATS CDC service started - subscribing to '{}' on stream '{}'", subject, streamName);
     }
 
     /** A consumer with nothing before it: what the stream holds by now is nobody's to deliver. */

@@ -111,10 +111,29 @@ class NatsCDCServiceMissedAfterRestartTest {
         checkEvery = Duration.ofMillis(100);
         startRealtime(3, -1);
 
+        // The stream on another server than the consumer: it answers while the consumer has no leader yet.
+        separateLeaders();
         kill(consumerLeader());
         publish(300);
 
         awaitAllDelivered();
+        assertThat(missed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a consumer lost before any change came goes on from what was stored then, and nothing is said")
+    void lostBeforeTheFirstChangeSkipsNothing() throws Exception {
+        checkEvery = Duration.ofSeconds(2);
+        boot(1);
+        createStream(1, -1);
+        publish(3);
+        startService();
+
+        deleteConsumer();
+        publish(300);
+
+        await().atMost(PATIENCE).untilAsserted(() -> assertThat(delivered)
+                .containsExactlyElementsOf(IntStream.rangeClosed(4, 303).boxed().toList()));
         assertThat(missed).isEmpty();
     }
 
@@ -189,12 +208,22 @@ class NatsCDCServiceMissedAfterRestartTest {
 
     private void startRealtime(int count, long maxMessages) throws Exception {
         boot(count);
+        createStream(count, maxMessages);
+        startService();
+        publish(3);
+        awaitAllDelivered();
+    }
+
+    private void createStream(int count, long maxMessages) {
         await().atMost(PATIENCE).ignoreExceptions().until(() -> {
             try (Connection admin = connect()) {
                 addStream(admin, count, maxMessages);
                 return true;
             }
         });
+    }
+
+    private void startService() {
         service = new NatsCDCService(new SubscriptionService() {
             @Override
             public void publish(String tenantId, CDCEvent event) {
@@ -208,8 +237,19 @@ class NatsCDCServiceMissedAfterRestartTest {
         Fields.set(service, "resubscribeInterval", checkEvery);
         service.setChangesMissedCallback(project -> missed.add(String.valueOf(project)));
         service.start();
-        publish(3);
-        awaitAllDelivered();
+    }
+
+    private void separateLeaders() throws Exception {
+        try (Connection admin = connect()) {
+            await().atMost(PATIENCE).pollInterval(Duration.ofSeconds(2)).ignoreExceptions().until(() -> {
+                String stream = admin.jetStreamManagement().getStreamInfo(STREAM).getClusterInfo().getLeader();
+                if (!stream.equals("n" + consumerLeader())) {
+                    return true;
+                }
+                admin.request("$JS.API.STREAM.LEADER.STEPDOWN." + STREAM, null, Duration.ofSeconds(2));
+                return false;
+            });
+        }
     }
 
     private void addStream(Connection admin, int replicas, long maxMessages) throws Exception {

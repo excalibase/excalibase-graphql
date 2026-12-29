@@ -1015,6 +1015,28 @@ class NatsCDCServiceTest {
         assertThat(told).containsExactly("null");
     }
 
+    @Test
+    @DisplayName("a drop is not forgotten because the stream could not be asked while replacing the consumer")
+    void lostConsumer_streamUnansweredFirst_keepsTheDrop() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        drop();
+        handle(positioned(10, 2)); // the other store's, delivered before the drop was looked up
+        stored.put(9L, storedUnder(9, storedAt.plusSeconds(7)));
+        stored.put(10L, storedUnder(10, storedAt));
+        loseTheConsumer();
+        JetStreamManagement management = subscribedOn.jetStreamManagement();
+        var stream = management.getStreamInfo("CDC");
+        org.mockito.Mockito.doThrow(new java.io.IOException("no leader")).doReturn(stream)
+                .when(management).getStreamInfo("CDC");
+
+        check();
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(201L);
+        assertThat(told).containsExactly("null");
+    }
+
     /** The stream's last change when the service subscribes. */
     private ZonedDateTime lastChangeOfTheStream(long held) throws Exception {
         var state = subscribedOn.jetStreamManagement().getStreamInfo("CDC").getStreamState();
