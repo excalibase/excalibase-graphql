@@ -252,6 +252,17 @@ class InsertOnlyIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    void rest_post_upsertAskedOnASecondLine_isForbidden() throws Exception {
+        rest("POST", "/" + PROJECT + "/api/v1/messages",
+                "{\"id\":1,\"email\":\"r@test.com\",\"body\":\"rest-second-line\"}", "Content-Type", "application/json",
+                "Prefer", "return=minimal", "Prefer", "Resolution=merge-duplicates")
+                .expect(status().isForbidden())
+                .expect(jsonPath("$.code").value("permission_denied"));
+        assertThat(rowsWithBody("rest-second-line")).isZero();
+        assertThat(rowsWithBody("already here")).isEqualTo(1);
+    }
+
+    @Test
     void rest_readsAndOtherWrites_areNotFound() throws Exception {
         rest("GET", "/" + PROJECT + "/api/v1/messages", null).expect(status().isNotFound());
         rest("PATCH", "/" + PROJECT + "/api/v1/messages?id=eq.1", "{\"body\":\"changed\"}",

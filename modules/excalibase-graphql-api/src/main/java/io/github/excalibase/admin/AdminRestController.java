@@ -50,7 +50,6 @@ import java.util.function.Supplier;
 @Produces({MediaType.APPLICATION_JSON, "text/csv", "application/vnd.pgrst.object+json", "application/openapi+json", MediaType.ALL})
 public class AdminRestController {
 
-    private static final String PREFER = "Prefer";
     private static final String CONTENT_PROFILE = "Content-Profile";
     private static final String ACCEPT_PROFILE = "Accept-Profile";
 
@@ -59,13 +58,12 @@ public class AdminRestController {
     public record ReadParams(@QueryValue @Nullable String select, @QueryValue @Nullable String order,
                              @QueryValue @Nullable String limit, @QueryValue @Nullable String offset,
                              @QueryValue @Nullable String first, @QueryValue @Nullable String after,
-                             @Header(PREFER) @Nullable String prefer,
                              @Header(ACCEPT_PROFILE) @Nullable String acceptProfile) {
     }
 
     /** The headers and the conflict column list of an insert. */
     @Introspected
-    public record WriteParams(@Header(PREFER) @Nullable String prefer, @Header(CONTENT_PROFILE) @Nullable String profile,
+    public record WriteParams(@Header(CONTENT_PROFILE) @Nullable String profile,
                               @QueryValue("on_conflict") @Nullable String onConflict) {
     }
 
@@ -90,7 +88,7 @@ public class AdminRestController {
                                      @Header(AdminDataController.VIEW_AS_HEADER) @Nullable String viewAs,
                                      HttpRequest<?> request) {
         return serve(projectId, viewAs, request, null, () -> rest.list(table, params.select(), params.order(),
-                params.limit(), params.offset(), params.first(), params.after(), params.prefer(), params.acceptProfile(), request));
+                params.limit(), params.offset(), params.first(), params.after(), params.acceptProfile(), request));
     }
 
     @Post("/{table}")
@@ -99,34 +97,33 @@ public class AdminRestController {
                                        @Header(AdminDataController.VIEW_AS_HEADER) @Nullable String viewAs,
                                        HttpRequest<?> request) {
         return serve(projectId, viewAs, request, "POST " + table,
-                () -> rest.create(table, body, params.prefer(), params.profile(), params.onConflict(), request));
+                () -> rest.create(table, body, params.profile(), params.onConflict(), request));
     }
 
     @Patch("/{table}")
     public HttpResponse<Object> update(@PathVariable String projectId, @PathVariable String table,
-                                       @Body Map<String, Object> body, @Header(PREFER) @Nullable String prefer,
+                                       @Body Map<String, Object> body,
                                        @Header(CONTENT_PROFILE) @Nullable String profile,
                                        @Header(AdminDataController.VIEW_AS_HEADER) @Nullable String viewAs,
                                        HttpRequest<?> request) {
-        return serve(projectId, viewAs, request, "PATCH " + table, () -> rest.update(table, body, prefer, profile, request));
+        return serve(projectId, viewAs, request, "PATCH " + table, () -> rest.update(table, body, profile, request));
     }
 
     @Put("/{table}")
     public HttpResponse<Object> replace(@PathVariable String projectId, @PathVariable String table,
-                                        @Body Map<String, Object> body, @Header(PREFER) @Nullable String prefer,
+                                        @Body Map<String, Object> body,
                                         @Header(CONTENT_PROFILE) @Nullable String profile,
                                         @Header(AdminDataController.VIEW_AS_HEADER) @Nullable String viewAs,
                                         HttpRequest<?> request) {
-        return serve(projectId, viewAs, request, "PUT " + table, () -> rest.replace(table, body, prefer, profile, request));
+        return serve(projectId, viewAs, request, "PUT " + table, () -> rest.replace(table, body, profile, request));
     }
 
     @Delete("/{table}")
     public HttpResponse<Object> delete(@PathVariable String projectId, @PathVariable String table,
-                                       @Header(PREFER) @Nullable String prefer,
                                        @Header(CONTENT_PROFILE) @Nullable String profile,
                                        @Header(AdminDataController.VIEW_AS_HEADER) @Nullable String viewAs,
                                        HttpRequest<?> request) {
-        return serve(projectId, viewAs, request, "DELETE " + table, () -> rest.delete(table, prefer, profile, request));
+        return serve(projectId, viewAs, request, "DELETE " + table, () -> rest.delete(table, profile, request));
     }
 
     @Get("/rpc/{function}")

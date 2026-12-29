@@ -28,6 +28,7 @@ import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +36,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.github.excalibase.support.Expect.content;
+import static io.github.excalibase.support.Expect.header;
 import static io.github.excalibase.support.Expect.jsonPath;
 import static io.github.excalibase.support.Expect.status;
 import static io.github.excalibase.PermissionDocs.OWNED;
@@ -349,6 +351,40 @@ class TrackedFunctionIntegrationTest extends EngineIntegrationTest {
                 .expect(status().isOk())
                 .expect(jsonPath("$.data", hasSize(1)))
                 .expect(jsonPath("$.data[0].id").value(300));
+    }
+
+    private HttpAnswer callPreferring(String function, String body, String... preferLines) throws Exception {
+        List<String> headers = new ArrayList<>(List.of("Authorization", "Bearer " + jwt(USER, "authenticated", "u-1"),
+                "Content-Type", "application/json"));
+        for (String line : preferLines) {
+            headers.addAll(List.of("Prefer", line));
+        }
+        return http.post("/" + PROJECT + "/api/v1/rpc/" + function, body, headers.toArray(String[]::new));
+    }
+
+    private void expectNoNote(int id) throws Exception {
+        graphqlAs("service", "service", "{ publicNotes(where: { id: { eq: " + id + " } }) { id } }")
+                .expect(jsonPath("$.data.publicNotes", hasSize(0)));
+    }
+
+    @Test
+    void aTrialCallOfAWritingFunction_keepsNothing() throws Exception {
+        callPreferring("add_note", "{\"p_id\":400,\"p_body\":\"trial\"}", "return=representation", "Tx = rollback")
+                .expect(status().isOk())
+                .expect(jsonPath("$.data[0].id").value(400))
+                .expect(header().string("Preference-Applied", org.hamcrest.Matchers.is("tx=rollback")));
+        expectNoNote(400);
+    }
+
+    @Test
+    void aFunctionCallWhosePreferenceCannotBeKept_isRefused_andWritesNothing() throws Exception {
+        for (String preference : List.of("tx=banana", "max-affected=1", "max-affected=0")) {
+            callPreferring("add_note", "{\"p_id\":410,\"p_body\":\"x\"}", "handling=strict", preference)
+                    .expect(status().isBadRequest())
+                    .expect(jsonPath("$.code").value("bad_request"));
+        }
+        expectNoNote(410);
+        callPreferring("untracked_notes", "{}", "tx=banana").expect(status().isNotFound());
     }
 
     // ---- service ----
