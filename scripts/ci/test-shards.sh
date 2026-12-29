@@ -13,7 +13,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 manifest="$root/scripts/ci/test-shards.txt"
 notests="$root/scripts/ci/test-shards-notests.txt"
-SHARDS=${SHARDS:-4}
+SHARDS=${SHARDS:-10}
 
 # What Surefire runs by default: a class whose file name matches *Test, Test*, *Tests or *TestCase and that is not
 # abstract. The name is the only thing read, never the body, so no way of writing @Test can hide a class from a shard.

@@ -113,6 +113,9 @@ jobs:
     - name: Check the warm-once cache layout
       run: scripts/ci/test-maven-warm-once.sh
 
+    - name: Check the test shards
+      run: scripts/ci/test-ci-shards.sh
+
     # EXC-881: every Docker Hub image CI names is on the mirror's list, and the mirror's scripts work.
     - name: Docker Hub images are mirrored
       run: |
@@ -133,7 +136,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     # Testcontainers pulls postgres, mysql, nats and minio; anonymous pulls hit Docker Hub's rate
     # limit (EXC-792). Fork PRs have no secret and pull anonymously.
     env:
@@ -174,6 +177,7 @@ jobs:
         SHARD: ${{ matrix.shard }}
       run: |
         classes=$(scripts/ci/test-shards.sh select "$SHARD")
+        [[ -n $classes ]] || { echo "::error::shard $SHARD has no test classes"; exit 1; }
         echo "shard $SHARD runs $(tr ',' '\n' <<<"$classes" | wc -l) test classes"
         mvn clean verify ${{ env.MAVEN_CLI_OPTS }} -Dtest="$classes" -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false
 
