@@ -128,7 +128,16 @@ final class MongoRest {
         return answer(executor.run(query, variables, caller), def.name(), 200, true, 404);
     }
 
+    /** Called once the caller is known to hold the write, so who may not write gets the same answer as without it. */
+    private static void refuseUnkeptPreference(DocumentRestRequest request) {
+        if (request.unkeptPreference() != null) {
+            throw new RequestException("Prefer: " + request.unkeptPreference()
+                    + " is not supported on a document database, so nothing was written. Send the request without it.");
+        }
+    }
+
     private DocumentRestResponse create(CollectionDef def, MaskView view, DocumentRestRequest request, UserContext caller) {
+        refuseUnkeptPreference(request);
         if (request.body() instanceof List<?> documents) {
             return createMany(def, view, request, caller, documents);
         }
@@ -214,6 +223,7 @@ final class MongoRest {
 
     private DocumentRestResponse change(CollectionDef def, MaskView view, DocumentRestRequest request, UserContext caller,
                                         boolean update) {
+        refuseUnkeptPreference(request);
         if (!filters.isIdOnly(request.params())) {
             return changeWhere(def, view, request, caller, update);
         }

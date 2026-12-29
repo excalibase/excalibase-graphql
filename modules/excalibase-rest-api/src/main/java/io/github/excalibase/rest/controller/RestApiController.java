@@ -486,12 +486,28 @@ public class RestApiController {
         }
         boolean representation = preferContains(prefer, PREFER_REPRESENTATION);
         DocumentRestResponse answer = documents.handle(project.get(),
-                new DocumentRestRequest(method, collection, params, body, representation), getPrincipal(request));
+                new DocumentRestRequest(method, collection, params, body, representation, unkeptPreference(request)),
+                getPrincipal(request));
         var response = Reply.status(answer.status());
         if (answer.retryAfterSeconds() != null) {
             response.header("Retry-After", Integer.toString(answer.retryAfterSeconds()));
         }
         return Optional.of(answer.body() == null ? response : response.body(answer.body()));
+    }
+
+    /**
+     * A trial or capped write, which SQL keeps with a transaction and a document write cannot. Every Prefer header line
+     * counts: one that is overlooked saves what the caller asked not to save. Null when there is none.
+     */
+    private String unkeptPreference(HttpRequest<?> request) {
+        String all = String.join(",", request.getHeaders().getAll("Prefer"));
+        if (preferContains(all, PREFER_TX_ROLLBACK)) {
+            return PREFER_TX_ROLLBACK;
+        }
+        String cap = MAX_AFFECTED + "=";
+        boolean capped = Arrays.stream(all.split(",")).map(String::trim)
+                .anyMatch(part -> part.startsWith(cap) && part.length() > cap.length());
+        return capped ? MAX_AFFECTED : null;
     }
 
     /**

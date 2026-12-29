@@ -3,9 +3,12 @@ package io.github.excalibase.metadata;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
+import com.mongodb.client.MongoCollection;
+import com.mongodb.client.model.Filters;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.EngineProperties;
 import io.github.excalibase.support.HttpAnswer;
+import org.assertj.core.api.SoftAssertions;
 import org.bson.Document;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 
 import static io.github.excalibase.support.Expect.jsonPath;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -290,6 +294,142 @@ class DocumentRestIntegrationTest extends EngineIntegrationTest {
         assertThat(http.delete(PATH + "?total=gte.0", headers(erin)).status()).isEqualTo(204);
         get(erin, "").expect(jsonPath("$", hasSize(0)));
         get(token(ALICE, "user"), "").expect(jsonPath("$", hasSize(2)));
+    }
+
+    private static final String ROLLBACK = "tx=rollback";
+    private static final String CAP = "max-affected=1";
+
+    private record Write(String method, String query, Object body) {
+    }
+
+    private static final List<Write> WRITES = List.of(
+            new Write("POST", "", Map.of(TOTAL, 1)),
+            new Write("POST", "", List.of(Map.of(TOTAL, 2), Map.of(TOTAL, 3))),
+            new Write("PATCH", "?total=gte.0", Map.of(TOTAL, 9)),
+            new Write("PUT", "?total=gte.0", Map.of(TOTAL, 9)),
+            new Write("DELETE", "?total=gte.0", null));
+
+    /** One write, with these preferences, each on a Prefer header line of its own. */
+    private HttpAnswer send(Write write, String token, String... preferences) throws Exception {
+        List<String> all = new ArrayList<>(List.of("Content-Type", "application/json"));
+        if (token != null) {
+            all.addAll(List.of(AUTHORIZATION, BEARER + token));
+        }
+        for (String preference : preferences) {
+            all.addAll(List.of(PREFER, preference));
+        }
+        String body = write.body() == null ? null : MAPPER.writeValueAsString(write.body());
+        return http.send(write.method(), PATH + write.query(), body, all.toArray(String[]::new));
+    }
+
+    private static <T> T orders(Function<MongoCollection<Document>, T> work) {
+        try (MongoClient client = MongoClients.create(uri())) {
+            return work.apply(client.getDatabase(DATABASE).getCollection("orders"));
+        }
+    }
+
+    /** Gives the caller exactly two documents and answers them as the database holds them. */
+    private static List<Document> freshDocumentsOf(String owner) {
+        orders(orders -> {
+            orders.deleteMany(Filters.eq(OWNER, owner));
+            return orders.insertMany(List.of(new Document(OWNER, owner).append(TOTAL, 1),
+                    new Document(OWNER, owner).append(TOTAL, 2)));
+        });
+        return documentsOf(owner);
+    }
+
+    private static List<Document> documentsOf(String owner) {
+        return orders(orders -> orders.find(Filters.eq(OWNER, owner)).into(new ArrayList<>()));
+    }
+
+    private static void removeDocumentsOf(String owner) {
+        orders(orders -> orders.deleteMany(Filters.eq(OWNER, owner)));
+    }
+
+    private static List<String[]> waysToAsk(String preference) {
+        return List.of(
+                new String[] {preference},
+                new String[] {"return=representation, " + preference},
+                new String[] {preference + ",return=representation"},
+                new String[] {"return=representation", preference},
+                new String[] {preference, "return=representation"},
+                new String[] {"  " + preference + "  "},
+                new String[] {"handling=strict, " + preference},
+                new String[] {"handling=lenient, " + preference},
+                new String[] {"x=" + "y".repeat(4000) + ", " + preference});
+    }
+
+    @Test
+    void aTrialOrCappedWriteIsRefusedAndNothingIsSaved() throws Exception {
+        String token = token("trial", "user");
+        SoftAssertions softly = new SoftAssertions();
+        for (String preference : List.of(ROLLBACK, CAP, "max-affected=abc")) {
+            String name = preference.substring(0, preference.indexOf('='));
+            for (Write write : WRITES) {
+                for (String[] headers : waysToAsk(preference)) {
+                    List<Document> before = freshDocumentsOf("trial");
+                    HttpAnswer answer = send(write, token, headers);
+                    String asked = write.method() + " " + write.body() + " "
+                            + String.join(" | ", headers).replaceAll("y{9,}", "y..");
+                    softly.assertThat(answer.status()).as(asked).isEqualTo(400);
+                    softly.assertThat(answer.body()).as(asked)
+                            .contains("\"code\":\"bad_request\"", name, "not supported on a document database");
+                    softly.assertThat(documentsOf("trial")).as(asked + ": nothing changed").isEqualTo(before);
+                }
+            }
+        }
+        removeDocumentsOf("trial");
+        softly.assertAll();
+    }
+
+    @Test
+    void aWriteThatAsksForNeitherIsSavedAsBeforeAndAReadIgnoresBoth() throws Exception {
+        String token = token("plain", "user");
+        // Unknown preferences are ignored and names are matched as written, as on a SQL database.
+        for (String preference : List.of("", "tx=commit", "handling=strict", "foo=bar", "max-affected=", "Tx=Rollback")) {
+            freshDocumentsOf("plain");
+            assertThat(send(WRITES.get(0), token, preference).status()).as(preference).isEqualTo(201);
+            assertThat(documentsOf("plain")).as(preference).hasSize(3);
+        }
+        http.get(PATH, AUTHORIZATION, BEARER + token, PREFER, ROLLBACK + ", " + CAP)
+                .expect(jsonPath("$", hasSize(3)));
+        removeDocumentsOf("plain");
+    }
+
+    @Test
+    void aCallerWhoMayNotWriteGetsTheAnswerTheyGotBefore() throws Exception {
+        List<String> callers = new ArrayList<>(List.of(token(CAROL, READER), token(ALICE, "stranger"), "not-a-token"));
+        callers.add(null);
+        SoftAssertions softly = new SoftAssertions();
+        for (String token : callers) {
+            for (Write write : WRITES) {
+                HttpAnswer plain = send(write, token);
+                HttpAnswer trial = send(write, token, ROLLBACK);
+                softly.assertThat(trial.status()).as(write.method()).isEqualTo(plain.status()).isIn(401, 403, 404);
+                softly.assertThat(trial.body()).as(write.method()).isEqualTo(plain.body());
+            }
+        }
+        softly.assertAll();
+    }
+
+    @Test
+    void aTrialWriteIsRefusedWithoutTheDatabaseBeingAsked() throws Exception {
+        String token = token("outage", "user");
+        var docker = MONGO.getDockerClient();
+        docker.pauseContainerCmd(MONGO.getContainerId()).exec();
+        try {
+            SoftAssertions softly = new SoftAssertions();
+            for (Write write : WRITES) {
+                long start = System.nanoTime();
+                softly.assertThat(send(write, token, ROLLBACK).status()).as(write.method()).isEqualTo(400);
+                softly.assertThat(Duration.ofNanos(System.nanoTime() - start)).as(write.method())
+                        .isLessThan(Duration.ofSeconds(3));
+                softly.assertThat(send(write, token, ROLLBACK).status()).as("again").isEqualTo(400);
+            }
+            softly.assertAll();
+        } finally {
+            docker.unpauseContainerCmd(MONGO.getContainerId()).exec();
+        }
     }
 
     @Test
