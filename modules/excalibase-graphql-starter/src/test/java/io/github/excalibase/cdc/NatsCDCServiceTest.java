@@ -1159,6 +1159,51 @@ class NatsCDCServiceTest {
         assertThat(told).containsExactly("null");
     }
 
+    @Test
+    @DisplayName("a drop not caught up is still told when the stream does not answer the first try to replace the consumer")
+    void lostConsumer_afterADropStreamUnansweredFirst_stillTells() throws Exception {
+        List<String> told = told();
+        behindOnAStreamThatHolds200();
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(200L, storedUnder(200, storedAt));
+        drop();
+        check(); // looked up: the same store, still behind
+        JetStreamManagement management = subscribedOn.jetStreamManagement();
+        var stream = management.getStreamInfo("CDC");
+        org.mockito.Mockito.doThrow(new java.io.IOException("no leader")).doReturn(stream)
+                .when(management).getStreamInfo("CDC");
+        loseTheConsumer();
+        check();
+        assertThat(told).isEmpty();
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a drop that comes in while the consumer is being replaced is told at the next replacement")
+    void lostConsumer_dropWhileBeingReplaced_isTold() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(200L, storedUnder(200, storedAt));
+        JetStreamSubscription made = mock(JetStreamSubscription.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        org.mockito.Mockito.doAnswer(asked -> {
+            drop();
+            return made;
+        }).when(jetStream).subscribe(any(), any(Dispatcher.class), any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), any(io.nats.client.PushSubscribeOptions.class));
+        loseTheConsumer();
+        check();
+        assertThat(told).isEmpty();
+        loseTheConsumer();
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
     /** Received up to 9, the connection dropped, then the tenth and last stored change came. */
     private io.nats.client.JetStream receivedAllThatIsStoredAfterADrop() throws Exception {
         io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
