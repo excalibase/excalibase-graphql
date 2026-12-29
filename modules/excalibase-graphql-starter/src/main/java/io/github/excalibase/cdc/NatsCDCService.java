@@ -301,8 +301,9 @@ public class NatsCDCService {
         }
         unfinished.clear();
         // What was dropped is told now; a consumer behind it would look silent for good on an emptied stream.
-        lastStreamSequence = Math.max(lastStreamSequence, state.getFirstSequence() - 1);
-        return lastStreamSequence;
+        long after = Math.max(lastStreamSequence, state.getFirstSequence() - 1);
+        lastStreamSequence = after;
+        return after;
     }
 
     /**
