@@ -1038,6 +1038,23 @@ class NatsCDCServiceTest {
     }
 
     @Test
+    @DisplayName("dropped past the last change received is told although the newest known change is still stored")
+    void lostConsumer_droppedPastWithTheNewestStillStored_isTold() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        stored.put(200L, storedUnder(200, storedAt));
+        check(); // 200 is now the newest known
+        var state = subscribedOn.jetStreamManagement().getStreamInfo("CDC").getStreamState();
+        org.mockito.Mockito.doReturn(50L).when(state).getFirstSequence();
+        loseTheConsumer();
+
+        check();
+
+        assertThat(startedAt(jetStream)).containsExactly(50L);
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
     @DisplayName("a consumer replaced after a drop that was not caught up is told, once for that drop")
     void lostConsumer_afterADropNotCaughtUp_isToldOnce() throws Exception {
         List<String> told = told();
