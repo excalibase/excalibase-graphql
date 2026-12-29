@@ -30,22 +30,25 @@ final class ConnectionBoundCustomizer implements NettyServerCustomizer {
     private final Ports ports;
     private final Supplier<ProjectShareHandler> shareHandlers;
     private final AtomicInteger adminOpen;
+    private final QuietConnections adminQuiet;
     private final Channel connection;
 
     ConnectionBoundCustomizer(ConnectionGate gate, ConnectionBound bound, long firstRequestMillis,
                               Ports ports, Supplier<ProjectShareHandler> shareHandlers) {
-        this(gate, bound, firstRequestMillis, ports, shareHandlers, new AtomicInteger(), null);
+        this(gate, bound, firstRequestMillis, ports, shareHandlers, new AtomicInteger(), null, null);
     }
 
     private ConnectionBoundCustomizer(ConnectionGate gate, ConnectionBound bound, long firstRequestMillis,
                                       Ports ports, Supplier<ProjectShareHandler> shareHandlers,
-                                      AtomicInteger adminOpen, Channel connection) {
+                                      AtomicInteger adminOpen, QuietConnections adminQuiet, Channel connection) {
         this.gate = gate;
         this.bound = bound;
         this.firstRequestMillis = firstRequestMillis;
         this.ports = ports;
         this.shareHandlers = shareHandlers;
         this.adminOpen = adminOpen;
+        this.adminQuiet = adminQuiet != null ? adminQuiet
+                : new QuietConnections(() -> this.adminOpen.get() >= AdminConnectionCap.MAX_CONNECTIONS);
         this.connection = connection;
     }
 
@@ -54,7 +57,7 @@ final class ConnectionBoundCustomizer implements NettyServerCustomizer {
         if (role == ChannelRole.CONNECTION && channel.localAddress() instanceof InetSocketAddress local
                 && !ports.internal().contains(local.getPort())) {
             return new ConnectionBoundCustomizer(gate, bound, firstRequestMillis, ports, shareHandlers, adminOpen,
-                    channel);
+                    adminQuiet, channel);
         }
         return this;
     }
@@ -67,7 +70,7 @@ final class ConnectionBoundCustomizer implements NettyServerCustomizer {
         ChannelPipeline pipeline = connection.pipeline();
         boolean admin = ((InetSocketAddress) connection.localAddress()).getPort() == ports.admin();
         KeepAliveRotation rotation = new KeepAliveRotation(bound, firstRequestMillis,
-                admin ? new AtomicInteger() : gate.idleConnections());
+                admin ? new AtomicInteger() : gate.idleConnections(), admin ? adminQuiet : gate.quiet());
         if (pipeline.get(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC) != null) {
             pipeline.addAfter(ChannelPipelineCustomizer.HANDLER_HTTP_SERVER_CODEC, ROTATION, rotation);
         } else {
@@ -77,7 +80,7 @@ final class ConnectionBoundCustomizer implements NettyServerCustomizer {
             pipeline.addAfter(ROTATION, PROJECT_SHARE, shareHandlers.get());
         }
         pipeline.addFirst(ADMISSION, admin
-                ? new AdminConnectionCap(adminOpen, AdminConnectionCap.MAX_CONNECTIONS, rotation)
+                ? new AdminConnectionCap(adminOpen, AdminConnectionCap.MAX_CONNECTIONS, rotation, adminQuiet)
                 : new ConnectionAdmission(gate, rotation, bound.admissionWaitMillis()));
     }
 }

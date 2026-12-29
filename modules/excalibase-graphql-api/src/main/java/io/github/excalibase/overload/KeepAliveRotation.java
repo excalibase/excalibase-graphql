@@ -19,32 +19,41 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Sits behind the HTTP codec. A connection is closed after serving a fixed number of requests (the last
- * answer says {@code Connection: close}) so queued clients get a turn, and one that stays idle between
- * requests gives its slot back. A request body that stops arriving closes the connection after the same
+ * answer says {@code Connection: close}) so queued clients get a turn. One that is quiet between requests gives
+ * its slot back: after the idle time while there is room, after {@link #FULL_IDLE_MILLIS} at most while there is
+ * none ({@link QuietConnections}). A request body that stops arriving closes the connection after the same
  * wait as the first request (Tomcat's connection timeout), counted from the last piece received, and never while the
  * answer to an earlier request is still owed. A WebSocket, once upgraded, is neither rotated nor timed out.
  */
 final class KeepAliveRotation extends ChannelDuplexHandler {
 
+    /** How long a quiet connection keeps its place when others are waiting for one. */
+    static final long FULL_IDLE_MILLIS = 5_000;
+
     private final int maxRequests;
     private final long idleMillis;
     private final long firstRequestMillis;
     private final AtomicInteger idleConnections;
+    private final QuietConnections quiet;
+    private final Runnable giveUpPlace = this::giveUpPlace;
     private ChannelHandlerContext context;
     private ScheduledFuture<?> timeout;
     private ScheduledFuture<?> bodyTimeout;
     private boolean idle;
+    private boolean offered;
     private boolean upgraded;
     private boolean discarding;
     private boolean finalResponse;
     private int requests;
     private int responses;
 
-    KeepAliveRotation(ConnectionBound bound, long firstRequestMillis, AtomicInteger idleConnections) {
+    KeepAliveRotation(ConnectionBound bound, long firstRequestMillis, AtomicInteger idleConnections,
+                      QuietConnections quiet) {
         this.maxRequests = bound.maxKeepAliveRequests();
         this.idleMillis = bound.keepAliveTimeoutMillis();
         this.firstRequestMillis = firstRequestMillis;
         this.idleConnections = idleConnections;
+        this.quiet = quiet;
     }
 
     @Override
@@ -55,10 +64,10 @@ final class KeepAliveRotation extends ChannelDuplexHandler {
     /** Called once the connection holds a slot: the clock for the first request starts now. */
     void start() {
         if (context != null && context.executor().inEventLoop()) {
-            waitForRequest(firstRequestMillis);
+            waitForRequest(firstRequestMillis, this::closeConnection);
         } else if (context != null) {
             try {
-                context.executor().execute(() -> waitForRequest(firstRequestMillis));
+                context.executor().execute(() -> waitForRequest(firstRequestMillis, this::closeConnection));
             } catch (RejectedExecutionException _) {
                 // the loop is stopping and closes the connection with it
             }
@@ -160,18 +169,51 @@ final class KeepAliveRotation extends ChannelDuplexHandler {
             context.close();
         } else if (requests <= responses) {
             // a request already here and not yet answered is not an idle connection
-            waitForRequest(idleMillis);
+            waitBetweenRequests();
         }
     }
 
-    private void waitForRequest(long millis) {
+    private void waitBetweenRequests() {
+        long first = Math.min(idleMillis, FULL_IDLE_MILLIS);
+        waitForRequest(first, () -> quietFor(first));
+    }
+
+    /** Still quiet after the short time: the connection stays for the rest only while there is room. */
+    private void quietFor(long millis) {
+        offered = idleMillis > millis && quiet.keepIfRoom(giveUpPlace);
+        if (offered) {
+            timeout = context.executor().schedule(this::closeConnection, idleMillis - millis, TimeUnit.MILLISECONDS);
+        } else {
+            closeConnection();
+        }
+    }
+
+    private void waitForRequest(long millis, Runnable then) {
         stopWaiting();
         if (context.channel().isActive()) {
             idle = true;
             idleConnections.incrementAndGet();
-            timeout = context.executor().schedule(() -> context.close().addListener(ChannelFutureListener.CLOSE_ON_FAILURE),
-                    millis, TimeUnit.MILLISECONDS);
+            timeout = context.executor().schedule(then, millis, TimeUnit.MILLISECONDS);
         }
+    }
+
+    /** Called from any thread when a newcomer wants this connection's place. */
+    private void giveUpPlace() {
+        try {
+            context.executor().execute(() -> {
+                if (idle) {
+                    closeConnection();
+                } else {
+                    quiet.closeLongest();   // a request came in meanwhile: the next one gives its place
+                }
+            });
+        } catch (RejectedExecutionException _) {
+            // the loop is stopping and closes the connection with it
+        }
+    }
+
+    private void closeConnection() {
+        context.close().addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
     }
 
     private void stopWaiting() {
@@ -182,6 +224,10 @@ final class KeepAliveRotation extends ChannelDuplexHandler {
         if (idle) {
             idle = false;
             idleConnections.decrementAndGet();
+        }
+        if (offered) {
+            offered = false;
+            quiet.leave(giveUpPlace);   // only a connection on the list takes its lock, not every request
         }
     }
 

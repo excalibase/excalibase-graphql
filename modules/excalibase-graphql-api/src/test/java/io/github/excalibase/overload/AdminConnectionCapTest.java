@@ -13,8 +13,9 @@ class AdminConnectionCapTest {
 
     private static EmbeddedChannel connect(AtomicInteger open, int cap) {
         KeepAliveRotation rotation = new KeepAliveRotation(new ConnectionBound(1, 1, 1, 100, 5_000), 5_000,
-                new AtomicInteger());
-        return new EmbeddedChannel(new AdminConnectionCap(open, cap, rotation));
+                new AtomicInteger(),
+                new QuietConnections(() -> false));
+        return new EmbeddedChannel(new AdminConnectionCap(open, cap, rotation, new QuietConnections(() -> false)));
     }
 
     @Test
@@ -54,5 +55,22 @@ class AdminConnectionCapTest {
 
         assertThat(open.get()).isEqualTo(1);
         assertThat(kept.isOpen()).isTrue();
+    }
+
+    @Test
+    @DisplayName("a connection over the cap takes the place of a quiet one")
+    void quietOneGivesItsPlace() {
+        AtomicInteger open = new AtomicInteger();
+        QuietConnections quiet = new QuietConnections(() -> false);
+        EmbeddedChannel first = connect(open, 1);
+        quiet.keepIfRoom(first::close);
+        KeepAliveRotation rotation = new KeepAliveRotation(new ConnectionBound(1, 1, 1, 100, 5_000), 5_000,
+                new AtomicInteger(), quiet);
+
+        EmbeddedChannel second = new EmbeddedChannel(new AdminConnectionCap(open, 1, rotation, quiet));
+
+        assertThat(first.isOpen()).isFalse();
+        assertThat(second.isOpen()).isTrue();
+        assertThat(open.get()).isEqualTo(1);
     }
 }

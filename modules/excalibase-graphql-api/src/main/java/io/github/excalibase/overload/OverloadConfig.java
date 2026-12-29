@@ -34,7 +34,7 @@ public class OverloadConfig {
             @Value("${app.overload.max-connections-per-cpu:256}") int connectionsPerCpu,
             @Value("${app.overload.accept-count-per-cpu:256}") int backlogPerCpu,
             @Value("${app.overload.max-keep-alive-requests:20}") int maxKeepAliveRequests,
-            @Value("${app.overload.keep-alive-timeout-ms:5000}") int keepAliveTimeoutMillis,
+            @Value("${app.overload.keep-alive-timeout-ms:75000}") int keepAliveTimeoutMillis,
             @Value("${app.overload.admission-wait-ms:250}") int admissionWaitMillis,
             @Value("${app.overload.wait-queue-per-cpu:-1}") int waitQueuePerCpu) {
         int cpus = Runtime.getRuntime().availableProcessors();

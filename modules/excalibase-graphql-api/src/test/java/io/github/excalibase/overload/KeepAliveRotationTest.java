@@ -20,7 +20,8 @@ class KeepAliveRotationTest {
     @DisplayName("a connection with a request still unanswered is not closed as idle")
     void unansweredRequestIsNotIdle() {
         KeepAliveRotation rotation = new KeepAliveRotation(new ConnectionBound(1, 8, 8, 100, 5_000), 20_000,
-                new AtomicInteger());
+                new AtomicInteger(),
+                new QuietConnections(() -> false));
         EmbeddedChannel channel = new EmbeddedChannel(rotation);
         channel.freezeTime();
         for (int i = 0; i < 2; i++) {
@@ -43,7 +44,8 @@ class KeepAliveRotationTest {
     @DisplayName("a second body that stalls waits for the first answer, then has the read timeout to arrive")
     void stalledBodyBehindAnUnansweredRequest() {
         KeepAliveRotation rotation = new KeepAliveRotation(new ConnectionBound(1, 8, 8, 100, 5_000), 20_000,
-                new AtomicInteger());
+                new AtomicInteger(),
+                new QuietConnections(() -> false));
         EmbeddedChannel channel = new EmbeddedChannel(rotation);
         channel.freezeTime();
         channel.writeInbound(new DefaultHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, "/p/graphql"),
