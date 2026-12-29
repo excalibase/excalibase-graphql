@@ -54,6 +54,8 @@ for result in failure cancelled skipped ""; do
   SHARDS_RESULT=$result bash -eo pipefail -c "$gate" >/dev/null 2>&1
   check "the required check is red when the shards end as '$result'" 1 "$?"
 done
+# A skipped job counts as passing for a required check, and a cancelled run skips everything guarded by !cancelled().
+check "the required check also runs when the run is cancelled" '${{ always() }}' "$(job_field test if)"
 SHARDS_RESULT=success bash -eo pipefail -c "$gate" >/dev/null 2>&1
 check "the required check passes when every shard passed" 0 "$?"
 check "no step of a shard or of the check ignores a failure" "False False" "$(job_field test-shard continue) $(job_field test continue)"

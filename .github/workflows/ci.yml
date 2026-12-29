@@ -220,7 +220,8 @@ jobs:
     timeout-minutes: 20
     runs-on: ubuntu-24.04
     needs: [maven-warm, test-shard]
-    if: ${{ !cancelled() }}
+    # always(): a skipped job counts as passing, so a cancelled run has to end this check red, not skipped.
+    if: ${{ always() }}
     permissions:
       pull-requests: write
       statuses: write
