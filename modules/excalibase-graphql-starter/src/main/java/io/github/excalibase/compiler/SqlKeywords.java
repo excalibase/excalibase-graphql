@@ -85,6 +85,7 @@ public final class SqlKeywords {
     public static final String NOT = "NOT ";
     public static final String COUNT_ALL = "count(*)";
     public static final String CTID = "ctid";
+    public static final String P_LOCKED_ROWS = "locked_rows_";
     public static final String ASC = "ASC";
     public static final String DESC = "DESC";
     public static final String INNER_ALIAS = "__inner";
@@ -159,6 +160,34 @@ public final class SqlKeywords {
         return WHERE + CTID + IN + parens(
                 SELECT + CTID + FROM + table + " " + innerAlias + filterWhere + LIMIT + PARAM_PREFIX + limitParam
         );
+    }
+
+    /**
+     * The rows of a Collection write by their key, each locked: a row another request is changing is waited
+     * for and its condition read again, not left out. Materialized, so the pick runs once and holds its limit.
+     */
+    public static String lockedKeySubquery(List<String> keys, String table, String innerAlias, String filterWhere,
+                                           String limitParam, String lock) {
+        String columns = joinCols(keys.stream().map(key -> innerAlias + "." + key).toList());
+        return WHERE + parens(joinCols(keys)) + IN + parens("WITH __pick AS MATERIALIZED "
+                + parens(SELECT + columns + FROM + table + " " + innerAlias + filterWhere + LIMIT + PARAM_PREFIX
+                        + limitParam + lock)
+                + " SELECT * FROM __pick");
+    }
+
+    /** Locks the rows of a Collection write and answers where each is: its table (a partition) and ctid. */
+    public static String lockRowPlaces(String table, String innerAlias, String filterWhere, String limitParam,
+                                       String lock) {
+        return "SELECT coalesce(jsonb_agg(jsonb_build_array(p.t, p.c)), '[]')::text FROM "
+                + parens(SELECT + innerAlias + ".tableoid AS t, " + innerAlias + "." + CTID + " AS c" + FROM + table
+                        + " " + innerAlias + filterWhere + LIMIT + PARAM_PREFIX + limitParam + lock) + " p";
+    }
+
+    /** The rows {@link #lockRowPlaces} answered, bound to {@code rowsParam}; the ctid list lets Postgres go straight to them. */
+    public static String lockedPlaces(String rowsParam) {
+        String rows = " FROM jsonb_array_elements(CAST(" + PARAM_PREFIX + rowsParam + " AS jsonb)) e";
+        return WHERE + CTID + " = ANY(ARRAY(SELECT (e->>1)::tid" + rows + "))" + AND
+                + "(tableoid, " + CTID + ")" + IN + parens("SELECT (e->>0)::oid, (e->>1)::tid" + rows);
     }
 
     /** Build condition: "alias.col = other.col" */

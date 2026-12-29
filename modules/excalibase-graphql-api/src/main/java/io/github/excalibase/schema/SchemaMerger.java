@@ -73,6 +73,9 @@ final class SchemaMerger {
         if (source.isView(table)) {
             target.addView(key);
         }
+        if (!source.locksBeforeDelete(table)) {
+            target.deleteWithoutLock(key);
+        }
     }
 
     private void mergeComputedFields(SchemaInfo target, SchemaInfo source, String table, String key) {

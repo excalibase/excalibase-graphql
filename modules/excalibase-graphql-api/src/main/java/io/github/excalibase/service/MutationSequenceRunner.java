@@ -8,12 +8,14 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.github.excalibase.compiler.AnswerSum;
 import io.github.excalibase.compiler.MutationSequence;
+import io.github.excalibase.errors.ResultTooLarge;
 import io.github.excalibase.utils.SqlUtils;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -23,6 +25,8 @@ import java.util.Map;
  * into the statements that hang off them. Answers the operation's {@code data} object as JSON.
  */
 final class MutationSequenceRunner {
+
+    private static final String QUERY_CANCELED = "57014";
 
     /** Rows pass through as JSON; numbers keep every digit. */
     private static final ObjectMapper ROWS = JsonMapper.builder()
@@ -36,7 +40,13 @@ final class MutationSequenceRunner {
     /** The written rows a nested insert keeps in memory until its answer is built, which its answer may not show. */
     private final AnswerSum kept;
 
-    MutationSequenceRunner(Connection connection, Map<String, Object> params, long maxAnswerBytes) {
+    /** How long all the statements may take together: several writes get the time one statement would. */
+    private final Duration limit;
+    private long deadline;
+    private boolean bounded;
+
+    MutationSequenceRunner(Connection connection, Map<String, Object> params, long maxAnswerBytes, Duration limit) {
+        this.limit = limit;
         this.sum = new AnswerSum(maxAnswerBytes);
         this.kept = new AnswerSum(maxAnswerBytes);
         this.connection = connection;
@@ -44,17 +54,27 @@ final class MutationSequenceRunner {
     }
 
     String run(MutationSequence sequence) throws SQLException, JsonProcessingException {
+        // A nested insert alone keeps the bound it had: each of its statements under the connection's own.
+        bounded = sequence.steps().size() > 1
+                || !(sequence.steps().getFirst() instanceof MutationSequence.NestedInsert);
+        deadline = System.nanoTime() + limit.toNanos();
         StringBuilder data = new StringBuilder("{");
         for (MutationSequence.Step step : sequence.steps()) {
             String value = switch (step) {
                 case MutationSequence.Statement statement -> value(statement.sql());
                 case MutationSequence.NestedInsert nested -> nestedInsert(nested);
+                case MutationSequence.LockedWrite locked -> lockedWrite(locked);
             };
             sum.add(value);
             data.append(data.length() > 1 ? "," : "").append(ROWS.writeValueAsString(step.responseKey()))
                     .append(':').append(value);
         }
         return data.append('}').toString();
+    }
+
+    private String lockedWrite(MutationSequence.LockedWrite write) throws SQLException {
+        params.put(write.rowsParam(), value(write.lockSql()));
+        return value(write.sql());
     }
 
     private String nestedInsert(MutationSequence.NestedInsert nested) throws SQLException, JsonProcessingException {
@@ -121,8 +141,18 @@ final class MutationSequenceRunner {
     private String value(String sql) throws SQLException {
         return query(sql, result -> {
             String json = result.next() ? result.getString(1) : null;
+            ResultTooLarge.refuseIfCut(result.getStatement().getWarnings(), json == null);
             return json == null ? "null" : json;
         });
+    }
+
+    /** Whole seconds, rounded up; none left is the refusal the database gives a statement over its time. */
+    private int secondsLeft() throws SQLException {
+        long left = deadline - System.nanoTime();
+        if (left <= 0) {
+            throw new SQLException("canceling statement due to statement timeout", QUERY_CANCELED);
+        }
+        return (int) Math.ceilDiv(left, 1_000_000_000L);
     }
 
     @FunctionalInterface
@@ -135,6 +165,9 @@ final class MutationSequenceRunner {
         try (PreparedStatement statement = connection.prepareStatement(resolved.sql())) {
             for (int i = 0; i < resolved.values().size(); i++) {
                 SqlUtils.bind(statement, i + 1, resolved.values().get(i));
+            }
+            if (bounded) {
+                statement.setQueryTimeout(secondsLeft());
             }
             try (ResultSet result = statement.executeQuery()) {
                 return reader.read(result);

@@ -79,7 +79,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
             SELECT concat_ws('|',
               (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', n.oid, n.nspname))::bigint), 0)
                  FROM pg_namespace n WHERE n.oid IN (SELECT oid FROM ns)),
-              (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', c.oid, c.relname, c.relkind, c.relnamespace, c.relacl))::bigint), 0)
+              (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', c.oid, c.relname, c.relkind, c.relnamespace, c.relacl, c.relrowsecurity))::bigint), 0)
                  FROM pg_class c WHERE c.relnamespace IN (SELECT oid FROM ns)),
               (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', a.attrelid, a.attname, a.attnum, a.atttypid,
                         a.atttypmod, a.attnotnull, a.attisdropped, a.attacl))::bigint), 0)
@@ -294,6 +294,18 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
         postProcessForeignKeys(fkColumns, fkTables, perSchema);
         removeExcludedViews(perSchema);
+        perSchema.forEach((schema, info) -> loadUnlockedDeletes(jdbc, schema, info));
+    }
+
+    /** A row lock needs the UPDATE right, and row security hides from it every row no update policy allows. */
+    private static void loadUnlockedDeletes(JdbcTemplate jdbc, String schema, SchemaInfo info) {
+        jdbc.query(PlatformSql.SELECT + """
+            c.relname AS table_name
+            FROM pg_class c
+            JOIN pg_namespace n ON c.relnamespace = n.oid
+            WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'f')
+              AND (NOT has_any_column_privilege(c.oid, 'UPDATE') OR row_security_active(c.oid))""",
+                (RowCallbackHandler) rs -> info.deleteWithoutLock(rs.getString(COL_TABLE_NAME)), schema);
     }
 
     /**
@@ -547,6 +559,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
             ORDER BY tc.table_name, kcu.ordinal_position
             """, (RowCallbackHandler) rs -> info.addPrimaryKey(rs.getString(COL_TABLE_NAME), rs.getString(COL_COLUMN_NAME)), schema);
+        loadUnlockedDeletes(jdbc, schema, info);
     }
 
     @Override

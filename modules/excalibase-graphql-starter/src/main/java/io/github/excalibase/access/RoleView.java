@@ -46,6 +46,9 @@ final class RoleView {
         if (reflected.isView(table)) {
             view.addView(table);
         }
+        if (!reflected.locksBeforeDelete(table)) {
+            view.deleteWithoutLock(table);
+        }
         if (rules.insertOnly()) {
             view.addWriteOnlyTable(table);
         }

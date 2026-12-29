@@ -12,6 +12,7 @@ import io.github.excalibase.compiler.BoundedAnswers;
 import io.github.excalibase.config.datasource.AnswerLimits;
 import io.github.excalibase.config.datasource.CutResultAwareJdbcTemplate;
 import io.github.excalibase.config.datasource.DataSourceConfig;
+import io.github.excalibase.config.datasource.TenantDataSourceFactory;
 import io.github.excalibase.spi.MutationExecutor;
 import io.github.excalibase.utils.SqlUtils;
 import io.github.excalibase.http.Reply;
@@ -75,54 +76,54 @@ public class QueryExecutionService {
     public HttpResponse<Object> executeInContext(SqlCompiler.CompiledQuery compiled,
                                                    MapSqlParameterSource params,
                                                    MutationExecutor mutationExecutor) throws SQLException, JsonProcessingException {
-        return executeInContext(compiled, params, mutationExecutor, new WriteRetry.Run());
-    }
-
-    private HttpResponse<Object> executeInContext(SqlCompiler.CompiledQuery compiled, MapSqlParameterSource params,
-                                                    MutationExecutor mutationExecutor, WriteRetry.Run run)
-            throws SQLException, JsonProcessingException {
-        try {
-            return executeOnce(compiled, params, mutationExecutor);
-        } catch (SQLException | JsonProcessingException | RuntimeException e) {
-            if (!run.retry(e)) throw e;
-        }
-        return executeInContext(compiled, params, mutationExecutor, run);
-    }
-
-    /** One transaction; a database that lost a lock to a concurrent request rolled it back, so it can run again. */
-    private HttpResponse<Object> executeOnce(SqlCompiler.CompiledQuery compiled, MapSqlParameterSource params,
-                                             MutationExecutor mutationExecutor)
-            throws SQLException, JsonProcessingException {
-        try (Connection conn = dataSource.getConnection()) {
-            boolean autoCommit = conn.getAutoCommit();
-            boolean committed = false;
-            try {
-                conn.setAutoCommit(false);
-                HttpResponse<Object> result = dispatchInsideTx(conn, compiled, params, mutationExecutor);
-                commit(conn);
-                committed = true;
-                return result;
-            } finally {
-                endTransaction(conn, committed, autoCommit);
-            }
-        }
+        return retrying(new WriteRetry.Run(),
+                () -> inTransaction(conn -> dispatchInsideTx(conn, compiled, params, mutationExecutor)));
     }
 
     /**
-     * Runs a mutation of ordered statements (a nested insert) in one connection and transaction, whatever
-     * the request's path: a failure anywhere rolls back every statement.
+     * Runs a mutation of ordered statements (several writes, a nested insert) in one connection and
+     * transaction, whatever the request's path: a failure anywhere rolls back every statement.
      */
     public HttpResponse<Object> executeSequence(SqlCompiler.CompiledQuery compiled)
             throws SQLException, JsonProcessingException {
+        return retrying(new WriteRetry.Run(), () -> inTransaction(conn -> wrapResult(
+                new MutationSequenceRunner(conn, compiled.params(), maxAnswerBytes,
+                        TenantDataSourceFactory.statementLimit()).run(compiled.sequence()))));
+    }
+
+    /** One try of a request's whole transaction. */
+    @FunctionalInterface
+    private interface Attempt {
+        HttpResponse<Object> run() throws SQLException, JsonProcessingException;
+    }
+
+    /** The statements of one transaction, on the connection they share. */
+    @FunctionalInterface
+    private interface Work {
+        HttpResponse<Object> on(Connection conn) throws SQLException, JsonProcessingException;
+    }
+
+    /** A database that lost a lock to a concurrent request rolled the transaction back, so it can run again. */
+    private static HttpResponse<Object> retrying(WriteRetry.Run run, Attempt attempt)
+            throws SQLException, JsonProcessingException {
+        try {
+            return attempt.run();
+        } catch (SQLException | JsonProcessingException | RuntimeException e) {
+            if (!run.retry(e)) throw e;
+        }
+        return retrying(run, attempt);
+    }
+
+    private HttpResponse<Object> inTransaction(Work work) throws SQLException, JsonProcessingException {
         try (Connection conn = dataSource.getConnection()) {
             boolean autoCommit = conn.getAutoCommit();
             boolean committed = false;
             try {
                 conn.setAutoCommit(false);
-                String json = new MutationSequenceRunner(conn, compiled.params(), maxAnswerBytes).run(compiled.sequence());
+                HttpResponse<Object> result = work.on(conn);
                 commit(conn);
                 committed = true;
-                return wrapResult(json);
+                return result;
             } finally {
                 endTransaction(conn, committed, autoCommit);
             }

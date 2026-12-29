@@ -73,7 +73,7 @@ database privileges of the engine's connection, or of the function's owner when 
 Write the function with that in mind: filter by the session argument when the body must only touch
 the caller's rows.
 
-A `VOLATILE` function runs inside the request's single statement (and transaction). Rows it writes
+A `VOLATILE` function runs inside its field's statement, in the request's transaction. Rows it writes
 are returned only if they pass the select filter; a filter that reaches another table (`_exists`, a
 relationship) sees the database as it was when the statement started, so it does not see rows the
 function itself wrote.

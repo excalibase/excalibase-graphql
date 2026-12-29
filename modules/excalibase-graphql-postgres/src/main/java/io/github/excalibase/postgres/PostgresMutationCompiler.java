@@ -46,11 +46,9 @@ public class PostgresMutationCompiler implements MutationCompiler {
     public SqlCompiler.CompiledQuery compileMutation(Field field, String fieldName,
                                                      Map<String, Object> params, Map<String, Object> variables,
                                                      MutationBuilder shared) {
-        Optional<MutationSequence> nested = nestedInsert(field, fieldName, params, variables, shared);
-        if (nested.isPresent()) return SqlCompiler.CompiledQuery.sequenced(nested.get(), params);
-        String sql = routeMutation(field, fieldName, params, variables, shared);
-        if (sql == null) return null;
-        return new SqlCompiler.CompiledQuery(shared.dialect().wrapMutationResult(sql, fieldName), params);
+        SqlCompiler.CompiledQuery fragment = compileMutationFragment(field, fieldName, params, variables, shared);
+        if (fragment == null || fragment.isSequenced()) return fragment;
+        return new SqlCompiler.CompiledQuery(shared.dialect().wrapMutationResult(fragment.sql(), fieldName), params);
     }
 
     @Override
@@ -59,7 +57,13 @@ public class PostgresMutationCompiler implements MutationCompiler {
                                                              MutationBuilder shared) {
         Optional<MutationSequence> nested = nestedInsert(field, fieldName, params, variables, shared);
         if (nested.isPresent()) return SqlCompiler.CompiledQuery.sequenced(nested.get(), params);
-        String sql = routeMutation(field, fieldName, params, variables, shared);
+        Optional<MutationSequence.Step> collection = new PostgresCollectionWrites(shared, params, variables)
+                .compile(field, fieldName);
+        if (collection.isPresent() && collection.get() instanceof MutationSequence.LockedWrite locked) {
+            return SqlCompiler.CompiledQuery.sequenced(new MutationSequence(List.of(locked)), params);
+        }
+        String sql = collection.map(step -> ((MutationSequence.Statement) step).sql())
+                .orElseGet(() -> routeMutation(field, fieldName, params, variables, shared));
         if (sql == null) return null;
         // Return raw CTE SQL without wrapping — SqlCompiler combines multiple fragments
         return new SqlCompiler.CompiledQuery(sql, params);
@@ -103,15 +107,8 @@ public class PostgresMutationCompiler implements MutationCompiler {
     private String routeMutation(Field field, String fieldName,
                                  Map<String, Object> params, Map<String, Object> variables,
                                  MutationBuilder shared) {
-        // Collection-suffix routes must be checked before plain-prefix routes
-        // because e.g. updateFooCollection also starts with UPDATE_PREFIX.
-        String sql = tryRoute(UPDATE_PREFIX, COLLECTION_SUFFIX, fieldName,
-                (f, t) -> compileUpdateCollection(f, t, params, variables, shared), field, shared);
-        if (sql != null) return sql;
-        sql = tryRoute(DELETE_FROM_PREFIX, COLLECTION_SUFFIX, fieldName,
-                (f, t) -> compileDeleteFromCollection(f, t, params, variables, shared), field, shared);
-        if (sql != null) return sql;
-        sql = tryRoute(CREATE_MANY_PREFIX, "", fieldName,
+        // The Collection writes are taken before this: updateFooCollection also starts with UPDATE_PREFIX.
+        String sql = tryRoute(CREATE_MANY_PREFIX, "", fieldName,
                 (f, t) -> compileBulkInsert(f, t, params, variables, shared), field, shared);
         if (sql != null) return sql;
         sql = tryRoute(CREATE_PREFIX, "", fieldName,
@@ -223,49 +220,6 @@ public class PostgresMutationCompiler implements MutationCompiler {
                 whereSql.toString(), objectSql);
     }
 
-    String compileUpdateCollection(Field field, String tableName, Map<String, Object> params,
-                                   Map<String, Object> variables, MutationBuilder shared) {
-        Argument setArg = shared.findArg(field, ARG_SET);
-        if (setArg == null) return null;
-
-        Map<String, Object> setFields = shared.extractObjectFields(setArg.getValue(), variables);
-        MutationBuilder.UpdateParts update = shared.updateParts(field, tableName, setFields, P_UC_SET, params, true);
-        String alias = update.alias();
-        String objectSql = update.objectSql();
-        List<String> setClauses = update.setClauses();
-
-        int atMost = parseAtMost(field, variables, shared);
-
-        String filterWhere = buildCollectionFilter(field, shared, params, tableName, RlsOp.UPDATE);
-        String atMostParam = namedParam(P_UC_AT_MOST, params.size());
-        params.put(atMostParam, atMost);
-
-        String sql = shared.dialect().cteUpdate(alias, shared.qualifiedTable(tableName),
-                joinCols(setClauses),
-                ctidSubquery(shared.qualifiedTable(tableName),
-                        shared.dialect().quoteIdentifier(INNER_ALIAS), filterWhere, atMostParam),
-                objectSql);
-        return guardedResult(sql, alias, tableName,
-                List.of(new WrittenRows(alias, tableName, List.of(RlsOp.UPDATE))), params, shared);
-    }
-
-    String compileDeleteFromCollection(Field field, String tableName, Map<String, Object> params,
-                                       Map<String, Object> variables, MutationBuilder shared) {
-        String alias = shared.dialect().randAlias();
-        String objectSql = shared.queryBuilder().buildObject(field.getSelectionSet(), tableName, alias, params);
-
-        int atMost = parseAtMost(field, variables, shared);
-
-        String filterWhere = buildCollectionFilter(field, shared, params, tableName, RlsOp.DELETE);
-        String atMostParam = namedParam(P_DC_AT_MOST, params.size());
-        params.put(atMostParam, atMost);
-
-        return shared.dialect().cteDelete(alias, shared.qualifiedTable(tableName),
-                ctidSubquery(shared.qualifiedTable(tableName),
-                        shared.dialect().quoteIdentifier(INNER_ALIAS), filterWhere, atMostParam),
-                objectSql);
-    }
-
     // === Private helpers ===
 
     /**
@@ -283,7 +237,7 @@ public class PostgresMutationCompiler implements MutationCompiler {
      * check the statement raises, so the whole mutation rolls back. A caller who may not read the
      * table gets the count of every written row, never a row.
      */
-    private String guardedResult(String sql, String outputAlias, String tableName, List<WrittenRows> written,
+    static String guardedResult(String sql, String outputAlias, String tableName, List<WrittenRows> written,
                                  Map<String, Object> params, MutationBuilder shared) {
         int split = sql.lastIndexOf(") SELECT ");
         if (split == -1) return sql;
@@ -374,32 +328,5 @@ public class PostgresMutationCompiler implements MutationCompiler {
                     shared.getEnumCastForMutation(tableName, column)));
         });
         return assignments.toString();
-    }
-
-    private int parseAtMost(Field field, Map<String, Object> variables, MutationBuilder shared) {
-        Argument atMostArg = shared.findArg(field, ARG_AT_MOST);
-        if (atMostArg != null) {
-            Integer atMost = IntArguments.read(ARG_AT_MOST,
-                    MutationBuilder.extractValue(atMostArg.getValue(), variables));
-            if (atMost != null) return atMost;
-        }
-        return 1;
-    }
-
-    private String buildCollectionFilter(Field field, MutationBuilder shared,
-                                         Map<String, Object> params, String tableName, RlsOp op) {
-        String innerAlias = shared.dialect().quoteIdentifier(INNER_ALIAS);
-        List<String> conditions = new ArrayList<>();
-        Argument filterArg = shared.findArg(field, ARG_FILTER);
-        ObjectValue filter = filterArg == null ? null : shared.filterBuilder().whereObject(filterArg, op);
-        if (filter != null) {
-            shared.filterBuilder().buildFilterConditions(filter, innerAlias, params, conditions, tableName);
-        }
-        // The permission filter applies to bulk-by-filter mutations too, on the inner alias.
-        shared.filterBuilder().appendRlsConditions(conditions, tableName, innerAlias, params, op);
-        if (!conditions.isEmpty()) {
-            return WHERE + String.join(AND, conditions);
-        }
-        return "";
     }
 }

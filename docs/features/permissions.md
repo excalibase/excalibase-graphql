@@ -353,7 +353,7 @@ it is `SECURITY DEFINER`). The engine never claims a function runs "as the calle
   (GraphQL `where`, `orderBy`, `limit`, `offset`; REST filters, `select=`, `order=`, `limit`,
   `offset`) and exposes its relationships. A single-row function answers one object, or `null` when
   it returns no row, a NULL row, or a row the role may not select.
-- A `VOLATILE` function runs in the request's one statement and transaction; its writes stand even
+- A `VOLATILE` function runs in its field's statement, in the request's transaction; its writes stand even
   when the rows it returns are filtered out. A filter that reaches another table sees the database
   as of the start of the statement, not the function's own writes.
 - REST answers `{"data": [...]}` (set-returning) or `{"data": {...}|null}` (single row); counting

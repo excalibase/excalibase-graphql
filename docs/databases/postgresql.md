@@ -24,4 +24,4 @@ arrayhasany arrayhasall arraylength startswith endswith vector`.
 All of: aggregates, upsert (`onConflict`), nested inserts, `distinctOn`, vector search, tracked functions,
 subscriptions, arrays and composite types. See the [matrix](../database-compatibility.md#features).
 
-Writes run as one statement with `RETURNING`.
+A write runs as one statement with `RETURNING`; see [several writes in one mutation](../graphql/index.md#several-writes-in-one-mutation).

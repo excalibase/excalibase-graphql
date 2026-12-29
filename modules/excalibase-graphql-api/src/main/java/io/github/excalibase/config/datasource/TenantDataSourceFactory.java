@@ -29,6 +29,11 @@ public final class TenantDataSourceFactory implements Function<VaultCredentials,
 
   public static final Duration DEFAULT_READ_TIMEOUT = ConnectionBounds.DEFAULT_READ_TIMEOUT;
 
+  /** How long the database may spend on one statement of a pool with the default read timeout. */
+  public static Duration statementLimit() {
+    return Duration.ofMillis(ConnectionBounds.statementTimeoutMillis(DEFAULT_READ_TIMEOUT));
+  }
+
   private final TenantDbSslMode sslMode;
   private final int poolSize;
   private final Path root;
