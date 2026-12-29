@@ -5,6 +5,9 @@ import io.nats.client.Dispatcher;
 import io.nats.client.JetStreamSubscription;
 import io.nats.client.Message;
 import io.nats.client.Connection;
+import io.nats.client.ConnectionListener;
+import io.nats.client.JetStreamManagement;
+import io.nats.client.impl.NatsJetStreamMetaData;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -18,6 +21,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.time.ZonedDateTime;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -432,5 +436,434 @@ class NatsCDCServiceTest {
         handle(gapMessage("cdc._cdc._gap"));
 
         assertThat(told).isEmpty();
+    }
+
+    private Message positioned(long streamSequence, long consumerSequence) throws Exception {
+        Message msg = mock(Message.class);
+        NatsJetStreamMetaData position = mock(NatsJetStreamMetaData.class);
+        when(msg.isJetStream()).thenReturn(true);
+        when(msg.metaData()).thenReturn(position);
+        when(position.streamSequence()).thenReturn(streamSequence);
+        when(position.consumerSequence()).thenReturn(consumerSequence);
+        org.mockito.Mockito.lenient().when(position.timestamp()).thenReturn(storedAt);
+        when(msg.getData()).thenReturn(objectMapper.writeValueAsBytes(
+                new CDCEvent("INSERT", "public", "customers", "{}", 1L)));
+        return msg;
+    }
+
+    /** When the server says the next {@link #positioned} change was stored. */
+    private ZonedDateTime storedAt = ZonedDateTime.parse("2026-12-29T08:00:00Z");
+
+    /** A connection whose stream keeps nothing older than {@code firstSequence}. */
+    private List<String> toldWithStreamStartingAt(long firstSequence) throws Exception {
+        Connection connection = mock(Connection.class);
+        JetStreamManagement management = mock(JetStreamManagement.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        org.mockito.Mockito.lenient().when(connection.jetStreamManagement()).thenReturn(management);
+        org.mockito.Mockito.lenient().when(management.getStreamInfo("CDC").getStreamState().getFirstSequence())
+                .thenReturn(firstSequence);
+        return toldOn(connection);
+    }
+
+    private List<String> toldOn(Connection connection) {
+        Fields.set(service, "natsConnection", connection);
+        Fields.set(service, "streamName", "CDC");
+        List<String> told = new ArrayList<>();
+        service.setChangesMissedCallback(project -> told.add(String.valueOf(project)));
+        return told;
+    }
+
+    /** The regular check. */
+    private void check() {
+        service.ensureSubscribed();
+    }
+
+    @Test
+    @DisplayName("positions that follow one another report nothing")
+    void positions_inOrder_reportNothing() throws Exception {
+        List<String> told = toldWithStreamStartingAt(1);
+
+        handle(positioned(1, 1));
+        handle(positioned(2, 2));
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a jump past what the stream still holds is reported once, however many jumps there were")
+    void positions_droppedByTheStream_reportOnce() throws Exception {
+        List<String> told = toldWithStreamStartingAt(40);
+
+        handle(positioned(50, 1));
+        handle(positioned(90, 2));
+        check();
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("messages removed from the middle of the stream are not missed changes")
+    void positions_holeInAWholeStream_reportsNothing() throws Exception {
+        List<String> told = toldWithStreamStartingAt(1);
+
+        handle(positioned(7, 1));
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a delivery lost on its way is reported")
+    void positions_lostDelivery_reported() throws Exception {
+        List<String> told = toldWithStreamStartingAt(1);
+
+        handle(positioned(1, 1));
+        handle(positioned(3, 3));
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a message delivered again is not a jump")
+    void positions_redelivery_reportsNothing() throws Exception {
+        List<String> told = toldWithStreamStartingAt(1);
+
+        handle(positioned(1, 1));
+        handle(positioned(2, 2));
+        handle(positioned(1, 3));
+        handle(positioned(3, 4));
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a stream that does not answer about a jump counts as changes missed")
+    void positions_streamUnreachable_reported() throws Exception {
+        Connection connection = mock(Connection.class);
+        when(connection.jetStreamManagement()).thenThrow(new java.io.IOException("no answer"));
+        List<String> told = toldOn(connection);
+
+        handle(positioned(9, 1));
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    private Connection subscribedOn;
+
+    /** A stream that stored up to {@code last}, and a consumer the server still knows. */
+    private JetStreamManagement subscribedToAStreamThatHolds(long last) throws Exception {
+        Connection connection = mock(Connection.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        JetStreamManagement management = mock(JetStreamManagement.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        org.mockito.Mockito.lenient().when(connection.getStatus()).thenReturn(Connection.Status.CONNECTED);
+        org.mockito.Mockito.lenient().when(connection.jetStreamManagement()).thenReturn(management);
+        var stream = management.getStreamInfo("CDC");
+        org.mockito.Mockito.lenient().when(stream.getStreamState().getLastSequence()).thenReturn(last);
+        org.mockito.Mockito.lenient().when(stream.getStreamState().getFirstSequence()).thenReturn(1L);
+        org.mockito.Mockito.lenient().when(stream.getConfiguration().getReplicas()).thenReturn(1);
+        subscribedOn = connection;
+        Fields.set(service, "natsConnection", connection);
+        Fields.set(service, "dispatcher", mock(Dispatcher.class));
+        Fields.set(service, "streamName", "CDC");
+        Fields.set(service, "subjectPrefix", "cdc");
+        Fields.set(service, "subscription", mock(JetStreamSubscription.class, org.mockito.Mockito.RETURNS_DEEP_STUBS));
+        return management;
+    }
+
+    private List<String> told() {
+        List<String> told = new ArrayList<>();
+        service.setChangesMissedCallback(project -> told.add(String.valueOf(project)));
+        return told;
+    }
+
+    @Test
+    @DisplayName("a consumer that delivers nothing although the stream holds more is replaced and reported once")
+    void silentConsumer_isReplacedAndReported() throws Exception {
+        subscribedToAStreamThatHolds(5);
+        List<String> told = told();
+
+        check();
+        assertThat(told).as("one check may just be early").isEmpty();
+        check();
+        check();
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a stream that came back with less than was received is subscribed anew and reported once")
+    void storeThatWentBack_isReplacedAndReported() throws Exception {
+        subscribedToAStreamThatHolds(5);
+        List<String> told = told();
+        handle(positioned(9, 1));
+
+        check();
+        check();
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a new consumer starts right after the last change the stream holds")
+    void newConsumer_startsAtAnExactPosition() throws Exception {
+        subscribedToAStreamThatHolds(5);
+        io.nats.client.JetStream jetStream = mock(io.nats.client.JetStream.class);
+        org.mockito.Mockito.doReturn(jetStream).when(subscribedOn).jetStream();
+        Fields.set(service, "subscription", null);
+
+        check();
+
+        var options = org.mockito.ArgumentCaptor.forClass(io.nats.client.PushSubscribeOptions.class);
+        org.mockito.Mockito.verify(jetStream).subscribe(org.mockito.ArgumentMatchers.eq("cdc.>"),
+                org.mockito.ArgumentMatchers.any(Dispatcher.class), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(false), options.capture());
+        var consumer = options.getValue().getConsumerConfiguration();
+        assertThat(consumer.getDeliverPolicy()).isEqualTo(io.nats.client.api.DeliverPolicy.ByStartSequence);
+        assertThat(consumer.getStartSequence()).isEqualTo(6);
+    }
+
+    @Test
+    @DisplayName("a check without an answer does not count as one that saw nothing come")
+    void silenceAcrossAnOutage_startsAnew() throws Exception {
+        JetStreamManagement management = subscribedToAStreamThatHolds(5);
+        var stream = management.getStreamInfo("CDC");
+        List<String> told = told();
+
+        check();
+        org.mockito.Mockito.doThrow(new java.io.IOException("no answer")).when(management).getStreamInfo("CDC");
+        check();
+        org.mockito.Mockito.doReturn(stream).when(management).getStreamInfo("CDC");
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a consumer that is behind but moves is left alone")
+    void slowConsumer_isLeftAlone() throws Exception {
+        subscribedToAStreamThatHolds(5);
+        List<String> told = told();
+
+        for (int i = 1; i <= 5; i++) {
+            check();
+            handle(positioned(i, i));
+        }
+        check();
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a stream that cannot be asked is not taken for a silent consumer")
+    void unansweredStream_isNotASilentConsumer() throws Exception {
+        JetStreamManagement management = subscribedToAStreamThatHolds(5);
+        org.mockito.Mockito.doThrow(new java.io.IOException("no answer")).when(management).getStreamInfo("CDC");
+        List<String> told = told();
+
+        check();
+        check();
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    /** What the stream holds under a number after a drop; a number not in here gets no answer. */
+    private final java.util.Map<Long, Message> stored = new java.util.HashMap<>();
+
+    /** A subscribed service whose lookups are answered from {@link #stored}. */
+    private io.nats.client.JetStream lookedUpStream() throws Exception {
+        subscribedToAStreamThatHolds(200);
+        io.nats.client.JetStream jetStream = mock(io.nats.client.JetStream.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        org.mockito.Mockito.doReturn(jetStream).when(subscribedOn).jetStream();
+        org.mockito.Mockito.lenient().doAnswer(asked -> {
+            io.nats.client.PushSubscribeOptions options = asked.getArgument(1);
+            JetStreamSubscription lookup = mock(JetStreamSubscription.class);
+            org.mockito.Mockito.doReturn(stored.get(options.getConsumerConfiguration().getStartSequence()))
+                    .when(lookup).nextMessage(any(Duration.class));
+            return lookup;
+        }).when(jetStream).subscribe(eq("cdc.>"), any(io.nats.client.PushSubscribeOptions.class));
+        return jetStream;
+    }
+
+    private void drop() {
+        service.onConnectionEvent(ConnectionListener.Events.DISCONNECTED);
+    }
+
+    /** Received up to 9 before the connection dropped; under that number the stream then holds {@code found}. */
+    private io.nats.client.JetStream reconnectedToAStreamWith(Message found) throws Exception {
+        io.nats.client.JetStream jetStream = lookedUpStream();
+        stored.put(9L, found);
+        handle(positioned(9, 1));
+        drop();
+        return jetStream;
+    }
+
+    private Message storedUnder(long sequence, ZonedDateTime at) {
+        Message msg = mock(Message.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        org.mockito.Mockito.lenient().when(msg.metaData().streamSequence()).thenReturn(sequence);
+        org.mockito.Mockito.lenient().when(msg.metaData().timestamp()).thenReturn(at);
+        return msg;
+    }
+
+    private void verifyLookups(io.nats.client.JetStream jetStream, int count) throws Exception {
+        verify(jetStream, times(count)).subscribe(eq("cdc.>"), any(io.nats.client.PushSubscribeOptions.class));
+    }
+
+    @Test
+    @DisplayName("an older store that filled up again past what was received is told at the first check")
+    void olderStoreFilledUpAgain_isReported() throws Exception {
+        List<String> told = told();
+        reconnectedToAStreamWith(storedUnder(9, storedAt.plusSeconds(7)));
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("the same store after a reconnect is looked at once and nothing is told")
+    void sameStoreAfterReconnect_reportsNothing() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = reconnectedToAStreamWith(storedUnder(9, storedAt));
+
+        check();
+        handle(positioned(10, 2));
+        check();
+
+        assertThat(told).isEmpty();
+        verifyLookups(jetStream, 1);
+    }
+
+    @Test
+    @DisplayName("a change that is no longer stored cannot be compared and nothing is told")
+    void changeGoneAfterReconnect_reportsNothing() throws Exception {
+        List<String> told = told();
+        reconnectedToAStreamWith(storedUnder(12, storedAt.plusSeconds(7)));
+
+        check();
+
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a lookup without an answer is made again at the next check")
+    void lookupWithoutAnswer_isMadeAgain() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = reconnectedToAStreamWith(null);
+
+        check();
+        assertThat(told).isEmpty();
+        handle(positioned(10, 2));
+        stored.put(9L, storedUnder(9, storedAt.plusSeconds(7)));
+        check();
+
+        assertThat(told).containsExactly("null");
+        verifyLookups(jetStream, 2);
+    }
+
+    @ParameterizedTest(name = "another change under {0}")
+    @org.junit.jupiter.params.provider.ValueSource(longs = {9, 20})
+    @DisplayName("after two drops before a check the change of each is looked up")
+    void twoDrops_areBothLookedUp(long another) throws Exception {
+        List<String> told = told();
+        lookedUpStream();
+        for (long last : new long[]{9, 20}) {
+            handle(positioned(last, last == 9 ? 1 : 2));
+            stored.put(last, storedUnder(last, last == another ? storedAt.plusSeconds(7) : storedAt));
+            drop();
+        }
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("many drops without a change in between are not looked up one by one")
+    void manyDrops_areFewLookups() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = reconnectedToAStreamWith(storedUnder(9, storedAt));
+        for (int i = 0; i < 1000; i++) {
+            drop();
+        }
+
+        check();
+
+        assertThat(told).isEmpty();
+        verifyLookups(jetStream, 2);
+    }
+
+    @ParameterizedTest(name = "the stream held {0} changes")
+    @org.junit.jupiter.params.provider.ValueSource(longs = {0, 200})
+    @DisplayName("an older store right after subscribing is told although nothing was received yet")
+    void dropBeforeTheFirstChange_isLookedUp(long held) throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = lookedUpStream();
+        ZonedDateTime lastStored = lastChangeOfTheStream(held);
+        Fields.set(service, "subscription", null);
+        check();
+        stored.put(200L, storedUnder(200, lastStored.plusSeconds(7)));
+
+        drop();
+        check();
+
+        assertThat(told).hasSize(held == 0 ? 0 : 1);
+        verifyLookups(jetStream, held == 0 ? 0 : 1);
+    }
+
+    @Test
+    @DisplayName("a delivery lost on its way to a new consumer is reported too, although its numbers start again")
+    void positions_lostDeliveryAfterSubscribingAgain_reported() throws Exception {
+        JetStreamManagement management = subscribedToAStreamThatHolds(5);
+        List<String> told = told();
+        for (int i = 1; i <= 5; i++) {
+            handle(positioned(i, i));
+        }
+        Fields.set(service, "subscription", null);
+        check();
+        assertThat(told).isEmpty();
+
+        handle(positioned(6, 1));
+        handle(positioned(8, 3));
+        var state = management.getStreamInfo("CDC").getStreamState();
+        org.mockito.Mockito.doReturn(8L).when(state).getLastSequence();
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("a drop while the consumer is being made is looked up too")
+    void dropWhileSubscribing_isLookedUp() throws Exception {
+        List<String> told = told();
+        io.nats.client.JetStream jetStream = lookedUpStream();
+        ZonedDateTime lastStored = lastChangeOfTheStream(200);
+        Fields.set(service, "subscription", null);
+        JetStreamSubscription made = mock(JetStreamSubscription.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
+        org.mockito.Mockito.doAnswer(asked -> {
+            drop();
+            return made;
+        }).when(jetStream).subscribe(any(), any(Dispatcher.class), any(),
+                org.mockito.ArgumentMatchers.anyBoolean(), any(io.nats.client.PushSubscribeOptions.class));
+        check();
+        stored.put(200L, storedUnder(200, lastStored.plusSeconds(7)));
+
+        check();
+
+        assertThat(told).containsExactly("null");
+    }
+
+    /** The stream's last change when the service subscribes. */
+    private ZonedDateTime lastChangeOfTheStream(long held) throws Exception {
+        var state = subscribedOn.jetStreamManagement().getStreamInfo("CDC").getStreamState();
+        org.mockito.Mockito.lenient().when(state.getLastSequence()).thenReturn(held);
+        org.mockito.Mockito.lenient().when(state.getLastTime()).thenReturn(held == 0 ? null : storedAt);
+        return storedAt;
     }
 }

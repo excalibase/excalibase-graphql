@@ -1,0 +1,227 @@
+package io.github.excalibase.cdc;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
+import io.github.excalibase.support.Fields;
+import io.nats.client.Connection;
+import io.nats.client.JetStream;
+import io.nats.client.Nats;
+import io.nats.client.Options;
+import io.nats.client.api.ConsumerInfo;
+import io.nats.client.api.StorageType;
+import io.nats.client.api.StreamConfiguration;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.containers.Network;
+import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.lifecycle.Startables;
+
+import java.io.IOException;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.IntStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+/**
+ * After a restart of the message server, one or three of them, realtime gets every change that is still stored,
+ * or says that changes were missed. It never goes on without either.
+ */
+class NatsCDCServiceMissedAfterRestartTest {
+
+    private static final String STREAM = "CDC";
+    private static final Duration PATIENCE = Duration.ofSeconds(90);
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private final List<Integer> delivered = new CopyOnWriteArrayList<>();
+    private final List<String> missed = new CopyOnWriteArrayList<>();
+    private final List<GenericContainer<?>> servers = new ArrayList<>();
+    private final List<Integer> ports = new ArrayList<>();
+    private Network network;
+    private NatsCDCService service;
+    private int published;
+    private Duration checkEvery = Duration.ofSeconds(1);
+
+    @AfterEach
+    void stopAll() {
+        if (service != null) {
+            service.stop();
+        }
+        servers.forEach(GenericContainer::stop);
+        if (network != null) {
+            network.close();
+        }
+    }
+
+    @Test
+    @DisplayName("a server that was killed and comes back delivers every change stored meanwhile")
+    void everythingStoredArrivesAfterARestart() throws Exception {
+        startRealtime(1, -1);
+
+        kill(0);
+        start(0);
+        publish(2000);
+
+        awaitAllDelivered();
+        assertThat(missed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("changes pushed out of the store before they were delivered are reported as missed")
+    void changesPushedOutAreReported() throws Exception {
+        startRealtime(1, 10);
+
+        kill(0);
+        start(0);
+        publish(500);
+
+        await().atMost(PATIENCE).untilAsserted(() -> assertThat(missed).isNotEmpty());
+        assertThat(missed).containsOnly("null");
+        await().atMost(PATIENCE).until(() -> delivered.contains(published));
+    }
+
+    @Test
+    @DisplayName("three servers: changes keep arriving while the one that served realtime stays down")
+    void changesArriveWhileOneOfThreeStaysDown() throws Exception {
+        // The default interval: the two that are left need a moment to agree on who serves.
+        checkEvery = Duration.ofSeconds(5);
+        startRealtime(3, -1);
+
+        kill(consumerLeader());
+        publish(300);
+
+        awaitAllDelivered();
+        assertThat(missed).isEmpty();
+    }
+
+    @Test
+    @DisplayName("three servers that all restart: every change stored since arrives, or it is said that changes were missed")
+    void everythingStoredArrivesAfterAllThreeRestart() throws Exception {
+        startRealtime(3, -1);
+
+        for (int i = 0; i < 3; i++) {
+            kill(i);
+        }
+        List<Thread> starting = IntStream.range(0, 3).mapToObj(i -> Thread.ofVirtual().start(() -> start(i))).toList();
+        for (Thread thread : starting) {
+            thread.join();
+        }
+        publish(500);
+
+        // All three killed at once can lose what they knew of the consumer: then it is replaced, and that is said.
+        await().atMost(PATIENCE).until(() -> delivered.contains(published) || !missed.isEmpty());
+        if (missed.isEmpty()) {
+            awaitAllDelivered();
+        }
+        publish(1);
+        await().atMost(PATIENCE).until(() -> delivered.contains(published));
+    }
+
+    private void startRealtime(int count, long maxMessages) throws Exception {
+        boot(count);
+        await().atMost(PATIENCE).ignoreExceptions().until(() -> {
+            try (Connection admin = connect()) {
+                admin.jetStreamManagement().addStream(StreamConfiguration.builder().name(STREAM).subjects("cdc.>")
+                        .storageType(StorageType.File).replicas(count).maxMessages(maxMessages).build());
+                return true;
+            }
+        });
+        service = new NatsCDCService(new SubscriptionService() {
+            @Override
+            public void publish(String tenantId, CDCEvent event) {
+                delivered.add(Integer.parseInt(event.data()));
+            }
+        }, objectMapper);
+        Fields.set(service, "natsEnabled", true);
+        Fields.set(service, "natsUrl", url());
+        Fields.set(service, "streamName", STREAM);
+        Fields.set(service, "subjectPrefix", "cdc");
+        Fields.set(service, "resubscribeInterval", checkEvery);
+        service.setChangesMissedCallback(project -> missed.add(String.valueOf(project)));
+        service.start();
+        publish(3);
+        awaitAllDelivered();
+    }
+
+    private void boot(int count) throws IOException {
+        network = Network.newNetwork();
+        for (int i = 0; i < count; i++) {
+            int port = freePort();
+            ports.add(port);
+            List<String> command = new ArrayList<>(List.of("-js", "--store_dir", "/data", "--name", "n" + i));
+            if (count > 1) {
+                command.addAll(List.of("--cluster_name", "c", "--cluster", "nats://0.0.0.0:6222",
+                        "--routes", "nats://n0:6222,nats://n1:6222,nats://n2:6222"));
+            }
+            servers.add(new GenericContainer<>("nats:2.10")
+                    .withNetwork(network)
+                    .withNetworkAliases("n" + i)
+                    .withCommand(command.toArray(String[]::new))
+                    .withExposedPorts(4222)
+                    .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withPortBindings(
+                            new PortBinding(Ports.Binding.bindPort(port), new ExposedPort(4222))))
+                    .waitingFor(Wait.forLogMessage(".*Server is ready.*", 1)));
+        }
+        Startables.deepStart(servers).join();
+    }
+
+    private void kill(int i) {
+        servers.get(i).getDockerClient().killContainerCmd(servers.get(i).getContainerId()).exec();
+    }
+
+    private void start(int i) {
+        servers.get(i).getDockerClient().startContainerCmd(servers.get(i).getContainerId()).exec();
+    }
+
+    private int consumerLeader() throws Exception {
+        try (Connection admin = connect()) {
+            ConsumerInfo consumer = admin.jetStreamManagement().getConsumers(STREAM).getFirst();
+            return Integer.parseInt(consumer.getClusterInfo().getLeader().substring(1));
+        }
+    }
+
+    private void publish(int count) {
+        int last = published + count;
+        await().atMost(PATIENCE).ignoreExceptions().until(() -> {
+            try (Connection publisher = connect()) {
+                JetStream jetStream = publisher.jetStream();
+                while (published < last) {
+                    int id = published + 1;
+                    CDCEvent event = new CDCEvent("INSERT", "public", "customers", String.valueOf(id), id);
+                    jetStream.publish("cdc.public.customers",
+                            objectMapper.writeValueAsString(event).getBytes(StandardCharsets.UTF_8));
+                    published = id;
+                }
+                return true;
+            }
+        });
+    }
+
+    private void awaitAllDelivered() {
+        await().atMost(PATIENCE).untilAsserted(() -> assertThat(delivered)
+                .containsAll(IntStream.rangeClosed(1, published).boxed().toList()));
+    }
+
+    private String url() {
+        return String.join(",", ports.stream().map(port -> "nats://localhost:" + port).toList());
+    }
+
+    private Connection connect() throws Exception {
+        return Nats.connect(new Options.Builder().server(url()).connectionTimeout(Duration.ofSeconds(2)).build());
+    }
+
+    private static int freePort() throws IOException {
+        try (ServerSocket socket = new ServerSocket(0)) {
+            return socket.getLocalPort();
+        }
+    }
+}
