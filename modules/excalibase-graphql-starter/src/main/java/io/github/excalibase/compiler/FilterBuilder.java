@@ -1011,13 +1011,6 @@ public class FilterBuilder {
         return null;
     }
 
-    /**
-     * Returns the configured maximum rows.
-     */
-    public int getMaxRows() {
-        return maxRows;
-    }
-
     /** The most rows one select of {@code tableName} returns: app.max-rows, lowered by the role's own limit. */
     public int rowCap(String tableName) {
         Integer roleLimit = tableName == null ? null : access.rowLimit(tableName);
