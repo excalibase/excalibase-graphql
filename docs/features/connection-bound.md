@@ -10,7 +10,7 @@ The engine limits open connections to what the CPUs it has can serve. Past the l
 | `app.overload.max-keep-alive-requests` (`APP_OVERLOAD_MAX_KEEP_ALIVE_REQUESTS`) | `20` | requests before the server closes a keep-alive connection |
 | `app.overload.wait-queue-per-cpu` (`APP_OVERLOAD_WAIT_QUEUE_PER_CPU`) | same as max-connections-per-cpu | connections per CPU over the bound that may wait at once; more are refused immediately |
 | `app.overload.admission-wait-ms` (`APP_OVERLOAD_ADMISSION_WAIT_MS`) | `250` | how long a connection over the bound waits for a slot before the 503; `0` refuses at once |
-| `app.overload.keep-alive-timeout-ms` (`APP_OVERLOAD_KEEP_ALIVE_TIMEOUT_MS`) | `5000` | idle time before a connection gives its slot back |
+| `app.overload.keep-alive-timeout-ms` (`APP_OVERLOAD_KEEP_ALIVE_TIMEOUT_MS`) | `75000` | idle time before a connection gives its slot back; with every slot taken the longest idle one, idle for 5 s or more, gives it to a newcomer |
 | `app.overload.max-project-share-percent` (`APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT`) | `75` | multi-tenant only: most of the bound one project's requests may hold; `100` = no limit |
 | `app.overload.request-body-timeout-seconds` (`APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS`) | `120` | the whole body of a request has this long to arrive, then `408` and the connection is closed; `0` = no deadline |
 
@@ -44,4 +44,4 @@ Refusals are counted in `excalibase.connections.refused` (Prometheus `excalibase
 
 A burst above about 2x the bound (the wait queue is as long as the bound by default) gets an immediate 503; on a small pod, raise `app.overload.wait-queue-per-cpu` (or the per-CPU bound) to queue more of it, or lower it to refuse sooner.
 
-A keep-alive connection idling between requests keeps its slot until the keep-alive timeout. At most as many refusals as the bound are in flight at once; past that a connection is dropped without an answer (so no Retry-After) but still counted. A wait above 5 s is logged as a warning at startup, since most clients give up first.
+A keep-alive connection idling between requests keeps its slot until the keep-alive timeout, so that a client or proxy that pauses does not send its next request into a connection that is being closed. That holds while there is room: a connection that finds every slot taken gets the longest idle one closed for it, and a connection that reaches 5 s idle while the server is full is closed then. Under a full server a client that reuses a connection just as it is closed can still lose that request. Keep the timeout longer than the idle time of the proxy in front. At most as many refusals as the bound are in flight at once; past that a connection is dropped without an answer (so no Retry-After) but still counted. A wait above 5 s is logged as a warning at startup, since most clients give up first.

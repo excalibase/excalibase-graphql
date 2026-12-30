@@ -209,7 +209,7 @@ overload:
   maxConnectionsPerCpu: 256
   acceptCountPerCpu: 256
   maxKeepAliveRequests: 20
-  keepAliveTimeoutMs: 5000
+  keepAliveTimeoutMs: 75000
   admissionWaitMs: 250
   waitQueuePerCpu: -1   # -1 = same as maxConnectionsPerCpu
   maxProjectSharePercent: 75   # multi-tenant: most of the bound one project's requests may hold (429 over it); 100 = no limit
