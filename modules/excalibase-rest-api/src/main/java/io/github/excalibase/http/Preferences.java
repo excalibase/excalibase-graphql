@@ -163,7 +163,10 @@ public final class Preferences {
         String value = unquoted(raw);
         String bare = name.replace("\"", "").replace("'", "").strip();
         String buried = holdingWord(bare);
-        if (buried == null && !raw.startsWith("\"")) {
+        if (buried == null && raw.startsWith("\"")) {
+            // Nothing may follow a closed quote but the next comma.
+            buried = holdingWord(raw.replaceFirst("^\"(?:[^\"\\\\]|\\\\.)*+\"", "").toLowerCase(Locale.ROOT));
+        } else if (buried == null) {
             // A forgotten comma leaves the next preference inside this value.
             int space = raw.indexOf(' ') < 0 ? raw.indexOf('\t') : raw.indexOf(' ');
             int from = raw.indexOf('=') >= 0 ? 0 : space;

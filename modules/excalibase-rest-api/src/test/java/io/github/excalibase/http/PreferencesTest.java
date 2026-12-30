@@ -28,7 +28,7 @@ class PreferencesTest {
     @ValueSource(strings = {"tx", "tx=", "tx=Rollback", "tx=banana", "'tx=rollback'", "\"tx\"=rollback",
             "a=1; tx=rollback", "a=1; max-affected=1", "a=\"never closed, tx=rollback",
             "return=representation tx=rollback", "return=representation max-affected = 1", "handling tx=rollback",
-            "tx rollback"})
+            "tx rollback", "return=\"representation\" tx=rollback", "count=\"exact\"\tmax-affected=1", "a=\"\"tx=rollback"})
     void whatCannotBeReadRefusesAWrite(String line) {
         assertThat(read(line).problem()).isPresent();
         assertThatThrownBy(() -> read(line).requireReadable())
