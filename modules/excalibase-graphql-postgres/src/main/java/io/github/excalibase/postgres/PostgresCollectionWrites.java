@@ -21,7 +21,8 @@ import static io.github.excalibase.schema.GraphqlConstants.*;
  * {@code update…Collection} and {@code deleteFrom…Collection}: up to {@code atMost} rows picked by a filter.
  * The picked rows are locked, so one another request is changing is waited for and judged as it then is.
  * A table with a primary key is picked by it in one statement; one without takes a locking statement first.
- * A view, and a table whose rows the database login may not lock before a delete, pick by ctid unlocked.
+ * A view, and a table whose rows the database login may not lock before a delete, pick by tableoid and ctid
+ * unlocked; a view has no tableoid, so one that shows a ctid column refuses the write.
  */
 final class PostgresCollectionWrites {
 
