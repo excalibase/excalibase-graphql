@@ -1,5 +1,6 @@
 package io.github.excalibase.security;
 
+import com.nimbusds.jose.JOSEException;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.crypto.ECDSAVerifier;
 import com.nimbusds.jose.crypto.MACVerifier;
@@ -8,6 +9,7 @@ import com.nimbusds.jwt.SignedJWT;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.text.ParseException;
 import java.nio.charset.StandardCharsets;
 import java.security.interfaces.ECPublicKey;
 import java.time.Duration;
@@ -256,8 +258,11 @@ public class JwtService {
 
         } catch (JwtVerificationException e) {
             throw e;
-        } catch (Exception e) {
+        } catch (ParseException | JOSEException e) {
             throw new JwtVerificationException("Invalid JWT: " + e.getMessage(), e);
+        } catch (Exception e) {
+            // Its words are about this program, such as a claim of the wrong kind; a WebSocket handshake would answer them.
+            throw new JwtVerificationException("Invalid JWT", e);
         }
     }
 
@@ -336,7 +341,7 @@ public class JwtService {
         }
     }
 
-    private void verifyHmac(SignedJWT jwt) throws JwtVerificationException, com.nimbusds.jose.JOSEException {
+    private void verifyHmac(SignedJWT jwt) throws JwtVerificationException, JOSEException {
         // Pin HS256 — never let the token header pick the algorithm.
         requireAlg(jwt, JWSAlgorithm.HS256);
         if (!jwt.verify(new MACVerifier(hmacSecret))) {
@@ -344,7 +349,7 @@ public class JwtService {
         }
     }
 
-    private void verifyEc(SignedJWT jwt) throws JwtVerificationException, com.nimbusds.jose.JOSEException {
+    private void verifyEc(SignedJWT jwt) throws JwtVerificationException, JOSEException {
         // Pin ES256 explicitly. ECDSAVerifier otherwise accepts ES384/ES512/ES256K,
         // and this closes any header-driven algorithm ambiguity ("alg confusion").
         requireAlg(jwt, JWSAlgorithm.ES256);

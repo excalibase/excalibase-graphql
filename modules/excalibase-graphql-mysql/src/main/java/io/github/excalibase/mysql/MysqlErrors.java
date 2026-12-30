@@ -49,6 +49,9 @@ final class MysqlErrors {
     private static final String BAD_SEARCH_HEAD = "syntax error,";
     private static final String FULL_TEXT_INDEX_REQUIRED = "full_text_index_required";
 
+    /** The first bytes of Java serialization, as MySQL writes bytes it cannot show as text. */
+    private static final String WRITTEN_OBJECT = "\\xAC\\xED";
+
     private static final Pattern MISSING_COLUMN = Pattern.compile("^Unknown column '([^']+)'");
     private static final Pattern MISSING_TABLE = Pattern.compile("^Table '([^']+)' doesn't exist");
     private static final Pattern KEY = Pattern.compile("for key '(?:[^'.]*\\.)?([^']*)'");
@@ -92,7 +95,7 @@ final class MysqlErrors {
             case SIGNAL -> DataError.badRequest(DataError.RAISED_EXCEPTION, message);
             case TABLE_ACCESS_DENIED, COLUMN_ACCESS_DENIED -> DataError.forbidden("Permission denied", null);
             case TRUNCATED_WRONG_VALUE, INCORRECT_VALUE, DATA_TRUNCATED, DATA_TOO_LONG, OUT_OF_RANGE ->
-                    DataError.badRequest(DataError.INVALID_VALUE, message, null, group(COLUMN, message));
+                    refusedValue(message);
             case DEADLOCK -> DataError.conflict("deadlock_detected",
                     "The write conflicted with a concurrent request; retry it", null);
             case LOCK_WAIT_TIMEOUT -> DataError.conflict("lock_timeout",
@@ -110,6 +113,16 @@ final class MysqlErrors {
                     ? DataError.invalidSearch(Integer.toString(PARSE_ERROR)) : null;
             default -> DataErrors.fromSqlState(failure).orElse(null);
         });
+    }
+
+    /** A JSON object given for a plain column is sent as a written-out Java object, which MySQL quotes back. */
+    private static DataError refusedValue(String message) {
+        String column = group(COLUMN, message);
+        String shown = message;
+        if (message.contains(WRITTEN_OBJECT)) {
+            shown = column == null ? "Invalid value" : "Invalid value for column '" + column + "'";
+        }
+        return DataError.badRequest(DataError.INVALID_VALUE, shown, null, column);
     }
 
     private static String group(Pattern pattern, String message) {

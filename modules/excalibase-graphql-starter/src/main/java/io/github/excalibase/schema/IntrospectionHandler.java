@@ -11,6 +11,7 @@ import graphql.schema.GraphQLObjectType;
 import graphql.schema.GraphQLSchema;
 import io.github.excalibase.DialectFeature;
 import io.github.excalibase.FilterCapabilities;
+import io.github.excalibase.errors.GraphqlErrorShape;
 import io.github.excalibase.schema.introspection.CompositeTypeFactory;
 import io.github.excalibase.schema.introspection.CreateInputFactory;
 import io.github.excalibase.schema.introspection.EnumTypeFactory;
@@ -103,7 +104,7 @@ public class IntrospectionHandler {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("data", result.getData());
         if (!result.getErrors().isEmpty()) {
-            response.put("errors", result.getErrors());
+            response.put("errors", GraphqlErrorShape.of(result.getErrors()));
         }
         return response;
     }

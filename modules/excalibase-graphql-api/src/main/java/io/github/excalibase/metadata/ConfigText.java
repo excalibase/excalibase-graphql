@@ -19,6 +19,7 @@ import org.yaml.snakeyaml.representer.Representer;
 import org.yaml.snakeyaml.resolver.Resolver;
 
 import java.io.StringReader;
+import java.util.regex.Pattern;
 
 /**
  * Reads JSON or YAML text into a tree. Anything that could make the text mean something other than what it
@@ -26,6 +27,10 @@ import java.io.StringReader;
  * nesting beyond the parsers' limits. Dates stay text.
  */
 final class ConfigText {
+
+    /** What the JSON reader adds for its own programmer: where in its source it was, and which setting of it decides. */
+    private static final Pattern READER_DETAIL =
+            Pattern.compile("\\s*\\([^()]*\\[Source: [^\\]]*\\]\\)|(?:, from |: enable )`[^`]*`(?: to allow)?");
 
     private ConfigText() {
     }
@@ -38,7 +43,7 @@ final class ConfigText {
             return isJson(text) ? json.readTree(text) : yaml(text, json);
         } catch (JsonProcessingException e) {
             var location = e.getLocation();
-            throw new MetadataDocumentException("json: " + e.getOriginalMessage()
+            throw new MetadataDocumentException("json: " + READER_DETAIL.matcher(e.getOriginalMessage()).replaceAll("")
                     + (location == null ? "" : " at line " + location.getLineNr()), e);
         }
     }

@@ -15,6 +15,7 @@ import graphql.schema.DataFetchingEnvironment;
 import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
 import io.github.excalibase.errors.DataError;
+import io.github.excalibase.errors.GraphqlErrorShape;
 import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.UserContext;
@@ -118,7 +119,11 @@ final class MongoQueryEngine implements QueryEngine {
     /** An answer built past the limit is dropped whole: the refusal is all the client gets. */
     private static Map<String, Object> bounded(ExecutionResult result) {
         if (!AnswerBudget.answeredOver()) {
-            return result.toSpecification();
+            Map<String, Object> answer = result.toSpecification();
+            if (!result.getErrors().isEmpty()) {
+                answer.put("errors", GraphqlErrorShape.of(result.getErrors()));
+            }
+            return answer;
         }
         var tooLarge = new AnswerTooLargeException(AnswerBudget.hasWritten());
         var refusal = GraphqlErrorBuilder.newError()
