@@ -500,13 +500,14 @@ public class RestApiController {
      * counts: one that is overlooked saves what the caller asked not to save. Null when there is none.
      */
     private String unkeptPreference(HttpRequest<?> request) {
-        String all = String.join(",", request.getHeaders().getAll("Prefer"));
-        if (preferContains(all, PREFER_TX_ROLLBACK)) {
+        List<String> parts = Arrays.stream(String.join(",", request.getHeaders().getAll("Prefer")).split(","))
+                .map(String::trim)
+                .toList();
+        if (parts.stream().anyMatch(part -> part.startsWith(PREFER_TX_ROLLBACK))) {
             return PREFER_TX_ROLLBACK;
         }
         String cap = MAX_AFFECTED + "=";
-        boolean capped = Arrays.stream(all.split(",")).map(String::trim)
-                .anyMatch(part -> part.startsWith(cap) && part.length() > cap.length());
+        boolean capped = parts.stream().anyMatch(part -> part.startsWith(cap) && part.length() > cap.length());
         return capped ? MAX_AFFECTED : null;
     }
 
