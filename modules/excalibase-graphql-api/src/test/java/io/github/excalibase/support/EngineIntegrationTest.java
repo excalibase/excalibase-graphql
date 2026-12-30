@@ -5,6 +5,7 @@ import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import io.micronaut.test.support.TestPropertyProvider;
 import jakarta.inject.Inject;
 import java.net.URI;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.TestInstance;
 
@@ -24,5 +25,10 @@ public abstract class EngineIntegrationTest implements TestPropertyProvider {
     @BeforeEach
     void connect() {
         http = new EngineClient(URI.create(server.getURL().toString() + "/"));
+    }
+
+    @AfterEach
+    void disconnect() {
+        http.close();
     }
 }

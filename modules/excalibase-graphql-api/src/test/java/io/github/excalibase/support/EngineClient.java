@@ -12,7 +12,7 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.util.Map;
 
 /** Talks to the engine over a real socket, so tests see exactly what a client sees. */
-public final class EngineClient {
+public final class EngineClient implements AutoCloseable {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
@@ -27,6 +27,12 @@ public final class EngineClient {
 
     public URI base() {
         return base;
+    }
+
+    /** Closes the connections it kept for reuse: left open they count against the engine's connection limit. */
+    @Override
+    public void close() {
+        client.shutdownNow();
     }
 
     public HttpAnswer get(String path, String... headers) {
