@@ -25,7 +25,8 @@ class PreferencesTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"tx", "tx=", "tx=Rollback", "tx=banana", "'tx=rollback'", "\"tx\"=rollback",
+    @ValueSource(strings = {"tx", "tx=", "max-affected", "max-affected=", "max-affected=\"\"", "max-affected=5, max-affected=",
+            "tx=Rollback", "tx=banana", "'tx=rollback'", "\"tx\"=rollback",
             "a=1; tx=rollback", "a=1; max-affected=1", "a=\"never closed, tx=rollback",
             "return=representation tx=rollback", "return=representation max-affected = 1", "handling tx=rollback",
             "tx rollback", "return=\"representation\" tx=rollback", "count=\"exact\"\tmax-affected=1", "a=\"\"tx=rollback"})
@@ -66,7 +67,7 @@ class PreferencesTest {
 
     @Test
     void nothingAskedIsNothing() {
-        for (Preferences preferences : List.of(read(), read(""), read("max-affected="), read("note=\"tx=rollback\""))) {
+        for (Preferences preferences : List.of(read(), read(""), read("note=\"tx=rollback\""))) {
             assertThat(preferences.rollback()).isFalse();
             assertThat(preferences.capped()).isFalse();
             assertThat(preferences.maxAffected()).isEmpty();

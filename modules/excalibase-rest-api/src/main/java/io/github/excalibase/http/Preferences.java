@@ -31,7 +31,7 @@ public final class Preferences {
     public static Preferences read(List<String> lines) {
         Preferences preferences = new Preferences();
         lines.forEach(preferences::readLine);
-        preferences.checkTransactionValues();
+        preferences.checkHoldingValues();
         return preferences;
     }
 
@@ -98,9 +98,13 @@ public final class Preferences {
                 .map(Preference::value).findFirst().orElse("");
     }
 
-    private void checkTransactionValues() {
+    private void checkHoldingValues() {
         if (all.stream().anyMatch(p -> p.name().equals(TX) && !p.value().equals("rollback") && !p.value().equals("commit"))) {
             refuse("Invalid Prefer: tx must be commit or rollback");
+        }
+        // An empty variable in a script must not turn a capped write into one without a cap.
+        if (all.contains(new Preference(MAX_AFFECTED, ""))) {
+            refuse("Invalid Prefer: max-affected needs a number");
         }
     }
 

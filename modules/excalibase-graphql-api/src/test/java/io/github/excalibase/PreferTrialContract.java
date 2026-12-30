@@ -120,7 +120,11 @@ abstract class PreferTrialContract extends EngineIntegrationTest {
                 lines("tx=\"rollback"),
                 lines("foo=\"x, " + TRIAL),
                 lines("return=representation; max-affected=0"),
-                lines("return=representation " + TRIAL));
+                lines("return=representation " + TRIAL),
+                lines("return=\"representation\" " + TRIAL),
+                lines("return=\"representation\" max-affected=1"),
+                lines("max-affected="),
+                lines("max-affected"));
     }
 
     private HttpAnswer send(Write write, List<String> prefer) {
@@ -236,7 +240,7 @@ abstract class PreferTrialContract extends EngineIntegrationTest {
     @Test
     void aWriteThatAsksForNoTrialIsSavedAsBefore() {
         for (List<String> prefer : List.of(lines(), lines("tx=commit"), lines("return=representation", "Tx = commit"),
-                lines("tx=commit", "tx=commit"), lines("max-affected=2"), lines("max-affected="),
+                lines("tx=commit", "tx=commit"), lines("max-affected=2"),
                 lines("handling=strict", "foo=bar"), lines("note=\"" + TRIAL + "\""))) {
             reset();
             HttpAnswer answer = send(PATCH, prefer);

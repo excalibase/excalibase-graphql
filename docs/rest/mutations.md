@@ -182,8 +182,9 @@ the first of a repeated `return` or `count` counts. Either `resolution` is honou
 both is refused. Two are stricter, so that a write meant to be held back is not saved:
 
 - `tx=rollback` wins over `tx=commit` wherever it stands, and the lowest `max-affected` counts.
-- A write is refused with `400` when `tx` is neither `commit` nor `rollback`, when `tx` or `max-affected` follows a `;`
-  or a missing comma or is wrapped in quotes, or when a quoted value is not closed.
+- A write is refused with `400` when `tx` is neither `commit` nor `rollback`, when `max-affected` has no number, when
+  `tx` or `max-affected` follows a `;` or a missing comma or is wrapped in quotes, or when a quoted value is not
+  closed.
 
 `tx=rollback` also applies to function calls. `max-affected` caps `PATCH`, `PUT` and `DELETE`; a function call that
 asks for it is refused, and `POST` to a table ignores it. The cap counts every row the write changes, those the
@@ -191,6 +192,8 @@ role cannot read back included. A document database refuses both.
 
 A trial on MySQL cannot undo a write to a table of a non-transactional engine such as MyISAM, and no database undoes
 what a function does outside the transaction (a Postgres sequence still advances).
+
+GraphQL does not read `Prefer`: a mutation sent with `tx=rollback` or `max-affected` is saved in full.
 
 Nested transactions / multi-statement transactions are NOT supported via a
 single REST call. Use GraphQL mutations (which compose in one document) or

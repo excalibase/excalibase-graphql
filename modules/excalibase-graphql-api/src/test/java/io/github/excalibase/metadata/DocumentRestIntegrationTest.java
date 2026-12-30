@@ -386,7 +386,7 @@ class DocumentRestIntegrationTest extends EngineIntegrationTest {
     void aWriteThatAsksForNeitherIsSavedAsBeforeAndAReadIgnoresBoth() throws Exception {
         String token = token("plain", "user");
         // Unknown preferences are ignored.
-        for (String preference : List.of("", "tx=commit", "Tx = commit", "handling=strict", "foo=bar", "max-affected=")) {
+        for (String preference : List.of("", "tx=commit", "Tx = commit", "handling=strict", "foo=bar")) {
             freshDocumentsOf("plain");
             assertThat(send(WRITES.get(0), token, preference).status()).as(preference).isEqualTo(201);
             assertThat(documentsOf("plain")).as(preference).hasSize(3);
