@@ -4,6 +4,7 @@ import graphql.language.Document;
 import graphql.language.Field;
 import graphql.language.OperationDefinition;
 import io.github.excalibase.compiler.ParsedQueries;
+import io.github.excalibase.compiler.RequestedOperation;
 import io.github.excalibase.controller.GraphqlController;
 import io.github.excalibase.http.AdminPortFilter;
 import io.github.excalibase.metadata.DocumentValidation;
@@ -119,14 +120,18 @@ public class AdminDataController {
         return answer.getStatus().getCode() < HttpStatus.BAD_REQUEST.getCode() && !errors;
     }
 
-    /** The root fields of every mutation in the request; empty for a read, or for a query that does not parse. */
+    /**
+     * The root fields the request's operation writes; empty for a read, and for a request that does not parse or
+     * names no one operation, which the request path then refuses the same way without running anything.
+     */
     private List<String> writtenFields(Map<String, Object> body) {
         if (!(body.get(QUERY_KEY) instanceof String query) || query.isBlank()) {
             return List.of();
         }
         Document document;
         try {
-            document = parsedQueries.parse(query);
+            document = RequestedOperation.of(parsedQueries.parse(query),
+                    RequestedOperation.name(body.get("operationName")));
         } catch (RuntimeException _) {
             return List.of();
         }

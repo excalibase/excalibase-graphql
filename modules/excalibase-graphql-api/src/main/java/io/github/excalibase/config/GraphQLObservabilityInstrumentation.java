@@ -1,5 +1,7 @@
 package io.github.excalibase.config;
 
+import graphql.language.Document;
+import graphql.language.OperationDefinition;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.observation.Observation;
 import io.micrometer.observation.ObservationRegistry;
@@ -8,6 +10,7 @@ import io.micronaut.http.HttpResponse;
 import jakarta.inject.Singleton;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Supplier;
 
@@ -26,9 +29,12 @@ public class GraphQLObservabilityInstrumentation {
 
     private static final String METRIC_REQUEST = "graphql.request";
     private static final String METRIC_ERRORS = "graphql.request.errors";
+    private static final String TAG_TYPE = "operation.type";
 
     private final ObservationRegistry observationRegistry;
     private final MeterRegistry meterRegistry;
+    /** The type of the operation the request on this thread runs, when its action has said. */
+    private final ThreadLocal<String> ranType = new ThreadLocal<>();
 
     public GraphQLObservabilityInstrumentation(ObservationRegistry observationRegistry,
                                                MeterRegistry meterRegistry) {
@@ -50,20 +56,36 @@ public class GraphQLObservabilityInstrumentation {
         String operationName = operation != null ? operation : "anonymous";
 
         Observation observation = Observation.createNotStarted(METRIC_REQUEST, observationRegistry)
-                .lowCardinalityKeyValue("operation.type", operationType)
+                .lowCardinalityKeyValue(TAG_TYPE, operationType)
                 .highCardinalityKeyValue("operation.name", operationName)
                 .start();
 
+        ranType.remove();
         try {
             HttpResponse<Object> response = action.get();
+            String ran = ranType.get();
+            if (ran != null) {
+                operationType = ran;
+                observation.lowCardinalityKeyValue(TAG_TYPE, ran);
+            }
             countErrors(response, operationType);
             return response;
         } catch (Exception e) {
             observation.error(e);
             throw e;
         } finally {
+            ranType.remove();
             observation.stop();
         }
+    }
+
+    /**
+     * Called by the action of {@link #observe} with the document it runs, holding the chosen operation only: the
+     * type counted is that operation's, not that of the text's first word.
+     */
+    public void running(Document document) {
+        document.getFirstDefinitionOfType(OperationDefinition.class)
+                .ifPresent(operation -> ranType.set(operation.getOperation().name().toLowerCase(Locale.ROOT)));
     }
 
     @SuppressWarnings("unchecked")
@@ -71,7 +93,7 @@ public class GraphQLObservabilityInstrumentation {
         if (response.body() instanceof Map<?, ?> body
                 && body.get("errors") instanceof List<?> errors
                 && !errors.isEmpty()) {
-            meterRegistry.counter(METRIC_ERRORS, "operation.type", operationType)
+            meterRegistry.counter(METRIC_ERRORS, TAG_TYPE, operationType)
                     .increment(errors.size());
         }
     }

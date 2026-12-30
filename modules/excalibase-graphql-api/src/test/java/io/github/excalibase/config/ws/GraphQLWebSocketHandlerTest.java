@@ -122,6 +122,68 @@ class GraphQLWebSocketHandlerTest {
                 : new Principal(claims.role(), false, claims, Map.of());
     }
 
+    private static final String TWO_SUBSCRIPTIONS =
+            "subscription A { thingsChanges { table data } } subscription B { notesChanges { table data } }";
+
+    private void subscribeNamed(GraphQLWebSocketHandler handler, WsSession session, Object operationName)
+            throws Exception {
+        Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("query", TWO_SUBSCRIPTIONS);
+        payload.put("operationName", operationName);
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage("{\"type\":\"connection_init\"}"));
+        handler.handleTextMessage(session, new TextMessage(mapper.writeValueAsString(
+                Map.of("type", "subscribe", "id", "s1", "payload", payload))));
+    }
+
+    @Test
+    @DisplayName("the named subscription is the one that delivers, not the first in the document")
+    void theNamedSubscriptionIsOpened() throws Exception {
+        List<String> sink = new ArrayList<>();
+        WsSession session = session(sink, "p1", user("u1"));
+        subscribeNamed(handler(entry("public.things", "{\"filter\":{},\"columns\":\"*\"}"),
+                entry("public.notes", "{\"filter\":{},\"columns\":\"*\"}")), session, "B");
+
+        subscriptionService.publish("p1", new CDCEvent("INSERT", "public", "things", "{\"id\":1}", 0L));
+        subscriptionService.publish("p1", new CDCEvent("INSERT", "public", "notes", "{\"id\":2}", 0L));
+
+        await().atMost(Duration.ofSeconds(2)).until(() -> !sink.isEmpty());
+        assertThat(sink).singleElement().asString().contains("notesChanges").doesNotContain("thingsChanges");
+    }
+
+    @Test
+    void subscriptionsWithoutAName_orWithAWrongOne_areRefused() throws Exception {
+        for (Object name : new Object[] {null, "C", 7}) {
+            List<String> sink = new ArrayList<>();
+            WsSession session = session(sink, "p1", user("u1"));
+
+            subscribeNamed(handler(entry("public.things", "{\"filter\":{},\"columns\":\"*\"}")), session, name);
+
+            assertThat(sink).as("name " + name).singleElement().asString().contains("\"error\"")
+                    .containsIgnoringCase("operation");
+            assertThat(sink.getFirst()).doesNotContain("Could not extract");
+        }
+    }
+
+    @Test
+    @DisplayName("fragments of either subscription, or a cycle in the other, do not keep the named one from opening")
+    void theNamedSubscriptionOpensBesideFragments() throws Exception {
+        String document = "subscription A { thingsChanges { ...F } } subscription B { notesChanges { ...G } } "
+                + "fragment F on Things { ...H } fragment H on Things { ...F } fragment G on Notes { table data }";
+        List<String> sink = new ArrayList<>();
+        WsSession session = session(sink, "p1", user("u1"));
+        GraphQLWebSocketHandler handler = handler(entry("public.notes", "{\"filter\":{},\"columns\":\"*\"}"));
+        handler.afterConnectionEstablished(session);
+        handler.handleTextMessage(session, new TextMessage("{\"type\":\"connection_init\"}"));
+        handler.handleTextMessage(session, new TextMessage(mapper.writeValueAsString(Map.of("type", "subscribe",
+                "id", "s1", "payload", Map.of("query", document, "operationName", "B")))));
+
+        subscriptionService.publish("p1", new CDCEvent("INSERT", "public", "notes", "{\"id\":2}", 0L));
+
+        await().atMost(Duration.ofSeconds(2)).until(() -> !sink.isEmpty());
+        assertThat(sink).singleElement().asString().contains("notesChanges").doesNotContain("\"error\"");
+    }
+
     private void subscribe(GraphQLWebSocketHandler handler, WsSession session, String field) throws Exception {
         handler.handleTextMessage(session, new TextMessage("{\"type\":\"connection_init\"}"));
         handler.handleTextMessage(session, new TextMessage(mapper.writeValueAsString(Map.of(

@@ -7,6 +7,7 @@ import graphql.language.Document;
 import graphql.language.OperationDefinition;
 import io.github.excalibase.SqlDialect;
 import io.github.excalibase.compiler.ParsedQueries;
+import io.github.excalibase.compiler.RequestedOperation;
 import io.github.excalibase.compiler.UnknownFieldException;
 import io.github.excalibase.compiler.SqlCompilationException;
 import io.github.excalibase.compiler.QueryRejectedException;
@@ -73,6 +74,7 @@ public class GraphqlController {
 
     private static final Logger log = LoggerFactory.getLogger(GraphqlController.class);
     private static final String VARIABLES_KEY = "variables";
+    private static final String OPERATION_NAME_KEY = "operationName";
     private static final String ERRORS_KEY = "errors";
     private static final String DATA_KEY = "data";
     private static final String MESSAGE_KEY = "message";
@@ -144,6 +146,7 @@ public class GraphqlController {
         @SuppressWarnings("unchecked")
         Map<String, Object> variables = request.containsKey(VARIABLES_KEY) && request.get(VARIABLES_KEY) instanceof Map
                 ? (Map<String, Object>) request.get(VARIABLES_KEY) : Map.of();
+        Object requestedName = request.get(OPERATION_NAME_KEY);
 
         if (documentEngines != null) {
             String checked = checkedProject(projectId, httpRequest);
@@ -151,7 +154,8 @@ public class GraphqlController {
                 return projectNotFound();
             }
             if (documentEngines.serves(checked)) {
-                return observability.observe(query, null, () -> documentAnswer(documentEngines, checked, principal, query, variables));
+                return observability.observe(query, null, () ->
+                        documentAnswer(documentEngines, checked, principal, query, requestedName, variables));
             }
         }
 
@@ -164,11 +168,15 @@ public class GraphqlController {
             boolean writing = false;
             try {
                 state = schemaManager.resolveEngineState(principal);
-                Document document = parsedQueries.parse(finalQuery);
+                Document parsed = parsedQueries.parse(finalQuery);
+                // Only this operation goes further: what else the document holds is neither run nor judged.
+                Document document = RequestedOperation.of(parsed, RequestedOperation.name(requestedName));
+                observability.running(document);
                 writing = isMutation(document);
                 if (state.compiler().isIntrospection(document)) {
                     state.compiler().enforceLimits(document);
-                    HttpResponse<Object> introspection = handleIntrospection(state, finalQuery, variables);
+                    HttpResponse<Object> introspection = handleIntrospection(state,
+                            RequestedOperation.text(finalQuery, parsed, document), variables);
                     Optional<Document> dataPart = MixedQuery.dataPart(document);
                     if (dataPart.isEmpty()) {
                         return introspection;
@@ -214,10 +222,11 @@ public class GraphqlController {
      * A database that cannot be reached is a 503 in fixed words, whether the engine could not be built or failed while running.
      */
     private HttpResponse<Object> documentAnswer(DocumentGateway engines, String projectId, Principal principal,
-                                                String query, Map<String, Object> variables) {
+                                                String query, Object requestedName, Map<String, Object> variables) {
         Principal caller = principal == null ? Principal.anonymous() : principal;
         try {
-            Map<String, Object> answer = engines.execute(projectId, query, variables, caller);
+            String chosen = chosenText(query, RequestedOperation.name(requestedName));
+            Map<String, Object> answer = engines.execute(projectId, chosen, variables, caller);
             return onlyUnavailable(answer) ? projectUnavailable() : Reply.ok(answer);
         } catch (UnknownProjectException _) {
             return projectNotFound();
@@ -232,6 +241,19 @@ public class GraphqlController {
         } catch (Exception e) {
             return errorResponse(e, null, caller, false);
         }
+    }
+
+    /** The query holding the chosen operation only. One that does not parse goes as it is: the engine says why. */
+    private String chosenText(String query, String name) {
+        Document parsed;
+        try {
+            parsed = parsedQueries.parse(query);
+        } catch (GraphQLException _) {
+            return query;
+        }
+        Document chosen = RequestedOperation.of(parsed, name);
+        observability.running(chosen);
+        return RequestedOperation.text(query, parsed, chosen);
     }
 
     private static HttpResponse<Object> projectUnavailable() {

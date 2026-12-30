@@ -37,6 +37,19 @@ Or check what mutations are available:
 
 ---
 
+## Several operations in one request
+
+A request runs one operation. When the document holds several, `operationName` picks it:
+
+```json
+{ "query": "query Orders { ... } mutation Add { ... }", "operationName": "Orders" }
+```
+
+The others are not run, and not checked against permissions or limits. Fragments that only they use are left
+out with them. The request is refused when a document
+with several operations names none, when `operationName` matches no operation, or when two operations share a
+name. The same holds for `subscribe` messages on the WebSocket.
+
 ## Queries
 
 For every table and view, three query fields are generated:
