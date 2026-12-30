@@ -10,6 +10,7 @@ import io.github.excalibase.compiler.ParsedQueries;
 import io.github.excalibase.compiler.RequestedOperation;
 import io.github.excalibase.compiler.UnknownFieldException;
 import io.github.excalibase.compiler.SqlCompilationException;
+import io.github.excalibase.compiler.QueryComplexity;
 import io.github.excalibase.compiler.QueryRejectedException;
 import io.github.excalibase.compiler.SqlCompiler;
 import io.github.excalibase.errors.DataError;
@@ -253,6 +254,8 @@ public class GraphqlController {
         }
         Document chosen = RequestedOperation.of(parsed, name);
         observability.running(chosen);
+        // The document engine's library expands fragments while it validates: measured before it sees them.
+        QueryComplexity.requireBounded(chosen);
         return RequestedOperation.text(query, parsed, chosen);
     }
 

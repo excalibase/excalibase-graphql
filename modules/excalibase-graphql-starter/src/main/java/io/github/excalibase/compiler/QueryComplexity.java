@@ -1,5 +1,6 @@
 package io.github.excalibase.compiler;
 
+import graphql.language.Document;
 import graphql.language.Field;
 import graphql.language.FragmentDefinition;
 import graphql.language.FragmentSpread;
@@ -18,42 +19,89 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Measures an operation once, before it is compiled: refuses fragment cycles and an operation that
- * expands to more selections than {@link #MAX_SELECTIONS}, and reports its depth. Each fragment is
- * measured once however often it is spread, so a chain of fragments that each spread the next twice
- * costs the fragment count, not two to the power of it.
+ * Measures a document once, before anything expands it: refuses a fragment that is missing, named twice or
+ * spreads itself, and more than {@link #MAX_SELECTIONS} selections once fragments expand. Each fragment is measured once however often it is spread, and no step
+ * recurses from one fragment into the next, so the walk takes no longer than the document is long.
  */
-final class QueryComplexity {
+public final class QueryComplexity {
 
-    /** Selections one operation may expand to, fragments and aliases counted every time they are used. */
+    /** Fields and fragment spreads one operation may expand to, counted every time they are used. */
     static final int MAX_SELECTIONS = 1_000;
 
+    /**
+     * Fragments one may nest inside another in a request a GraphQL library validates (introspection, a document
+     * database): that costs the cube of the nesting, which {@link #MAX_SELECTIONS} alone leaves at seconds of CPU.
+     */
+    static final int MAX_FRAGMENT_NESTING = 100;
+
     private final Map<String, FragmentDefinition> fragments;
+    private final Map<String, Set<String>> spreads = new HashMap<>();
     private final Map<String, Measure> measured = new HashMap<>();
 
-    private record Measure(long selections, int depth) {
+    private record Measure(long selections, int depth, int nesting) {
+        private static final Measure NONE = new Measure(0, 0, 0);
     }
 
-    private QueryComplexity(Map<String, FragmentDefinition> fragments) {
-        this.fragments = fragments;
+    private QueryComplexity(Document document) {
+        this.fragments = fragmentsOf(document);
+        fragments.forEach((name, fragment) -> spreads.put(name, spreadsIn(fragment.getSelectionSet())));
+        measureFragments();
     }
 
-    /** The operation's depth; throws {@link QueryRejectedException} for a cycle or too many selections. */
-    static int measure(OperationDefinition operation, Map<String, FragmentDefinition> fragments) {
-        QueryComplexity complexity = new QueryComplexity(fragments);
-        complexity.measureFragments();
-        Measure root = complexity.of(operation.getSelectionSet());
-        if (root.selections() > MAX_SELECTIONS) {
-            throw new QueryRejectedException("Query selects more than " + MAX_SELECTIONS
-                    + " fields once its fragments are expanded");
+    /** The document's fragments by name; two of one name are refused, as they would be measured as one. */
+    static Map<String, FragmentDefinition> fragmentsOf(Document document) {
+        Map<String, FragmentDefinition> byName = new HashMap<>();
+        for (FragmentDefinition fragment : document.getDefinitionsOfType(FragmentDefinition.class)) {
+            if (byName.put(fragment.getName(), fragment) != null) {
+                throw new QueryRejectedException("Fragment '" + fragment.getName() + "' is defined more than once");
+            }
         }
+        return byName;
+    }
+
+    /**
+     * The depth of {@code operation}, which the compiler alone expands; throws {@link QueryRejectedException}
+     * for what the class refuses.
+     */
+    static int measure(Document document, OperationDefinition operation) {
+        Measure root = new QueryComplexity(document).of(operation.getSelectionSet());
+        requireWithinLimit(root.selections());
         return root.depth();
+    }
+
+    /**
+     * For a request handed on whole to a GraphQL library, which walks every operation and every fragment: all
+     * of them are counted together, a fragment nothing spreads as well, and their nesting is bounded.
+     */
+    public static void requireBounded(Document document) {
+        QueryComplexity complexity = new QueryComplexity(document);
+        Set<String> spread = new HashSet<>();
+        complexity.spreads.values().forEach(spread::addAll);
+        long selections = 0;
+        for (OperationDefinition operation : document.getDefinitionsOfType(OperationDefinition.class)) {
+            selections = sum(selections, complexity.of(operation.getSelectionSet()).selections());
+            spread.addAll(complexity.spreadsIn(operation.getSelectionSet()));
+        }
+        for (Map.Entry<String, Measure> fragment : complexity.measured.entrySet()) {
+            if (!spread.contains(fragment.getKey())) {
+                selections = sum(selections, fragment.getValue().selections());
+            }
+        }
+        requireWithinLimit(selections);
+        if (complexity.measured.values().stream().anyMatch(body -> body.nesting() >= MAX_FRAGMENT_NESTING)) {
+            throw new QueryRejectedException("Fragments nest deeper than " + MAX_FRAGMENT_NESTING);
+        }
+    }
+
+    private static void requireWithinLimit(long selections) {
+        if (selections > MAX_SELECTIONS) {
+            throw new QueryRejectedException("Query selects more than " + MAX_SELECTIONS
+                    + " fields and fragment spreads once its fragments are expanded");
+        }
     }
 
     /** Measures every fragment children first, so a fragment is measured after what it spreads. */
     private void measureFragments() {
-        Map<String, Set<String>> spreads = new HashMap<>();
-        fragments.forEach((name, fragment) -> spreads.put(name, spreadsIn(fragment.getSelectionSet())));
         for (String name : postOrder(spreads)) {
             measured.put(name, of(fragments.get(name).getSelectionSet()));
         }
@@ -102,7 +150,11 @@ final class QueryComplexity {
     private Set<String> spreadsIn(SelectionSet selectionSet) {
         Set<String> names = new HashSet<>();
         collectSpreads(selectionSet, names);
-        names.retainAll(fragments.keySet());
+        for (String name : names) {
+            if (!fragments.containsKey(name)) {
+                throw new QueryRejectedException("Unknown fragment '" + name + "'");
+            }
+        }
         return names;
     }
 
@@ -120,22 +172,38 @@ final class QueryComplexity {
     }
 
     private Measure of(SelectionSet selectionSet) {
-        if (selectionSet == null) return new Measure(0, 0);
+        if (selectionSet == null) return Measure.NONE;
         long selections = 0;
         int depth = 0;
+        int nesting = 0;
         for (Selection<?> selection : selectionSet.getSelections()) {
             Measure part = switch (selection) {
                 case Field field -> {
                     Measure child = of(field.getSelectionSet());
-                    yield new Measure(1 + child.selections(), 1 + child.depth());
+                    yield new Measure(sum(1, child.selections()), 1 + child.depth(), child.nesting());
                 }
                 case InlineFragment inline -> of(inline.getSelectionSet());
-                case FragmentSpread spread -> measured.getOrDefault(spread.getName(), new Measure(0, 0));
-                default -> new Measure(0, 0);
+                case FragmentSpread spread -> spread(spread.getName());
+                default -> Measure.NONE;
             };
-            selections = Math.min(Long.MAX_VALUE / 2, selections + part.selections());
+            selections = sum(selections, part.selections());
             depth = Math.max(depth, part.depth());
+            nesting = Math.max(nesting, part.nesting());
         }
-        return new Measure(selections, depth);
+        return new Measure(selections, depth, nesting);
+    }
+
+    /** A spread is a selection of its own beside what its fragment selects, and one level of nesting. */
+    private Measure spread(String name) {
+        Measure fragment = measured.get(name);
+        if (fragment == null) {
+            throw new QueryRejectedException("Unknown fragment '" + name + "'");
+        }
+        return new Measure(sum(1, fragment.selections()), fragment.depth(), 1 + fragment.nesting());
+    }
+
+    /** Sums that stay far from overflowing however often fragments double. */
+    private static long sum(long one, long other) {
+        return Math.min(Long.MAX_VALUE / 4, one + other);
     }
 }

@@ -101,9 +101,8 @@ public class SqlCompiler {
         }
         OperationDefinition op = ops.getFirst();
 
-        Map<String, FragmentDefinition> fragments = collectFragments(doc);
-        enforceQueryLimits(op, fragments);
-        fragmentsHolder.set(fragments);
+        enforceDepth(QueryComplexity.measure(doc, op));
+        fragmentsHolder.set(QueryComplexity.fragmentsOf(doc));
 
         try {
             Map<String, Object> params = new HashMap<>();
@@ -117,32 +116,19 @@ public class SqlCompiler {
     }
 
     /**
-     * The limits {@link #compile} holds every operation to, for a request that does not compile (introspection):
-     * a fragment cycle, too many selections once fragments expand, or too deep a query.
+     * The limits of a request that does not compile (introspection), held to the whole document because a
+     * GraphQL library walks all of it: {@link QueryComplexity#requireBounded}, then the depth.
      */
     public void enforceLimits(Document doc) {
+        QueryComplexity.requireBounded(doc);
         var ops = doc.getDefinitionsOfType(OperationDefinition.class);
         if (!ops.isEmpty()) {
-            enforceQueryLimits(ops.getFirst(), collectFragments(doc));
+            enforceDepth(QueryComplexity.measure(doc, ops.getFirst()));
         }
     }
 
-    /** Collect all fragment definitions from the document for later expansion. */
-    private Map<String, FragmentDefinition> collectFragments(Document doc) {
-        Map<String, FragmentDefinition> fragments = new HashMap<>();
-        for (var def : doc.getDefinitionsOfType(FragmentDefinition.class)) {
-            fragments.put(def.getName(), def);
-        }
-        return fragments;
-    }
-
-    /**
-     * Refuses a fragment cycle or an operation that expands to too many selections
-     * ({@link QueryRejectedException}), and an operation deeper than the configured max depth
-     * ({@link IllegalArgumentException}).
-     */
-    private void enforceQueryLimits(OperationDefinition op, Map<String, FragmentDefinition> fragments) {
-        int depth = QueryComplexity.measure(op, fragments);
+    /** An operation deeper than the configured max depth is an {@link IllegalArgumentException}. */
+    private void enforceDepth(int depth) {
         if (maxDepth > 0 && depth > maxDepth) {
             throw new IllegalArgumentException("Query depth " + depth + " exceeds maximum allowed depth of " + maxDepth);
         }
