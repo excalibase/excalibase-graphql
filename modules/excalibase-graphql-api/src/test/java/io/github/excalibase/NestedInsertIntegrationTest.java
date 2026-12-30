@@ -58,6 +58,7 @@ import static io.github.excalibase.support.Expect.status;
 import static io.github.excalibase.PermissionDocs.entry;
 import static io.github.excalibase.PermissionDocs.insert;
 import static io.github.excalibase.PermissionDocs.select;
+import static io.github.excalibase.PermissionDocs.update;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
@@ -282,6 +283,56 @@ class NestedInsertIntegrationTest extends EngineIntegrationTest {
 
         assertThat(jdbc.queryForObject("SELECT c.name FROM orders o JOIN customers c ON c.id = o.customer_id",
                 String.class)).isEqualTo("Ann");
+    }
+
+    // ---- several writes in one mutation ----
+
+    private static final String TWO_TABLES = "mutation { a: createPublicCustomers(input: { name: \"Ann\" })"
+            + " { affected_rows } b: createPublicOrders(input: { note: \"x\", status: \"held\" }) { affected_rows } }";
+
+    @Test
+    void aRoleThatMayWriteOnlyTheFirstFieldsTable_runsNothing() throws Exception {
+        permit(entry(CUSTOMERS, "anon", insert(ANY, "[\"name\"]", "{}")));
+
+        anon(TWO_TABLES).expect(jsonPath("$.errors[0].message", containsString("createPublicOrders")));
+
+        assertNothingWritten();
+    }
+
+    @Test
+    void theSecondFieldFailingItsCheck_rollsBackTheFirst() throws Exception {
+        anonCheckout(ORDER_IS_NEW, ANY);
+
+        anon(TWO_TABLES).expect(jsonPath("$.errors[0].extensions.code").value("permission_check_failed"));
+
+        assertNothingWritten();
+    }
+
+    @Test
+    void aLaterFieldsCheck_seesTheRowAnEarlierFieldInserted() throws Exception {
+        anonCheckout(ANY, ITEM_OF_NEW_ORDER);
+        permit(entry(ORDERS, "anon", insert(ANY, ORDER_COLUMNS, "{}")),
+                entry(ITEMS, "anon", insert(ITEM_OF_NEW_ORDER, "[\"order_id\",\"sku\",\"qty\"]", "{}")));
+
+        anon("mutation { a: createPublicOrders(input: { note: \"x\" }) { affected_rows }"
+                + " b: createPublicOrderItems(input: { order_id: 1, sku: \"a\", qty: 1 }) { affected_rows } }")
+                .expect(jsonPath("$.errors").doesNotExist());
+
+        assertThat(rows("order_items")).isEqualTo(1);
+    }
+
+    @Test
+    void aCollectionWrite_neverTouchesARowTheRoleCannotSee_alsoInASecondField() throws Exception {
+        permit(entry(ORDERS, "clerk", select("{\"status\":{\"_eq\":\"new\"}}", "[\"id\",\"note\",\"status\"]"),
+                update("{\"status\":{\"_eq\":\"new\"}}", ANY, "[\"note\"]", "{}")));
+        jdbc.execute("INSERT INTO orders (status, note) VALUES ('held', 'kept'), ('new', 'old')");
+
+        String write = "updatePublicOrdersCollection(filter: { id: { gt: 0 } }, set: { note: \"seen\" }, atMost: 5) { id }";
+        as("clerk", "mutation { a: " + write + " b: " + write + " }", Map.of())
+                .expect(jsonPath("$.data.a", hasSize(1)))
+                .expect(jsonPath("$.data.b", hasSize(1)));
+
+        assertThat(jdbc.queryForList("SELECT note FROM orders ORDER BY id", String.class)).containsExactly("kept", "seen");
     }
 
     // ---- what comes back ----

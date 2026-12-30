@@ -12,6 +12,8 @@ import io.github.excalibase.spi.MutationCompiler;
 
 import java.util.*;
 
+import static io.github.excalibase.compiler.SqlKeywords.SELECT;
+
 /**
  * Compiles GraphQL query string → single SQL with JSON aggregation.
  * Delegates to QueryBuilder, MutationBuilder, FilterBuilder via SqlDialect.
@@ -146,7 +148,7 @@ public class SqlCompiler {
         }
     }
 
-    /** Compile a MUTATION operation — produces a single CTE or a combined multi-mutation statement. */
+    /** Compile a MUTATION operation — one field is one statement, several are ordered statements. */
     private CompiledQuery compileMutationOperation(OperationDefinition op, Map<String, Object> params,
                                                    Map<String, Object> variables) {
         List<MutationFragment> mutFragments = new ArrayList<>();
@@ -158,20 +160,20 @@ public class SqlCompiler {
         }
         requireKnown(unresolvedFields);
         if (mutFragments.isEmpty()) {
-            return new CompiledQuery("SELECT " + dialect.buildObject(List.of()), params);
+            return new CompiledQuery(SELECT + dialect.buildObject(List.of()), params);
         }
         if (mutFragments.stream().anyMatch(fragment -> fragment.write() != null)) {
             return twoPhase(mutFragments, params);
         }
-        if (mutFragments.stream().anyMatch(fragment -> fragment.nested() != null)) {
+        // Several writes joined into one statement would not see each other: a second write to a row was lost.
+        if (mutFragments.size() > 1 || mutFragments.getFirst().step() != null) {
             return CompiledQuery.sequenced(sequence(mutFragments), params);
         }
-        if (mutFragments.size() == 1 && mutFragments.getFirst().rawSql() != null) {
-            // Single mutation — use existing wrapped path (backward compatible)
-            String wrapped = dialect.wrapMutationResult(mutFragments.get(0).rawSql(), mutFragments.get(0).fieldName());
-            return new CompiledQuery(wrapped, params);
-        }
-        return combineFragments(mutFragments, params);
+        MutationFragment only = mutFragments.getFirst();
+        String sql = only.rawSql() != null
+                ? dialect.wrapMutationResult(only.rawSql(), only.fieldName())
+                : SELECT + dialect.buildObject(List.of("'" + only.fieldName() + "', (" + only.selectSql() + ")"));
+        return new CompiledQuery(sql, params);
     }
 
     /** Compile a QUERY operation — each root selection becomes one JSON entry. */
@@ -184,7 +186,7 @@ public class SqlCompiler {
             }
         }
         requireKnown(unresolvedFields);
-        String sql = "SELECT " + dialect.buildObject(rootResults);
+        String sql = SELECT + dialect.buildObject(rootResults);
         return new CompiledQuery(sql, params);
     }
 
@@ -259,6 +261,7 @@ public class SqlCompiler {
             for (MutationSequence.Step step : frag.sequence().steps()) {
                 mutFragments.add(switch (step) {
                     case MutationSequence.NestedInsert nested -> new MutationFragment(responseKey, null, null, nested);
+                    case MutationSequence.LockedWrite locked -> new MutationFragment(responseKey, null, null, locked);
                     case MutationSequence.Statement statement ->
                             new MutationFragment(responseKey, statement.sql(), null, null);
                 });
@@ -286,51 +289,14 @@ public class SqlCompiler {
     }
 
     /**
-     * Combines multiple CTE mutation fragments into a single atomic SQL statement.
-     *
-     * <p>Each raw fragment looks like:
-     * {@code WITH "alias" AS (INSERT/UPDATE/DELETE ... RETURNING *) SELECT objectSql FROM "alias"}
-     *
-     * <p>Combined result:
-     * {@code WITH "a1" AS (...), "a2" AS (...) SELECT jsonb_build_object('f1', (...), 'f2', (...))}
-     */
-    private CompiledQuery combineFragments(List<MutationFragment> fragments, Map<String, Object> params) {
-        List<String> cteParts = new ArrayList<>();
-        List<String> objectEntries = new ArrayList<>();
-
-        for (MutationFragment fragment : fragments) {
-            if (fragment.rawSql() == null) {
-                objectEntries.add("'" + fragment.fieldName() + "', (" + fragment.selectSql() + ")");
-                continue;
-            }
-            // Split at last ") SELECT" boundary to separate CTE body from SELECT clause
-            int splitIdx = fragment.rawSql().lastIndexOf(") SELECT ");
-            if (splitIdx == -1) continue;
-
-            String ctePart = fragment.rawSql().substring(0, splitIdx + 1); // includes closing ")"
-            String selectPart = fragment.rawSql().substring(splitIdx + 2);  // "SELECT ..."
-
-            // Strip "WITH " prefix from 2nd+ fragments (chained with comma)
-            if (!cteParts.isEmpty() && ctePart.startsWith("WITH ")) {
-                ctePart = ctePart.substring("WITH ".length());
-            }
-            cteParts.add(ctePart);
-            objectEntries.add("'" + fragment.fieldName() + "', (" + selectPart + ")");
-        }
-
-        String sql = String.join(", ", cteParts) + " SELECT " + dialect.buildObject(objectEntries);
-        return new CompiledQuery(sql.trim(), params);
-    }
-
-    /**
      * Every field as its own statement, in order: a table mutation's CTE statement answers its value as
-     * it stands, a function call's rows through a SELECT, a nested insert through its own steps.
+     * it stands, a function call's rows through a SELECT, a nested insert or a locked write through its own step.
      */
     private static MutationSequence sequence(List<MutationFragment> fragments) {
         List<MutationSequence.Step> steps = new ArrayList<>();
         for (MutationFragment fragment : fragments) {
-            if (fragment.nested() != null) {
-                steps.add(fragment.nested());
+            if (fragment.step() != null) {
+                steps.add(fragment.step());
             } else if (fragment.rawSql() != null) {
                 steps.add(new MutationSequence.Statement(fragment.fieldName(), fragment.rawSql()));
             } else {
@@ -342,12 +308,12 @@ public class SqlCompiler {
 
     /**
      * A table mutation's CTE statement ({@code rawSql}), a function call's rows ({@code selectSql}), a
-     * nested insert run as ordered statements ({@code nested}), or a write without RETURNING ({@code write}).
+     * write that takes more than one statement ({@code step}), or a write without RETURNING ({@code write}).
      */
     private record MutationFragment(String fieldName, String rawSql, String selectSql,
-                                    MutationSequence.NestedInsert nested, TwoPhaseWrite write) {
-        MutationFragment(String fieldName, String rawSql, String selectSql, MutationSequence.NestedInsert nested) {
-            this(fieldName, rawSql, selectSql, nested, null);
+                                    MutationSequence.Step step, TwoPhaseWrite write) {
+        MutationFragment(String fieldName, String rawSql, String selectSql, MutationSequence.Step step) {
+            this(fieldName, rawSql, selectSql, step, null);
         }
 
         MutationFragment(String fieldName, TwoPhaseWrite write) {
@@ -408,7 +374,7 @@ public class SqlCompiler {
         public static CompiledQuery twoPhase(TwoPhaseWrite write, Map<String, Object> params) {
             return new CompiledQuery(null, params, write, null);
         }
-        /** True when the mutation runs as ordered statements in one transaction (a nested insert). */
+        /** True when the mutation runs as ordered statements in one transaction. */
         public boolean isSequenced() { return sequence != null; }
         /** True when the write has no RETURNING: its executor writes, then reads the written rows back. */
         public boolean isTwoPhase() { return write != null; }

@@ -1,6 +1,7 @@
 package io.github.excalibase.compiler;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * SQL keyword constants and helper methods for building SQL fragments.
@@ -85,6 +86,9 @@ public final class SqlKeywords {
     public static final String NOT = "NOT ";
     public static final String COUNT_ALL = "count(*)";
     public static final String CTID = "ctid";
+    /** Which table of a partitioned or inherited one holds a row. */
+    public static final String TABLEOID = "tableoid";
+    public static final String P_LOCKED_ROWS = "locked_rows_";
     public static final String ASC = "ASC";
     public static final String DESC = "DESC";
     public static final String INNER_ALIAS = "__inner";
@@ -154,11 +158,45 @@ public final class SqlKeywords {
         return quotedCol + ASSIGN + PARAM_PREFIX + paramName + cast;
     }
 
-    /** Build WHERE ... IN (SELECT ctid ...) for collection mutations */
+    /**
+     * Build WHERE ... IN (SELECT tableoid, ctid ...) for collection mutations. The ctid alone does not name a row:
+     * two partitions, or a table and one that inherits it, hold rows at the same ctid.
+     */
     public static String ctidSubquery(String table, String innerAlias, String filterWhere, String limitParam) {
-        return WHERE + CTID + IN + parens(
-                SELECT + CTID + FROM + table + " " + innerAlias + filterWhere + LIMIT + PARAM_PREFIX + limitParam
+        String picked = joinCols(List.of(innerAlias + "." + TABLEOID, innerAlias + "." + CTID));
+        return WHERE + parens(joinCols(List.of(TABLEOID, CTID))) + IN + parens(
+                SELECT + picked + FROM + table + " " + innerAlias + filterWhere + LIMIT + PARAM_PREFIX + limitParam
         );
+    }
+
+    /**
+     * The rows of a Collection write by their key, each locked: a row another request is changing is waited
+     * for and its condition read again, not left out. Materialized, so the pick runs once and holds its limit.
+     * The table goes with the key: one that inherits this one can hold the same key.
+     */
+    public static String lockedKeySubquery(List<String> keys, String table, String innerAlias, String filterWhere,
+                                           String limitParam, String lock) {
+        List<String> named = Stream.concat(Stream.of(TABLEOID), keys.stream()).toList();
+        String columns = joinCols(named.stream().map(column -> innerAlias + "." + column).toList());
+        return WHERE + parens(joinCols(named)) + IN + parens("WITH __pick AS MATERIALIZED "
+                + parens(SELECT + columns + FROM + table + " " + innerAlias + filterWhere + LIMIT + PARAM_PREFIX
+                        + limitParam + lock)
+                + " SELECT * FROM __pick");
+    }
+
+    /** Locks the rows of a Collection write and answers where each is: its table (a partition) and ctid. */
+    public static String lockRowPlaces(String table, String innerAlias, String filterWhere, String limitParam,
+                                       String lock) {
+        return "SELECT coalesce(jsonb_agg(jsonb_build_array(p.t, p.c)), '[]')::text FROM "
+                + parens(SELECT + innerAlias + ".tableoid AS t, " + innerAlias + "." + CTID + " AS c" + FROM + table
+                        + " " + innerAlias + filterWhere + LIMIT + PARAM_PREFIX + limitParam + lock) + " p";
+    }
+
+    /** The rows {@link #lockRowPlaces} answered, bound to {@code rowsParam}; the ctid list lets Postgres go straight to them. */
+    public static String lockedPlaces(String rowsParam) {
+        String rows = " FROM jsonb_array_elements(CAST(" + PARAM_PREFIX + rowsParam + " AS jsonb)) e";
+        return WHERE + CTID + " = ANY(ARRAY(SELECT (e->>1)::tid" + rows + "))" + AND
+                + "(tableoid, " + CTID + ")" + IN + parens("SELECT (e->>0)::oid, (e->>1)::tid" + rows);
     }
 
     /** Build condition: "alias.col = other.col" */

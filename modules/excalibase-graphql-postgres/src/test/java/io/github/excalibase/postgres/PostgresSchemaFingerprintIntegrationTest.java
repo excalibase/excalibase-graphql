@@ -126,6 +126,15 @@ class PostgresSchemaFingerprintIntegrationTest {
     }
 
     @Test
+    @DisplayName("row security switched on, forced, unforced and off moves it")
+    void rowSecurity() {
+        assertMoves("ALTER TABLE parents ENABLE ROW LEVEL SECURITY");
+        assertMoves("ALTER TABLE parents FORCE ROW LEVEL SECURITY");
+        assertMoves("ALTER TABLE parents NO FORCE ROW LEVEL SECURITY");
+        assertMoves("ALTER TABLE parents DISABLE ROW LEVEL SECURITY");
+    }
+
+    @Test
     @DisplayName("a schema renamed moves it")
     void schemaRename() {
         assertMoves("ALTER SCHEMA renamable RENAME TO renamed");

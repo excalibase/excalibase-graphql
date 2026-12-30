@@ -58,6 +58,8 @@ public class SchemaInfo {
     private final Map<String, List<ComputedField>> computedFields = new HashMap<>();
     // set of view names (read-only — no mutations)
     private final Set<String> viewNames = new HashSet<>();
+    // tables whose rows the database login may delete but not lock: no UPDATE right, or its row security applies
+    private final Set<String> unlockedDeletes = new HashSet<>();
     // functions and procedures as reflected: name → FunctionInfo
     private final Map<String, FunctionInfo> functions = new LinkedHashMap<>();
     // composite types: typeName → list of fields
@@ -97,6 +99,7 @@ public class SchemaInfo {
         writeOnlyTables.remove(table);
         primaryKeys.remove(table);
         viewNames.remove(table);
+        unlockedDeletes.remove(table);
         computedFields.remove(table);
         // Clean column enum type entries
         if (cols != null) {
@@ -131,6 +134,7 @@ public class SchemaInfo {
         autoIncrementColumns.clear();
         computedFields.clear();
         viewNames.clear();
+        unlockedDeletes.clear();
         functions.clear();
         compositeTypes.clear();
     }
@@ -397,6 +401,15 @@ public class SchemaInfo {
 
     public void addView(String viewName) {
         viewNames.add(viewName);
+    }
+
+    /** A delete of rows of {@code table} picks them without locking them first: the database would refuse the lock. */
+    public void deleteWithoutLock(String table) {
+        unlockedDeletes.add(table);
+    }
+
+    public boolean locksBeforeDelete(String table) {
+        return !unlockedDeletes.contains(table);
     }
 
     public void addEnumValue(String enumTypeName, String label) {

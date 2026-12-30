@@ -10,6 +10,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SchemaMergerTest {
 
     @Test
+    void aTableDeletedFromWithoutARowLock_staysSoUnderItsQualifiedName() {
+        SchemaInfo source = new SchemaInfo();
+        source.addColumn("ledger", "id", "int");
+        source.addColumn("seats", "id", "int");
+        source.deleteWithoutLock("ledger");
+        SchemaInfo target = new SchemaInfo();
+
+        new SchemaMerger().merge(target, "app", source);
+
+        assertThat(target.locksBeforeDelete("app.ledger")).isFalse();
+        assertThat(target.locksBeforeDelete("app.seats")).isTrue();
+    }
+
+    @Test
     void aMergedColumnKeepsItsFullTextIndex() {
         SchemaInfo source = new SchemaInfo();
         source.addColumn("article", "body", "text");

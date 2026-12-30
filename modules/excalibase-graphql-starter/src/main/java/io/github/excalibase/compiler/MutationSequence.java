@@ -3,10 +3,11 @@ package io.github.excalibase.compiler;
 import java.util.List;
 
 /**
- * A mutation run as statements, in order, in one transaction. A nested insert needs this: Hasura inserts
- * the rows an object relationship points at, then the row, then the rows of its array relationships,
- * each as its own statement, so a row's check sees every row inserted before it in the mutation and none
- * inserted after. When an operation holds a nested insert, every field of it runs this way, in order.
+ * A mutation run as statements, in order, in one transaction: several root fields, so each sees what the
+ * ones before it wrote, or one field that takes more than one statement. A nested insert is such a field:
+ * Hasura inserts the rows an object relationship points at, then the row, then the rows of its array
+ * relationships, each as its own statement, so a row's check sees every row inserted before it in the
+ * mutation and none inserted after.
  */
 public record MutationSequence(List<Step> steps) {
 
@@ -15,12 +16,20 @@ public record MutationSequence(List<Step> steps) {
     }
 
     /** One root field of the operation, answered under {@code responseKey}. */
-    public sealed interface Step permits Statement, NestedInsert {
+    public sealed interface Step permits Statement, NestedInsert, LockedWrite {
         String responseKey();
     }
 
     /** A field answered by one statement whose single column is the field's JSON value. */
     public record Statement(String responseKey, String sql) implements Step {
+    }
+
+    /**
+     * A write of rows picked by a condition from a table without a key to name them by: {@code lockSql} locks
+     * them and answers where they are, which {@code sql} reads from {@code rowsParam}. It takes two statements
+     * because one does not see the new place of a row another request changed while it waited for the lock.
+     */
+    public record LockedWrite(String responseKey, String lockSql, String rowsParam, String sql) implements Step {
     }
 
     /**

@@ -1,6 +1,7 @@
 package io.github.excalibase.postgres;
 
 import graphql.parser.Parser;
+import io.github.excalibase.compiler.MutationSequence;
 import io.github.excalibase.compiler.SqlCompiler;
 import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.schema.TableAccess;
@@ -50,12 +51,13 @@ class InsertOnlyCompileTest {
     }
 
     @Test
-    void createAndMultipleInserts_combineIntoOneStatement() {
+    void severalInserts_areOrderedStatements() {
         SqlCompiler.CompiledQuery compiled = compiler().compile(Parser.parse("mutation { "
                 + "one: createPublicMessages(input: { body: \"x\" }) { affected_rows } "
                 + "two: createPublicMessages(input: { body: \"y\" }) { affected_rows } }"));
 
-        assertThat(compiled.sql()).contains("'one'").contains("'two'");
+        assertThat(compiled.sequence().steps()).extracting(MutationSequence.Step::responseKey)
+                .containsExactly("one", "two");
     }
 
     @Test

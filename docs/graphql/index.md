@@ -242,6 +242,22 @@ See [Functions →](../features/functions.md) for full documentation.
 
 ---
 
+## Several writes in one mutation
+
+On a SQL database the write fields of one mutation run one after another, in the order sent, in one
+transaction. A later field sees what earlier ones wrote, so two writes to one row are both saved. If one
+fails, none is saved. On Postgres all of them together get the time one statement would.
+
+Because each field is its own statement, a foreign key that is not deferred is checked after each one:
+create a parent before its children, and delete children before their parent.
+
+`update…Collection` and `deleteFrom…Collection` lock the rows they pick (up to `atMost`). A row another
+request is changing is waited for, and written only if it still matches the filter. On a Postgres view, and
+for a delete on a table the database login may not update or one under the database's own row security,
+rows are not locked and such a row can be left out.
+
+---
+
 ## Filtering
 
 Every query accepts a `where` argument with per-column filter inputs.
