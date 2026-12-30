@@ -139,6 +139,18 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    @DisplayName("a bad introspection on the admin port shows nothing of the engine's code")
+    void anIntrospectionErrorShowsNothingInternal() {
+        for (String query : List.of("query A { __typename } query B { __typename }", "{ __schema { nothing } }",
+                "query($n: String!) { __type(name: $n) { name } }")) {
+            HttpAnswer answer = run(query);
+
+            assertThat(answer.body()).contains("\"errors\"", "\"message\"")
+                    .doesNotContain("stackTrace", "className", "java.", ".java", "graphql.");
+        }
+    }
+
+    @Test
     @DisplayName("without a role the request runs as service and sees every column")
     void serviceSeesEverything() {
         HttpAnswer answer = run(NOTES);

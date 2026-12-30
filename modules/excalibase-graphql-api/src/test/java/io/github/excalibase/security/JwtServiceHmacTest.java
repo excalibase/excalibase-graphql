@@ -30,6 +30,25 @@ class JwtServiceHmacTest {
     }
 
     @Test
+    @DisplayName("a refusal names no class, though a WebSocket handshake answers its words")
+    void refusalsNameNoClass() throws Exception {
+        JwtService svc = new JwtService(SECRET).requireAudience(false, null);
+        JWTClaimsSet numberForText = new JWTClaimsSet.Builder()
+                .subject("42")
+                .claim("projectId", 5)
+                .expirationTime(Date.from(Instant.now().plusSeconds(3600)))
+                .build();
+
+        for (String token : java.util.List.of(signHmac(SECRET, numberForText), "not-a-token", "e30.e30.e30",
+                "eyJhbGciOjF9.e30.e30", "W10.e30.e30")) {
+            assertThatThrownBy(() -> svc.verify(token))
+                    .isInstanceOf(JwtVerificationException.class)
+                    .satisfies(refused -> assertThat(refused.getMessage())
+                            .doesNotContainPattern("java\\.|Exception|\\bclass |com\\.|\\.java"));
+        }
+    }
+
+    @Test
     @DisplayName("HMAC constructor rejects a short secret")
     void hmacCtor_shortSecret_throws() {
         assertThatThrownBy(() -> new JwtService("too-short"))

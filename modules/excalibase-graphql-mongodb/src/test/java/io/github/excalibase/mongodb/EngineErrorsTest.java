@@ -4,6 +4,7 @@ import org.bson.Document;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -174,6 +175,25 @@ class EngineErrorsTest {
         engine(recording(seen)).execute("{ orders { __typename } }", Map.of(), Fixtures.caller("u"));
 
         assertThat(seen.getFirst().getLast().get("$project", Document.class)).isEqualTo(new Document("_id", 1));
+    }
+
+    @Test
+    void anErrorOfTheRequestItselfCarriesNothingOfTheJavaObject() {
+        var engine = engine(new FakeRunner());
+        List<Map<String, Object>> answers = new ArrayList<>();
+        answers.add(engine.execute("query A { __typename } query B { __typename }", Map.of(), Fixtures.caller("u")));
+        answers.add(engine.execute("{ orders { nothing } }", Map.of(), Fixtures.caller("u")));
+        answers.add(engine.execute("{ __schema {", Map.of(), Fixtures.caller("u")));
+        String byId = "query($n: String!) { __type(name: $n) { name } }";
+        String limited = "query($l: Int) { orders(limit: $l) { id } }";
+        for (Object value : List.of(new LinkedHashMap<>(Map.of("a", 1)), new ArrayList<>(List.of("a", "b")))) {
+            answers.add(engine.execute(byId, Map.of("n", value), Fixtures.caller("u")));
+            answers.add(engine.execute(limited, Map.of("l", value), Fixtures.caller("u")));
+        }
+
+        assertThat(answers).allSatisfy(answer -> assertThat(answer.toString())
+                .contains("errors", "message")
+                .doesNotContain("stackTrace", "className", "java.", ".java", "LinkedHashMap", "ArrayList"));
     }
 
     @Test

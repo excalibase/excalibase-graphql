@@ -503,6 +503,25 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    void aBadRequestOnADocumentDatabase_showsNothingOfTheEnginesCode() {
+        List<Map<String, Object>> requests = List.of(
+                Map.of("query", "query A { __typename } query B { __typename }", "operationName", "Nothing"),
+                Map.of("query", "{ __schema { nothing } }"),
+                Map.of("query", "query($n: String!) { __type(name: $n) { name } }"),
+                Map.of("query", "query($n: String!) { __type(name: $n) { name } }", "variables", Map.of("n", Map.of("a", 1))),
+                Map.of("query", "query($l: Int) { orders(limit: $l) { id } }", "variables", Map.of("l", List.of("a", "b"))),
+                Map.of("query", "{ __schema {"));
+
+        for (Map<String, Object> request : requests) {
+            HttpAnswer answer = http.postJson("/" + PROJECT_A + "/graphql", request,
+                    AUTHORIZATION, "Bearer " + token(PROJECT_A, "user"));
+
+            assertThat(answer.body()).as("%s", request).contains(ERRORS, "message")
+                    .doesNotContain("stackTrace", "className", "java.", ".java", "graphql.", "LinkedHashMap", "ArrayList");
+        }
+    }
+
+    @Test
     void thePermissionsOfA_doNotGovernB() {
         HttpAnswer answer = graphql(PROJECT_B, token(PROJECT_B, "user"), QUERY);
         HttpAnswer rest = rest(PROJECT_B, token(PROJECT_B, "user"));

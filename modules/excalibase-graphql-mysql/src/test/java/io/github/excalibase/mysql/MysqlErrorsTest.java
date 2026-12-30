@@ -178,4 +178,31 @@ class MysqlErrorsTest {
         assertThat(dialect.describeError(new SQLException("Internal error in the regular expression library.",
                 "HY000", 3687))).isEmpty();
     }
+
+    /** MySQL quotes the value it refused; a JSON object reaches it as a written-out Java object, class names and all. */
+    private static final String SERIALIZED = "\\xAC\\xED\\x00\\x05sr\\x00\\x17java.util.LinkedHashMap4";
+
+    private static io.github.excalibase.errors.DataError refusal(String message, int code) {
+        return MysqlErrors.describe(new java.sql.SQLException(message, "HY000", code)).orElseThrow();
+    }
+
+    @org.junit.jupiter.api.Test
+    void aWrittenOutObjectIsNotQuotedBack() {
+        var error = refusal("Incorrect integer value: '" + SERIALIZED + "' for column 'qty' at row 1", 1366);
+
+        org.assertj.core.api.Assertions.assertThat(error.message()).isEqualTo("Invalid value for column 'qty'");
+        org.assertj.core.api.Assertions.assertThat(error.code()).isEqualTo(io.github.excalibase.errors.DataError.INVALID_VALUE);
+    }
+
+    @org.junit.jupiter.api.Test
+    void aWrittenOutObjectWithoutAColumnIsNotQuotedBack() {
+        org.assertj.core.api.Assertions.assertThat(refusal("Truncated incorrect INTEGER value: '" + SERIALIZED + "'", 1292)
+                .message()).isEqualTo("Invalid value");
+    }
+
+    @org.junit.jupiter.api.Test
+    void anyOtherRefusedValueIsStillQuoted() {
+        org.assertj.core.api.Assertions.assertThat(refusal("Incorrect integer value: 'ten' for column 'qty' at row 1", 1366)
+                .message()).contains("'ten'", "'qty'");
+    }
 }

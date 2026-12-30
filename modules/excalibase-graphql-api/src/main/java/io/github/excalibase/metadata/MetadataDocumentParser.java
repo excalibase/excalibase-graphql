@@ -169,7 +169,7 @@ public final class MetadataDocumentParser {
         } catch (StackOverflowError _) {
             throw new MetadataDocumentException("document: is nested too deeply");
         } catch (RuntimeException e) {
-            throw new MetadataDocumentException("document: cannot be read (" + e.getClass().getSimpleName() + ")", e);
+            throw new MetadataDocumentException("document: cannot be read", e);
         }
     }
 
