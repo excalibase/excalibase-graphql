@@ -172,6 +172,29 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
         assertThat(run(OWNERS).body()).contains("ann").doesNotContain("cy");
     }
 
+    private HttpAnswer runNamed(String query, String operationName, String... extra) {
+        String[] headers = new String[extra.length + 2];
+        headers[0] = HEADER;
+        headers[1] = SECRET;
+        System.arraycopy(extra, 0, headers, 2, extra.length);
+        return admin.postJson(DATA, Map.of("query", query, "operationName", operationName), headers);
+    }
+
+    @Test
+    @DisplayName("view as a role judges the named operation: a mutation beside the named query neither refuses nor runs")
+    void viewAsJudgesTheNamedOperation() {
+        String document = "mutation M " + INSERT.substring("mutation ".length()) + " query Q " + COLUMNS;
+
+        HttpAnswer read = runNamed(document, "Q", VIEW_AS, CLERK);
+        HttpAnswer write = runNamed(document, "M", VIEW_AS, CLERK);
+
+        assertThat(read.status()).as(read.body()).isEqualTo(200);
+        assertThat(read.body()).contains("\"amount\"").doesNotContain("errors");
+        assertThat(write.status()).isEqualTo(403);
+        assertThat(run(OWNERS).body()).doesNotContain("cy");
+        assertThat(auditLines()).noneMatch(line -> line.startsWith("admin_data_write "));
+    }
+
     @Test
     @DisplayName("view as service spelt out is the same as no role")
     void viewAsServiceIsService() {

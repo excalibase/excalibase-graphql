@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.ObjectReader;
 import io.github.excalibase.compiler.ParsedQueries;
+import io.github.excalibase.compiler.RequestedOperation;
 import io.github.excalibase.schema.NamingUtils;
 import io.github.excalibase.cdc.CDCEvent;
 import io.github.excalibase.cdc.SubscriptionService;
@@ -14,6 +15,7 @@ import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
 import io.github.excalibase.security.JwtService;
 import io.github.excalibase.security.Principal;
+import graphql.GraphQLException;
 import graphql.language.Document;
 import graphql.language.Field;
 import graphql.language.OperationDefinition;
@@ -257,7 +259,13 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
         }
 
         // Extract table name and field name from subscription query
-        String[] extracted = extractTableAndFieldFromSubscription(query);
+        String[] extracted;
+        try {
+            extracted = extractTableAndFieldFromSubscription(query, payloadMap.get("operationName"));
+        } catch (OperationNotChosen refused) {
+            sendError(session, id, refused.getMessage());
+            return;
+        }
         if (extracted.length == 0) {
             sendError(session, id, "Could not extract table name from subscription query");
             return;
@@ -405,11 +413,12 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
      * E.g., "subscription { customerChanges { operation table data } }" -> ["customer", "customerChanges"]
      * E.g., "subscription { orderItemsChanges { ... } }" -> ["order_items", "orderItemsChanges"]
      *
-     * @return [tableName, fieldName] or null if parsing fails
+     * @return [tableName, fieldName], empty if parsing fails
+     * @throws OperationNotChosen the request's operationName picks no one operation
      */
-    String[] extractTableAndFieldFromSubscription(String query) {
+    String[] extractTableAndFieldFromSubscription(String query, Object operationName) {
         try {
-            Document doc = parsedQueries.parse(query);
+            Document doc = chosen(parsedQueries.parse(query), operationName);
             List<OperationDefinition> ops = doc.getDefinitionsOfType(OperationDefinition.class);
             if (ops.isEmpty()) {
                 return new String[0];
@@ -429,12 +438,29 @@ public class GraphQLWebSocketHandler extends TextWsHandler {
                     }
                 }
             }
+        } catch (OperationNotChosen refused) {
+            throw refused;
         } catch (Exception e) {
             // The query is client input: its size and the parser's reason are enough to diagnose.
             log.warn("Failed to parse a subscription query of {} characters: {}",
                     query == null ? 0 : query.length(), e.getClass().getSimpleName());
         }
         return new String[0];
+    }
+
+    private static Document chosen(Document document, Object operationName) {
+        try {
+            return RequestedOperation.of(document, RequestedOperation.name(operationName));
+        } catch (GraphQLException | IllegalArgumentException refused) {
+            throw new OperationNotChosen(refused.getMessage());
+        }
+    }
+
+    /** The message names the request's own mistake, so the subscriber is told it. */
+    static final class OperationNotChosen extends RuntimeException {
+        OperationNotChosen(String message) {
+            super(message);
+        }
     }
 
     private void sendError(WsSession session, String id, String message) {

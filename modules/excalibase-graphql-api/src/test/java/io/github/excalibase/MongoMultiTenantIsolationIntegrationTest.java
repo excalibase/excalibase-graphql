@@ -31,6 +31,10 @@ import org.bson.Document;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.api.Timeout;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
@@ -387,6 +391,83 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
             root.getDatabase(DB_A).getCollection(ORDERS).deleteMany(Filters.eq("label", "written-by-a"));
             root.getDatabase(DB_B).getCollection(ORDERS).deleteMany(Filters.eq("label", "written-by-b"));
         }
+    }
+
+    @Test
+    void aDocumentDatabase_runsOnlyTheNamedOperation() {
+        String document = "mutation M { createOrders(input: {owner: \"bob\", label: \"named\"}) { id } } "
+                + "query Q { orders { label } }";
+
+        HttpAnswer read = named(document, "Q");
+        for (String refused : new String[] {null, "", "X"}) {
+            assertThat(named(document, refused).body()).as("name " + refused).contains(ERRORS).doesNotContain("\"data\"");
+        }
+        HttpAnswer single = named("mutation M { createOrders(input: {owner: \"bob\", label: \"named\"}) { id } }", "Q");
+
+        assertThat(named("{ orders {", "Q").body()).as("the engine says why").contains("Invalid syntax");
+
+        assertThat(read.body()).contains(LABEL_A).doesNotContain(ERRORS);
+        assertThat(single.body()).contains("Unknown operation named 'Q'.");
+        assertThat(labelsInMongo(DB_A)).doesNotContain("named");
+        assertThat(named(document, "M").body()).doesNotContain(ERRORS);
+        assertThat(labelsInMongo(DB_A)).contains("named");
+        try (MongoClient root = root()) {
+            root.getDatabase(DB_A).getCollection(ORDERS).deleteMany(Filters.eq("label", "named"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            // only the other operation uses it, directly and through another fragment
+            "query Other { orders { ...F } } query Q { orders { label } } fragment F on Orders { label }",
+            "mutation Other { createOrders(input: {owner: \"bob\", label: \"named\"}) { ...F } } "
+                    + "query Q { orders { label } } fragment F on Orders { ...G } fragment G on Orders { id }",
+            // each its own, one both use, and a cycle only the other uses
+            "query Other { orders { ...F } } query Q { orders { ...G } } "
+                    + "fragment F on Orders { id } fragment G on Orders { label }",
+            "query Other { orders { ...F } } query Q { orders { ...F } } fragment F on Orders { label }",
+            "query Other { orders { ...A } } query Q { orders { label } } "
+                    + "fragment A on Orders { ...B } fragment B on Orders { ...A }",
+            "query Other { orders { id } } query Q { __typename orders { ...G } } fragment G on Orders { label }"})
+    void aDocumentDatabase_answersBesideFragmentsOfAnotherOperation(String document) {
+        HttpAnswer answer = named(document, "Q");
+
+        assertThat(answer.body()).contains(LABEL_A).doesNotContain(ERRORS);
+        assertThat(labelsInMongo(DB_A)).doesNotContain("named");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "query Q { orders { ...A } } fragment A on Orders { ...B } fragment B on Orders { ...A }|FragmentCycle",
+            "query Q { orders { id } } fragment Orphan on Orders { label }|UnusedFragment"})
+    @Timeout(10)
+    void aDocumentDatabase_refusesACycleItUses_andAFragmentNobodyUses(String named, String refusal) {
+        HttpAnswer answer = named("query Other { orders { id } } " + named, "Q");
+
+        assertThat(answer.body()).contains(refusal).doesNotContain(LABEL_A);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 3})
+    @Timeout(10)
+    void aDocumentDatabase_answersBesideAThousandFragmentsOfAnotherOperation(int width) {
+        StringBuilder document = new StringBuilder("query Other { orders { ...F0 } } query Q { orders { label } }");
+        for (int i = 0; i < 1000; i++) {
+            document.append(" fragment F").append(i).append(" on Orders {");
+            for (int next = i + 1; next <= Math.min(999, i + width); next++) {
+                document.append(" ...F").append(next);
+            }
+            document.append(i == 999 ? " id }" : " }");
+        }
+
+        assertThat(named(document.toString(), "Q").body()).contains(LABEL_A).doesNotContain(ERRORS);
+    }
+
+    private HttpAnswer named(String query, String operationName) {
+        Map<String, Object> body = new java.util.HashMap<>();
+        body.put("query", query);
+        body.put("operationName", operationName);
+        return http.postJson("/" + PROJECT_A + "/graphql", body, AUTHORIZATION, "Bearer " + token(PROJECT_A, "user"));
     }
 
     @Test
