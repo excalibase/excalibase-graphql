@@ -26,6 +26,7 @@ final class ConnectionGate implements ConnectionPressure {
     private final Deque<Waiter> waiting = new ArrayDeque<>();
     private final AtomicInteger idleConnections = new AtomicInteger();
     private final int maxRefusing;
+    private final QuietConnections quiet = new QuietConnections(this::isFull);
     private int refusing;
     private int open;
 
@@ -41,7 +42,15 @@ final class ConnectionGate implements ConnectionPressure {
     }
 
     /** ADMITTED took a slot; QUEUED fires {@link Waiter#admitted} later; REFUSED was not queued at all. */
-    synchronized Outcome tryAdmit(Waiter waiter) {
+    Outcome tryAdmit(Waiter waiter) {
+        Outcome outcome = takePlace(waiter);
+        if (outcome != Outcome.ADMITTED) {
+            quiet.closeLongest();   // outside the gate's lock: the quiet connections ask the gate if it is full
+        }
+        return outcome;
+    }
+
+    private synchronized Outcome takePlace(Waiter waiter) {
         if (open < maxConnections) {
             open++;
             return Outcome.ADMITTED;
@@ -105,6 +114,10 @@ final class ConnectionGate implements ConnectionPressure {
     @Override
     public synchronized boolean isFull() {
         return open >= maxConnections;
+    }
+
+    QuietConnections quiet() {
+        return quiet;
     }
 
     /** Open connections waiting between requests. */
