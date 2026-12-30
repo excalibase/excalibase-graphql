@@ -66,7 +66,7 @@ public final class CuttableProxy implements AutoCloseable {
                 open.add(database);
                 Thread.ofVirtual().start(() -> relay(client, database, true));
                 Thread.ofVirtual().start(() -> relay(database, client, false));
-            } catch (IOException e) {
+            } catch (IOException _) {
                 return;
             }
         }
@@ -83,7 +83,7 @@ public final class CuttableProxy implements AutoCloseable {
                 out.write(buffer, 0, read);
                 out.flush();
             }
-        } catch (IOException ignored) {
+        } catch (IOException _) {
             // the other side closed
         } finally {
             close(from);
@@ -98,7 +98,7 @@ public final class CuttableProxy implements AutoCloseable {
     private static void close(Socket socket) {
         try {
             socket.close();
-        } catch (IOException ignored) {
+        } catch (IOException _) {
             // already gone
         }
     }
@@ -107,7 +107,7 @@ public final class CuttableProxy implements AutoCloseable {
     public void close() {
         try {
             server.close();
-        } catch (IOException ignored) {
+        } catch (IOException _) {
             // already gone
         }
         open.forEach(CuttableProxy::close);

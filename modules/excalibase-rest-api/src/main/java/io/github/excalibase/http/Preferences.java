@@ -140,7 +140,7 @@ public final class Preferences {
             } else {
                 part.append(c);
                 quoted = valueStarts && c == '"';
-                valueStarts = (c == '=' && !inValue) || (valueStarts && Character.isWhitespace(c));
+                valueStarts = isBeforeValue(c, valueStarts, inValue);
                 inValue |= c == '=';
             }
         }
@@ -148,6 +148,11 @@ public final class Preferences {
         if (quoted) {
             refuse("Invalid Prefer: a quoted value is not closed");
         }
+    }
+
+    /** Whether the value is still to come after {@code c}: the first equals sign, or white space behind it. */
+    private static boolean isBeforeValue(char c, boolean valueStarts, boolean inValue) {
+        return (c == '=' && !inValue) || (valueStarts && Character.isWhitespace(c));
     }
 
     /** {@code parameter}: the part follows a semicolon, so it qualifies a preference and is not one itself. */

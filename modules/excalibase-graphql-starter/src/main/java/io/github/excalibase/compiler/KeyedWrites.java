@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Function;
-import java.util.function.LongConsumer;
 
 import static io.github.excalibase.compiler.SqlKeywords.*;
 
