@@ -48,13 +48,21 @@ class MutationSequenceTimeLimitIntegrationTest {
 
     @Test
     void aStatementRunningPastWhatIsLeft_isCancelled() {
-        assertThatThrownBy(() -> run(Duration.ofSeconds(2), sleep("a", 1.2), sleep("b", 1.8)))
+        Duration limit = Duration.ofSeconds(2);
+        MutationSequence.Statement first = sleep("a", 1.2);
+        MutationSequence.Statement second = sleep("b", 1.8);
+
+        assertThatThrownBy(() -> run(limit, first, second))
                 .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("57014"));
     }
 
     @Test
     void noStatementStarts_onceTheTimeIsSpent() {
-        assertThatThrownBy(() -> run(Duration.ofMillis(100), sleep("a", 0.3), sleep("b", 0)))
+        Duration limit = Duration.ofMillis(100);
+        MutationSequence.Statement first = sleep("a", 0.3);
+        MutationSequence.Statement second = sleep("b", 0);
+
+        assertThatThrownBy(() -> run(limit, first, second))
                 .isInstanceOfSatisfying(SQLException.class, e -> assertThat(e.getSQLState()).isEqualTo("57014"));
     }
 }

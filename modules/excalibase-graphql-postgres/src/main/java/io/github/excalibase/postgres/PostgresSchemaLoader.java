@@ -79,7 +79,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
             SELECT concat_ws('|',
               (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', n.oid, n.nspname))::bigint), 0)
                  FROM pg_namespace n WHERE n.oid IN (SELECT oid FROM ns)),
-              (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', c.oid, c.relname, c.relkind, c.relnamespace, c.relacl, c.relrowsecurity))::bigint), 0)
+              (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', c.oid, c.relname, c.relkind, c.relnamespace, c.relacl, c.relrowsecurity,
+                        c.relforcerowsecurity))::bigint), 0)
                  FROM pg_class c WHERE c.relnamespace IN (SELECT oid FROM ns)),
               (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', a.attrelid, a.attname, a.attnum, a.atttypid,
                         a.atttypmod, a.attnotnull, a.attisdropped, a.attacl))::bigint), 0)

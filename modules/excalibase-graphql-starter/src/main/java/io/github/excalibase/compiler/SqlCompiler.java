@@ -12,6 +12,8 @@ import io.github.excalibase.spi.MutationCompiler;
 
 import java.util.*;
 
+import static io.github.excalibase.compiler.SqlKeywords.SELECT;
+
 /**
  * Compiles GraphQL query string → single SQL with JSON aggregation.
  * Delegates to QueryBuilder, MutationBuilder, FilterBuilder via SqlDialect.
@@ -158,7 +160,7 @@ public class SqlCompiler {
         }
         requireKnown(unresolvedFields);
         if (mutFragments.isEmpty()) {
-            return new CompiledQuery("SELECT " + dialect.buildObject(List.of()), params);
+            return new CompiledQuery(SELECT + dialect.buildObject(List.of()), params);
         }
         if (mutFragments.stream().anyMatch(fragment -> fragment.write() != null)) {
             return twoPhase(mutFragments, params);
@@ -170,7 +172,7 @@ public class SqlCompiler {
         MutationFragment only = mutFragments.getFirst();
         String sql = only.rawSql() != null
                 ? dialect.wrapMutationResult(only.rawSql(), only.fieldName())
-                : "SELECT " + dialect.buildObject(List.of("'" + only.fieldName() + "', (" + only.selectSql() + ")"));
+                : SELECT + dialect.buildObject(List.of("'" + only.fieldName() + "', (" + only.selectSql() + ")"));
         return new CompiledQuery(sql, params);
     }
 
@@ -184,7 +186,7 @@ public class SqlCompiler {
             }
         }
         requireKnown(unresolvedFields);
-        String sql = "SELECT " + dialect.buildObject(rootResults);
+        String sql = SELECT + dialect.buildObject(rootResults);
         return new CompiledQuery(sql, params);
     }
 
