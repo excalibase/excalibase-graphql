@@ -167,14 +167,8 @@ public final class Preferences {
         String value = unquoted(raw);
         String bare = name.replace("\"", "").replace("'", "").strip();
         String buried = holdingWord(bare);
-        if (buried == null && raw.startsWith("\"")) {
-            // Nothing may follow a closed quote but the next comma.
-            buried = holdingWord(raw.replaceFirst("^\"(?:[^\"\\\\]|\\\\.)*+\"", "").toLowerCase(Locale.ROOT));
-        } else if (buried == null) {
-            // A forgotten comma leaves the next preference inside this value.
-            int space = raw.indexOf(' ') < 0 ? raw.indexOf('\t') : raw.indexOf(' ');
-            int from = raw.indexOf('=') >= 0 ? 0 : space;
-            buried = from < 0 ? null : holdingWord(raw.substring(from).toLowerCase(Locale.ROOT));
+        if (buried == null) {
+            buried = holdingWord(behindTheValue(raw).toLowerCase(Locale.ROOT));
         }
         if (buried != null && (parameter || !buried.equals(name))) {
             refuse("Invalid Prefer: send " + buried
@@ -182,6 +176,18 @@ public final class Preferences {
         } else if (!parameter && !name.isEmpty()) {
             all.add(new Preference(name, value));
         }
+    }
+
+    /** What stands behind a value where only a comma may follow: a forgotten comma leaves the next preference there. */
+    private static String behindTheValue(String raw) {
+        if (raw.startsWith("\"")) {
+            return raw.replaceFirst("^\"(?:[^\"\\\\]|\\\\.)*+\"", "");
+        }
+        if (raw.indexOf('=') >= 0) {
+            return raw;
+        }
+        int space = raw.indexOf(' ') < 0 ? raw.indexOf('\t') : raw.indexOf(' ');
+        return space < 0 ? "" : raw.substring(space);
     }
 
     /** {@code tx} or {@code max-affected} when one of them is a word of {@code text}, up to its {@code =}; else null. */
