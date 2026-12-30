@@ -149,6 +149,20 @@ class AdminRestIntegrationTest extends EngineIntegrationTest {
         assertThat(get(ORDERS, VIEW_AS, "anon").body()).doesNotContain(ANN_NOTE);
     }
 
+    @Test
+    @DisplayName("a trial write from the explorer keeps nothing, on whichever Prefer line it is asked")
+    void trialFromTheExplorerKeepsNothing() {
+        String row = "{\"owner\":\"trial\",\"amount\":1,\"secret_note\":\"" + "never-kept-1429\"}";
+
+        HttpAnswer trial = send(POST, ORDERS, row, CONTENT_TYPE, JSON, "Prefer", "return=representation",
+                "Prefer", "Tx=rollback");
+        HttpAnswer unknown = send(POST, ORDERS, row, CONTENT_TYPE, JSON, "Prefer", "tx=banana");
+
+        assertThat(trial.status()).isEqualTo(201);
+        assertThat(unknown.status()).isEqualTo(400);
+        assertThat(get(ORDERS).body()).doesNotContain("never-kept-1429");
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {POST, "PATCH", "PUT", "DELETE"})
     @DisplayName("view as a role is read-only: every write method is refused on the server and writes nothing")

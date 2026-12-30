@@ -95,7 +95,7 @@ class RestApiControllerDocumentTest {
                 request.getParameters().add(pair.substring(0, pair.indexOf('=')), pair.substring(pair.indexOf('=') + 1));
             }
         }
-        return controller.list(ORDERS, null, null, null, null, null, null, null, null, request);
+        return controller.list(ORDERS, null, null, null, null, null, null, null, request);
     }
 
     @Test
@@ -135,7 +135,7 @@ class RestApiControllerDocumentTest {
 
     @Test
     void aPathProjectThatIsNotThisDeploymentsIsAnswered404AndRunsNothing() {
-        HttpResponse<Object> answer = controller.list(ORDERS, null, null, null, null, null, null, null, null,
+        HttpResponse<Object> answer = controller.list(ORDERS, null, null, null, null, null, null, null,
                 as(HttpRequest.GET("/other/api/v1/orders"), user()));
 
         assertThat(answer.code()).isEqualTo(404);
@@ -156,19 +156,21 @@ class RestApiControllerDocumentTest {
     void everyWriteVerbReachesTheEngineWithItsBodyAndTheRepresentationPreference() {
         Map<String, Object> body = Map.of("total", 1);
 
-        controller.create(ORDERS, body, "return=representation", null, null, as(HttpRequest.POST(PATH, ""), user()));
+        controller.create(ORDERS, body, null, null,
+                as(HttpRequest.<Object>POST(PATH, "").header("Prefer", "return=representation"), user()));
         assertThat(CountingProvider.LAST_REST.get().method()).isEqualTo(Method.POST);
         assertThat(CountingProvider.LAST_REST.get().body()).isEqualTo(body);
         assertThat(CountingProvider.LAST_REST.get().representation()).isTrue();
 
-        controller.update(ORDERS, body, null, null, as(HttpRequest.PATCH(PATH + ONE_DOCUMENT, ""), user()));
+        controller.update(ORDERS, body, null, as(HttpRequest.PATCH(PATH + ONE_DOCUMENT, ""), user()));
         assertThat(CountingProvider.LAST_REST.get().method()).isEqualTo(Method.PATCH);
         assertThat(CountingProvider.LAST_REST.get().representation()).isFalse();
 
-        controller.replace(ORDERS, body, null, null, as(HttpRequest.PUT(PATH + ONE_DOCUMENT, ""), user()));
+        controller.replace(ORDERS, body, null, as(HttpRequest.PUT(PATH + ONE_DOCUMENT, ""), user()));
         assertThat(CountingProvider.LAST_REST.get().method()).isEqualTo(Method.PATCH);
 
-        controller.delete(ORDERS, "return=representation", null, as(HttpRequest.DELETE(PATH + ONE_DOCUMENT), user()));
+        controller.delete(ORDERS, null,
+                as(HttpRequest.DELETE(PATH + ONE_DOCUMENT).header("Prefer", "return=representation"), user()));
         assertThat(CountingProvider.LAST_REST.get().method()).isEqualTo(Method.DELETE);
         assertThat(CountingProvider.LAST_REST.get().representation()).isTrue();
         verifyNoInteractions(schemaProvider, jdbc, transactions);

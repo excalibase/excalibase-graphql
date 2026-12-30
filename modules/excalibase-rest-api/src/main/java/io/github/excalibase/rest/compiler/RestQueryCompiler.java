@@ -50,11 +50,14 @@ public class RestQueryCompiler {
     /**
      * {@code write} runs a write on a database without RETURNING in place of {@code sql}.
      *
-     * @param countSql for a write run by one statement: the same write, answering only how many rows it wrote
+     * @param countSql   for a write run by one statement: the same write, answering only how many rows it wrote
+     * @param countedSql the same write, answering its rows and then how many it wrote, which the rows may not all
+     *                   show: a caller may not be able to read every row it writes
      */
-    public record CompiledResult(String sql, Map<String, Object> params, KeyedWrite write, String countSql) {
+    public record CompiledResult(String sql, Map<String, Object> params, KeyedWrite write, String countSql,
+                                 String countedSql) {
         public CompiledResult(String sql, Map<String, Object> params, KeyedWrite write) {
-            this(sql, params, write, null);
+            this(sql, params, write, null, null);
         }
 
         public CompiledResult(String sql, Map<String, Object> params) {
@@ -706,8 +709,9 @@ public class RestQueryCompiler {
         String answer = output(table, cte, many, params);
         String count = SELECT + "count(*)" + FROM + cte;
         List<String> violations = violations(table, cte, checks, params);
+        String both = SELECT + parens(checked(answer, violations)) + COMMA_SEP + parens(count);
         return new CompiledResult(write + SPACE + checked(answer, violations), params, null,
-                write + SPACE + checked(count, violations));
+                write + SPACE + checked(count, violations), write + SPACE + both);
     }
 
     /** {@code result}, raising instead when a written row fails its permission check. */

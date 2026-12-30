@@ -73,6 +73,22 @@ class DocumentDbReadOnlyTest extends AbstractEngineTest {
     }
 
     @Test
+    void aWriteWithAPreferenceItCannotKeepIsRefusedWithoutDocumentDbBeingWritten() {
+        QueryEngine engine = readOnlyEngine();
+        Map<String, List<String>> byId = Map.of("id", List.of("eq." + ID_1));
+        Map<String, List<String>> byFilter = Map.of("status", List.of("eq.open"));
+        for (var request : List.of(
+                new DocumentRestRequest(Method.POST, ORDERS, Map.of(), Map.of("total", 1), true, "tx=rollback"),
+                new DocumentRestRequest(Method.PATCH, ORDERS, byId, Map.of("total", 7), true, "max-affected"),
+                new DocumentRestRequest(Method.DELETE, ORDERS, byFilter, null, true, "tx=rollback"))) {
+            DocumentRestResponse response = engine.rest(request, service());
+
+            assertThat(response.status()).as(String.valueOf(response.body())).isEqualTo(400);
+            assertThat(String.valueOf(response.body())).contains("not supported on a document database");
+        }
+    }
+
+    @Test
     void everyGraphqlMutationCarriesTheCodeAndAQueryIsAnswered() {
         QueryEngine engine = readOnlyEngine();
         for (String mutation : List.of("createOrders(input: {total: 1}) { id }",

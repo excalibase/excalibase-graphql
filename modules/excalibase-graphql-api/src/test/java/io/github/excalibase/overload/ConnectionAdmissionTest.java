@@ -12,7 +12,8 @@ import org.junit.jupiter.api.Test;
 class ConnectionAdmissionTest {
 
     private static KeepAliveRotation rotation() {
-        return new KeepAliveRotation(new ConnectionBound(1, 1, 1, 100, 5_000), 5_000, new AtomicInteger());
+        return new KeepAliveRotation(new ConnectionBound(1, 1, 1, 100, 5_000), 5_000, new AtomicInteger(),
+                new QuietConnections(() -> false));
     }
 
     @Test

@@ -87,19 +87,19 @@ public final class KeyedWrites {
 
     /** {@code write}, after the dialect's own preparation of a write (see {@link SqlDialect#beforeWrite}). */
     private KeyedWrite locked(KeyedWrite write) {
-        return (jdbc, represent) -> {
+        return (jdbc, represent, changed) -> {
             dialect.beforeWrite(jdbc.getJdbcOperations(), quotedTable);
-            return write.run(jdbc, represent);
+            return write.run(jdbc, represent, changed);
         };
     }
 
     /** Several writes run in order, their rows answered as one array; a write that answers none adds none. */
     public static KeyedWrite all(List<KeyedWrite> writes) {
-        return (jdbc, represent) -> {
+        return (jdbc, represent, changed) -> {
             List<String> rows = new ArrayList<>();
             AnswerSum sum = AnswerSum.of(jdbc.getJdbcOperations());
             for (KeyedWrite write : writes) {
-                String row = write.run(jdbc, represent);
+                String row = write.run(jdbc, represent, changed);
                 if (represent) sum.add(row);
                 if (row != null) rows.add(row);
             }
@@ -113,7 +113,7 @@ public final class KeyedWrites {
 
     /** @param upsert an upsert's row counts twice when it updates: it is checked by its key alone */
     private KeyedWrite insert(List<Insert> inserts, boolean many, boolean upsert) {
-        return (jdbc, represent) -> {
+        return (jdbc, represent, changed) -> {
             boolean verified = check != null || upsert;
             boolean keyed = represent || verified;
             if (keyed) requireKeys();
@@ -171,7 +171,7 @@ public final class KeyedWrites {
      */
     private KeyedWrite upsertWith(KeyedWrite write, Function<NamedParameterJdbcTemplate, Optional<List<Object>>> existing,
                                   boolean insertFirst, Condition set, Condition updatable) {
-        return (jdbc, represent) -> {
+        return (jdbc, represent, changed) -> {
             if (!insertFirst) {
                 Optional<List<Object>> found = existing.apply(jdbc);
                 return found.isPresent() ? updateExisting(jdbc, found.get(), set, updatable, represent)
@@ -267,16 +267,18 @@ public final class KeyedWrites {
     }
 
     private KeyedWrite updateRows(String dml, String where, Map<String, Object> params, Map<String, Object> set) {
-        return (jdbc, represent) -> {
+        return (jdbc, represent, changed) -> {
             if (!represent && check == null) {
-                return String.valueOf(jdbc.update(dml, params));
+                int count = jdbc.update(dml, params);
+                changed.accept(count);
+                return String.valueOf(count);
             }
             requireKeys();
             List<List<Object>> matched = jdbc.query(lockedKeysSql(where), params, (rs, rowNum) -> keyOf(rs));
-            jdbc.update(dml, params);
-            List<List<Object>> changed = matched.stream().map(key -> moved(key, set)).toList();
-            if (check != null) verify(jdbc, changed, changed.size());
-            return represent ? read(jdbc, changed, true) : String.valueOf(changed.size());
+            changed.accept(jdbc.update(dml, params));
+            List<List<Object>> written = matched.stream().map(key -> moved(key, set)).toList();
+            if (check != null) verify(jdbc, written, written.size());
+            return represent ? read(jdbc, written, true) : String.valueOf(written.size());
         };
     }
 
@@ -301,9 +303,11 @@ public final class KeyedWrites {
     }
 
     private KeyedWrite deleteRows(String dml, String where, Map<String, Object> params) {
-        return (jdbc, represent) -> {
+        return (jdbc, represent, changed) -> {
             if (!represent) {
-                return String.valueOf(jdbc.update(dml, params));
+                int count = jdbc.update(dml, params);
+                changed.accept(count);
+                return String.valueOf(count);
             }
             String rows = "[]";
             if (readBack != null) {
@@ -311,7 +315,7 @@ public final class KeyedWrites {
                 readParams.putAll(readBack.params());
                 rows = array(rowsReadBack(jdbc, lockedRowsSql(where), readParams));
             }
-            jdbc.update(dml, params);
+            changed.accept(jdbc.update(dml, params));
             return rows;
         };
     }

@@ -353,7 +353,7 @@
     },
     {
       "property": "app.overload.keep-alive-timeout-ms",
-      "default": "5000",
+      "default": "75000",
       "envForms": [
         "APP_OVERLOAD_KEEP_ALIVE_TIMEOUT_MS"
       ],

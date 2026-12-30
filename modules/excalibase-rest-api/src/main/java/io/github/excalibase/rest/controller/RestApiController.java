@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.http.Preferences;
 import io.github.excalibase.json.JsonFieldOrder;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
@@ -69,6 +70,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.UnaryOperator;
@@ -96,6 +98,7 @@ public class RestApiController {
     private static final MediaType CSV_TYPE = MediaType.of("text/csv");
     private static final String KEY_ERROR = "error";
     private static final String BAD_REQUEST = "bad_request";
+    private static final String PREFER = "Prefer";
     private static final String PREFER_TX_ROLLBACK = "tx=rollback";
     private static final String PREFER_REPRESENTATION = "return=representation";
     private static final String PREFER_MERGE_DUPLICATES = "resolution=merge-duplicates";
@@ -158,11 +161,10 @@ public class RestApiController {
             @QueryValue @Nullable String order,
             @QueryValue @Nullable String limit, @QueryValue @Nullable String offset,
             @QueryValue @Nullable String first, @QueryValue @Nullable String after,
-            @Header("Prefer") @Nullable String prefer,
             @Header("Accept-Profile") @Nullable String acceptProfile,
             HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
-        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.GET, table, allParams, null, prefer, request);
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.GET, table, allParams, null, request);
         if (documentAnswer.isPresent()) {
             return documentAnswer.get();
         }
@@ -185,7 +187,7 @@ public class RestApiController {
         if (first != null) {
             return handleCursor(ctx, parsed, paging("first", first, maxRows), after);
         }
-        return handlePaginated(ctx, parsed, rowLimit, rowOffset, prefer);
+        return handlePaginated(ctx, parsed, rowLimit, rowOffset, preferences(request).countExact());
     }
 
     private HttpResponse<Object> handleSingular(RequestContext ctx, ParsedParams parsed) {
@@ -223,8 +225,7 @@ public class RestApiController {
      * A page of rows. {@code limit=0} answers no rows, as PostgREST does; with {@code count=exact} the total
      * is still counted, its range {@code *}.
      */
-    private HttpResponse<Object> handlePaginated(RequestContext ctx, ParsedParams parsed, int limit, int offset, String prefer) {
-        boolean count = preferContains(prefer, "count=exact");
+    private HttpResponse<Object> handlePaginated(RequestContext ctx, ParsedParams parsed, int limit, int offset, boolean count) {
         if (count && !ctx.access().allowsAggregations(ctx.tableKey())) {
             return permissionDenied("Counting rows of " + ctx.tableKey() + " is not permitted");
         }
@@ -249,11 +250,10 @@ public class RestApiController {
     @Post("/{table}")
     public HttpResponse<Object> create(
             @PathVariable String table, @Body Object body,
-            @Header("Prefer") @Nullable String prefer,
             @Header("Content-Profile") @Nullable String cp,
             @QueryValue("on_conflict") @Nullable String onConflict,
             HttpRequest<?> request) {
-        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.POST, table, allParams(request), body, prefer, request);
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.POST, table, allParams(request), body, request);
         if (documentAnswer.isPresent()) {
             return documentAnswer.get();
         }
@@ -261,8 +261,8 @@ public class RestApiController {
         var resolved = resolveContext(table, cp, request);
         if (resolved.refusal() != null) return resolved.refusal();
         var ctx = resolved.context();
-        boolean rollback = preferContains(prefer, PREFER_TX_ROLLBACK);
-        RestQueryCompiler.Conflict resolution = resolution(prefer);
+        Preferences preferences = preferences(request).requireReadable();
+        RestQueryCompiler.Conflict resolution = resolution(preferences);
         List<String> conflictColumns = conflictColumns(ctx, onConflict);
 
         if (body instanceof List<?> items && !items.stream().allMatch(Map.class::isInstance)) {
@@ -282,7 +282,7 @@ public class RestApiController {
         };
         if (compiled == null) return Reply.badRequest().body(errorBody(BAD_REQUEST, "Body must be JSON object or array"));
 
-        return executeDml(compiled, ctx.scope(List.of()), rollback, null, prefer, HttpStatus.CREATED, table);
+        return executeDml(compiled, ctx.scope(List.of()), preferences, null, HttpStatus.CREATED, table);
     }
 
     /** The columns an upsert merges on: {@code on_conflict}'s, each a column of the table, else the primary key. */
@@ -297,9 +297,9 @@ public class RestApiController {
     }
 
     /** What the {@code resolution} preference asks of a duplicate key; null when it asks nothing. Both is refused. */
-    private RestQueryCompiler.Conflict resolution(String prefer) {
-        boolean merge = preferContains(prefer, PREFER_MERGE_DUPLICATES);
-        boolean ignore = preferContains(prefer, PREFER_IGNORE_DUPLICATES);
+    private static RestQueryCompiler.Conflict resolution(Preferences preferences) {
+        boolean merge = preferences.mergeDuplicates();
+        boolean ignore = preferences.ignoreDuplicates();
         if (merge && ignore) {
             throw new IllegalArgumentException("Prefer asks for both resolution=merge-duplicates and "
                     + "resolution=ignore-duplicates; send one");
@@ -355,6 +355,11 @@ public class RestApiController {
             return Reply.status(HttpStatus.METHOD_NOT_ALLOWED).header("Allow", "POST")
                     .body(errorBody("method_not_allowed", function + " changes data: call it with POST"));
         }
+        Preferences preferences = preferences(request).requireReadable();
+        if (preferences.capped()) {
+            throw new IllegalArgumentException("Prefer: max-affected is not supported on a function call, so nothing"
+                    + " was run. Send the request without it.");
+        }
         Map<String, Object> arguments = new LinkedHashMap<>();
         Map<String, List<String>> readParams = new LinkedHashMap<>(allParams);
         if (body == null) {
@@ -378,14 +383,19 @@ public class RestApiController {
         var compiled = compiler.compileFunctionSelect(query, call, params, !callable.returnsSet());
         ErrorScope scope = new ErrorScope(dialect, parsed.allFilters(), List.of(),
                 callable.operation() == ExposedFunction.Operation.MUTATION);
-        return executeCallInTx(compiled, scope, rows -> {
-            List<?> data = rowsOf(rows.get("body"), parsed.columns);
-            if (callable.returnsSet()) return Reply.ok(Map.of("data", data));
-            // A JSON tree keeps "data": null; the API's non-null inclusion would drop it from a map.
-            ObjectNode single = mapper.createObjectNode();
-            single.set("data", data.isEmpty() ? NullNode.getInstance() : mapper.valueToTree(data.getFirst()));
-            return Reply.ok(single);
+        boolean trial = preferences.rollback();
+        return executeCallInTx(compiled, scope, trial, rows -> {
+            HttpResponse<Object> answer = callAnswer(rowsOf(rows.get("body"), parsed.columns), callable.returnsSet());
+            return trial ? withHeader(answer, HDR_PREFERENCE_APPLIED, PREFER_TX_ROLLBACK) : answer;
         });
+    }
+
+    private HttpResponse<Object> callAnswer(List<?> data, boolean returnsSet) {
+        if (returnsSet) return Reply.ok(Map.of("data", data));
+        // A JSON tree keeps "data": null; the API's non-null inclusion would drop it from a map.
+        ObjectNode single = mapper.createObjectNode();
+        single.set("data", data.isEmpty() ? NullNode.getInstance() : mapper.valueToTree(data.getFirst()));
+        return Reply.ok(single);
     }
 
     /** A count such as {@code limit} or {@code offset}: a non-negative 32-bit integer, else the request is refused. */
@@ -402,26 +412,23 @@ public class RestApiController {
 
     @Patch("/{table}")
     public HttpResponse<Object> update(@PathVariable String table, @Body Map<String, Object> body,
-            @Header("Prefer") @Nullable String prefer, @Header("Content-Profile") @Nullable String cp,
-            HttpRequest<?> request) {
+            @Header("Content-Profile") @Nullable String cp, HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
-        return mutate(table, body, prefer, cp, allParams, request);
+        return mutate(table, body, cp, allParams, request);
     }
 
     @Put("/{table}")
     public HttpResponse<Object> replace(@PathVariable String table, @Body Map<String, Object> body,
-            @Header("Prefer") @Nullable String prefer, @Header("Content-Profile") @Nullable String cp,
-            HttpRequest<?> request) {
+            @Header("Content-Profile") @Nullable String cp, HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
-        return mutate(table, body, prefer, cp, allParams, request);
+        return mutate(table, body, cp, allParams, request);
     }
 
     @Delete("/{table}")
     public HttpResponse<Object> delete(@PathVariable String table,
-            @Header("Prefer") @Nullable String prefer, @Header("Content-Profile") @Nullable String cp,
-            HttpRequest<?> request) {
+            @Header("Content-Profile") @Nullable String cp, HttpRequest<?> request) {
         Map<String, List<String>> allParams = allParams(request);
-        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.DELETE, table, allParams, null, prefer, request);
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.DELETE, table, allParams, null, request);
         if (documentAnswer.isPresent()) {
             return documentAnswer.get();
         }
@@ -434,15 +441,14 @@ public class RestApiController {
         var filters = parseFilters(allParams);
         if (filters.isEmpty()) return Reply.badRequest().body(errorBody(BAD_REQUEST, "At least one filter is required"));
 
-        boolean rollback = preferContains(prefer, PREFER_TX_ROLLBACK);
-        Integer maxAffected = parseMaxAffected(prefer);
-        return executeDml(ctx.compiler().compileDelete(ctx.tableKey(), filters), ctx.scope(filters), rollback, maxAffected,
-                prefer, HttpStatus.OK, null);
+        Preferences preferences = preferences(request).requireReadable();
+        return executeDml(ctx.compiler().compileDelete(ctx.tableKey(), filters), ctx.scope(filters), preferences,
+                cap(preferences), HttpStatus.OK, null);
     }
 
 
-    private HttpResponse<Object> mutate(String table, Map<String, Object> body, String prefer, String cp, Map<String, List<String>> allParams, HttpRequest<?> request) {
-        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.PATCH, table, allParams, body, prefer, request);
+    private HttpResponse<Object> mutate(String table, Map<String, Object> body, String cp, Map<String, List<String>> allParams, HttpRequest<?> request) {
+        Optional<HttpResponse<Object>> documentAnswer = document(DocumentRestRequest.Method.PATCH, table, allParams, body, request);
         if (documentAnswer.isPresent()) {
             return documentAnswer.get();
         }
@@ -454,10 +460,9 @@ public class RestApiController {
         var filters = parseFilters(allParams);
         if (filters.isEmpty()) return Reply.badRequest().body(errorBody(BAD_REQUEST, "At least one filter is required"));
 
-        boolean rollback = preferContains(prefer, PREFER_TX_ROLLBACK);
-        Integer maxAffected = parseMaxAffected(prefer);
-        return executeDml(ctx.compiler().compileUpdate(ctx.tableKey(), body, filters), ctx.scope(filters), rollback,
-                maxAffected, prefer, HttpStatus.OK, null);
+        Preferences preferences = preferences(request).requireReadable();
+        return executeDml(ctx.compiler().compileUpdate(ctx.tableKey(), body, filters), ctx.scope(filters), preferences,
+                cap(preferences), HttpStatus.OK, null);
     }
 
     /** A document database describes its own collections: only those the caller may reach, as the engine serves them. */
@@ -475,7 +480,7 @@ public class RestApiController {
      * Empty when the project's calls are SQL's.
      */
     private Optional<HttpResponse<Object>> document(DocumentRestRequest.Method method, String collection,
-                                                    Map<String, List<String>> params, Object body, String prefer,
+                                                    Map<String, List<String>> params, Object body,
                                                     HttpRequest<?> request) {
         Optional<String> project = documentProject(request);
         if (project.isEmpty()) {
@@ -484,14 +489,30 @@ public class RestApiController {
         if (project.get().isEmpty()) {
             return Optional.of(projectNotFound());
         }
-        boolean representation = preferContains(prefer, PREFER_REPRESENTATION);
+        Preferences preferences = preferences(request);
         DocumentRestResponse answer = documents.handle(project.get(),
-                new DocumentRestRequest(method, collection, params, body, representation), getPrincipal(request));
+                new DocumentRestRequest(method, collection, params, body, preferences.representation(),
+                        unkeptPreference(preferences)),
+                getPrincipal(request));
         var response = Reply.status(answer.status());
         if (answer.retryAfterSeconds() != null) {
             response.header("Retry-After", Integer.toString(answer.retryAfterSeconds()));
         }
         return Optional.of(answer.body() == null ? response : response.body(answer.body()));
+    }
+
+    /**
+     * A trial or capped write, which SQL keeps with a transaction and a document write cannot; one whose preference
+     * cannot be read may be either. Null when there is none.
+     */
+    private static String unkeptPreference(Preferences preferences) {
+        if (preferences.rollback()) {
+            return PREFER_TX_ROLLBACK;
+        }
+        if (preferences.problem().isPresent()) {
+            return "tx or max-affected written so that it cannot be read";
+        }
+        return preferences.capped() ? MAX_AFFECTED : null;
     }
 
     /**
@@ -591,20 +612,22 @@ public class RestApiController {
 
     private HttpResponse<Object> executeInTx(RestQueryCompiler.CompiledResult compiled, ErrorScope scope,
                                                QueryResultHandler handler) {
-        return executeInTx(compiled, scope, handler, answer -> answer);
+        return executeInTx(compiled, scope, false, handler, answer -> answer);
     }
 
     /** A function call may write, so a commit it lost is of unknown outcome, never the answer it computed. */
     private HttpResponse<Object> executeCallInTx(RestQueryCompiler.CompiledResult compiled, ErrorScope scope,
-                                                   QueryResultHandler handler) {
-        return executeInTx(compiled, scope, handler, answer -> RestErrors.response(DataError.commitUnknown()));
+                                                   boolean trial, QueryResultHandler handler) {
+        return executeInTx(compiled, scope, trial, handler, answer -> RestErrors.response(DataError.commitUnknown()));
     }
 
     private HttpResponse<Object> executeInTx(RestQueryCompiler.CompiledResult compiled, ErrorScope scope,
-                                               QueryResultHandler handler, UnaryOperator<HttpResponse<Object>> commitLost) {
+                                               boolean trial, QueryResultHandler handler,
+                                               UnaryOperator<HttpResponse<Object>> commitLost) {
         return inTransaction(status -> {
             try {
                 var rows = namedJdbc.queryForMap(compiled.sql(), new MapSqlParameterSource(compiled.params()));
+                if (trial) status.setRollbackOnly();
                 return handler.handle(rows);
             } catch (Exception e) {
                 status.setRollbackOnly();
@@ -612,12 +635,22 @@ public class RestApiController {
                         ? RestErrors.ofWrite(e, scope.dialect(), scope.filters(), "Query execution failed", meters)
                         : RestErrors.of(e, scope.dialect(), scope.filters(), "Query execution failed", meters);
             }
-        }, commitLost);
+        }, commitLost, rollbackLost(trial));
     }
 
-    private HttpResponse<Object> executeDml(RestQueryCompiler.CompiledResult compiled, ErrorScope scope, boolean rollback,
-                                              Integer maxAffected, String prefer, HttpStatus successStatus, String table) {
-        Dml dml = new Dml(compiled, scope, rollback, maxAffected, prefer, successStatus, table);
+    /**
+     * What is answered when a transaction's rollback failed. A refusal stands, nothing was committed. A trial that
+     * would have been answered as done is answered as an outage: its end was not seen.
+     */
+    private static UnaryOperator<HttpResponse<Object>> rollbackLost(boolean trial) {
+        return answer -> trial && answer.code() < HttpStatus.BAD_REQUEST.getCode()
+                ? RestErrors.response(DataError.projectUnavailable()) : answer;
+    }
+
+    private HttpResponse<Object> executeDml(RestQueryCompiler.CompiledResult compiled, ErrorScope scope,
+                                              Preferences preferences, Integer maxAffected, HttpStatus successStatus,
+                                              String table) {
+        Dml dml = new Dml(compiled, scope, preferences, maxAffected, successStatus, table);
         return executeDml(dml, new WriteRetry.Run());
     }
 
@@ -630,8 +663,8 @@ public class RestApiController {
     }
 
     /** One mutation as the request made it. */
-    private record Dml(RestQueryCompiler.CompiledResult compiled, ErrorScope scope, boolean rollback,
-                       Integer maxAffected, String prefer, HttpStatus successStatus, String table) {}
+    private record Dml(RestQueryCompiler.CompiledResult compiled, ErrorScope scope, Preferences preferences,
+                       Integer maxAffected, HttpStatus successStatus, String table) {}
 
     /** One transaction; empty when it lost a lock to a concurrent request, was rolled back, and may run again. */
     private Optional<HttpResponse<Object>> executeDmlOnce(Dml dml, WriteRetry.Run run) {
@@ -649,27 +682,28 @@ public class RestApiController {
         return inTransaction(status -> {
             try {
                 // Without rows asked for, the write answers only their number: they are never gathered.
-                boolean represent = preferContains(dml.prefer(), PREFER_REPRESENTATION);
-                String json = executeDmlQuery(dml.compiled(), represent);
-                HttpResponse<Object> overflow = checkMaxAffected(json, represent, dml.maxAffected(), status);
+                boolean represent = dml.preferences().representation();
+                Written written = executeDmlQuery(dml.compiled(), represent, dml.maxAffected() != null);
+                HttpResponse<Object> overflow = checkMaxAffected(written.rows(), dml.maxAffected(), status);
                 if (overflow != null) return Optional.of(overflow);
-                if (dml.rollback()) status.setRollbackOnly();
-                return Optional.of(buildDmlResponse(json, dml.prefer(), dml.successStatus(), dml.table(), dml.rollback(), dml.scope().keys()));
+                if (dml.preferences().rollback()) status.setRollbackOnly();
+                return Optional.of(buildDmlResponse(written.answer(), dml));
             } catch (Exception e) {
                 status.setRollbackOnly();
                 return dmlFailed(e, dml, run);
             }
-        }, answer -> Optional.of(RestErrors.response(DataError.commitUnknown())));
+        }, answer -> Optional.of(RestErrors.response(DataError.commitUnknown())),
+                answer -> answer.map(rollbackLost(dml.preferences().rollback())));
     }
 
     /**
      * Runs {@code body} in a transaction. When the answer was already made and only the transaction's end failed on a
-     * connection that is gone, the answer stands if the transaction was being rolled back anyway (the write never
-     * happened); if it was being committed, the outcome is unknown and {@code commitLost} says so. A failure before an
+     * connection that is gone, {@code rollbackLost} judges the answer if the transaction was being rolled back anyway
+     * (the write never happened); if it was being committed, the outcome is unknown and {@code commitLost} says so. A failure before an
      * answer existed is the caller's to map.
      */
     private <T> T inTransaction(Function<TransactionStatus, T> body,
-                                UnaryOperator<T> commitLost) {
+                                UnaryOperator<T> commitLost, UnaryOperator<T> rollbackLost) {
         AtomicReference<T> answer = new AtomicReference<>();
         AtomicBoolean rolledBack = new AtomicBoolean();
         try {
@@ -685,16 +719,16 @@ public class RestApiController {
                 throw e;
             }
             log.warn("rest_transaction_end_failed rolledBack={}: {}", rolledBack.get(), e.getMessage());
-            return rolledBack.get() ? made : commitLost.apply(made);
+            return rolledBack.get() ? rollbackLost.apply(made) : commitLost.apply(made);
         } catch (DataAccessException e) {
             // A rollback that failed is reported this way (a driver that dropped its connection over a refused
-            // answer). Nothing was committed, so the answer made stands. A commit that failed is the caller's to map.
+            // answer). Nothing was committed. A commit that failed is the caller's to map.
             T made = answer.get();
             if (made == null || !rolledBack.get()) {
                 throw e;
             }
             log.warn("rest_transaction_rollback_failed: {}", e.getMessage());
-            return made;
+            return rollbackLost.apply(made);
         }
     }
 
@@ -718,34 +752,46 @@ public class RestApiController {
                     meters);
     }
 
-    private String executeDmlQuery(RestQueryCompiler.CompiledResult compiled, boolean represent) {
-        if (compiled.write() != null) return compiled.write().run(namedJdbc, represent);
-        String sql = represent ? compiled.sql() : compiled.countSql();
-        List<String> rows = namedJdbc.queryForList(sql, new MapSqlParameterSource(compiled.params()), String.class);
-        return rows.isEmpty() ? null : rows.get(0);
+    /** A write's answer (the rows shown, or their number) and, when a cap asks, how many rows it wrote. */
+    private record Written(String answer, long rows) {}
+
+    private Written executeDmlQuery(RestQueryCompiler.CompiledResult compiled, boolean represent, boolean capped) {
+        if (compiled.write() != null) {
+            AtomicLong changed = new AtomicLong();
+            String answer = compiled.write().run(namedJdbc, represent, changed::set);
+            return new Written(answer, changed.get());
+        }
+        var params = new MapSqlParameterSource(compiled.params());
+        if (represent && capped) {
+            List<Written> counted = namedJdbc.query(compiled.countedSql(), params,
+                    (row, number) -> new Written(row.getString(1), row.getLong(2)));
+            return counted.isEmpty() ? new Written(null, 0) : counted.getFirst();
+        }
+        List<String> rows = namedJdbc.queryForList(represent ? compiled.sql() : compiled.countSql(), params, String.class);
+        String answer = rows.isEmpty() ? null : rows.get(0);
+        return new Written(answer, represent || answer == null ? 0 : Long.parseLong(answer));
     }
 
-    /** {@code answer}: the written rows when {@code represent}, else their number. */
-    private HttpResponse<Object> checkMaxAffected(String answer, boolean represent, Integer maxAffected,
-                                                  TransactionStatus status) {
-        if (maxAffected == null || answer == null) return null;
-        long affected = represent ? parseJsonList(answer).size() : Long.parseLong(answer);
-        if (affected > maxAffected) {
+    private HttpResponse<Object> checkMaxAffected(long affected, Integer maxAffected, TransactionStatus status) {
+        if (maxAffected != null && affected > maxAffected) {
             status.setRollbackOnly();
             return Reply.badRequest().body(errorBody(BAD_REQUEST, "Affected rows exceed max-affected limit"));
         }
         return null;
     }
 
-    private HttpResponse<Object> buildDmlResponse(String json, String prefer, HttpStatus successStatus,
-                                                    String table, boolean rollback, List<String> keys) {
+    private HttpResponse<Object> buildDmlResponse(String json, Dml dml) {
+        Preferences preferences = dml.preferences();
+        HttpStatus successStatus = dml.successStatus();
+        String table = dml.table();
+        List<String> keys = dml.scope().keys();
         List<String> applied = new ArrayList<>();
-        if (rollback) applied.add(PREFER_TX_ROLLBACK);
+        if (preferences.rollback()) applied.add(PREFER_TX_ROLLBACK);
         if (successStatus == HttpStatus.CREATED) {
-            if (preferContains(prefer, PREFER_MERGE_DUPLICATES)) applied.add(PREFER_MERGE_DUPLICATES);
-            if (preferContains(prefer, PREFER_IGNORE_DUPLICATES)) applied.add(PREFER_IGNORE_DUPLICATES);
+            if (preferences.mergeDuplicates()) applied.add(PREFER_MERGE_DUPLICATES);
+            if (preferences.ignoreDuplicates()) applied.add(PREFER_IGNORE_DUPLICATES);
         }
-        boolean returnRepresentation = preferContains(prefer, PREFER_REPRESENTATION);
+        boolean returnRepresentation = preferences.representation();
         HttpResponse<Object> resp;
         if (returnRepresentation) {
             applied.add(PREFER_REPRESENTATION);
@@ -849,10 +895,9 @@ public class RestApiController {
      * rows, so it needs UPDATE as well as INSERT.
      */
     private boolean permitsMethod(TableAccess access, String tableKey, HttpRequest<?> request) {
-        String prefer = request.getHeaders().get("Prefer");
         return switch (request.getMethodName()) {
             case "POST" -> access.permits(tableKey, RlsOp.INSERT)
-                    && (!preferContains(prefer, PREFER_MERGE_DUPLICATES)
+                    && (!preferences(request).mergeDuplicates()
                         || access.permits(tableKey, RlsOp.UPDATE));
             case "PATCH", "PUT" -> access.permits(tableKey, RlsOp.UPDATE);
             case "DELETE" -> access.permits(tableKey, RlsOp.DELETE);
@@ -864,25 +909,15 @@ public class RestApiController {
         return RequestedSchema.resolve(schemaProvider, header, principal);
     }
 
-    private boolean preferContains(String prefer, String token) {
-        if (prefer == null) return false;
-        for (String part : prefer.split(",")) {
-            if (part.trim().equals(token) || part.trim().startsWith(token)) return true;
-        }
-        return false;
+    /** Every {@code Prefer} line of the request: one that is overlooked saves what the caller asked not to save. */
+    private static Preferences preferences(HttpRequest<?> request) {
+        return Preferences.read(request.getHeaders().getAll(PREFER));
     }
 
-    /** The caller's cap on a write, or null when none was asked; one that cannot be read refuses the request. */
-    private Integer parseMaxAffected(String prefer) {
-        if (prefer == null) return null;
-        for (String part : prefer.split(",")) {
-            String trimmed = part.trim();
-            if (trimmed.startsWith(MAX_AFFECTED + "=")) {
-                String value = trimmed.substring(MAX_AFFECTED.length() + 1);
-                return value.isBlank() ? null : paging(MAX_AFFECTED, value, 0);
-            }
-        }
-        return null;
+    /** The caller's cap on a write, or null when none was asked. */
+    private static Integer cap(Preferences preferences) {
+        OptionalInt cap = preferences.maxAffected();
+        return cap.isPresent() ? cap.getAsInt() : null;
     }
 
     private static HttpResponse<Object> withHeader(HttpResponse<Object> resp, String name, String value) {

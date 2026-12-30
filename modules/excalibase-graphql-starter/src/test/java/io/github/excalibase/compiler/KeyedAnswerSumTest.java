@@ -30,7 +30,7 @@ class KeyedAnswerSumTest {
     private final List<Integer> ran = new ArrayList<>();
 
     private KeyedWrite write(int number) {
-        return (template, represent) -> {
+        return (template, represent, changed) -> {
             ran.add(number);
             return represent ? ROWS : null;
         };
