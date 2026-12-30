@@ -69,7 +69,7 @@ class RestApiControllerRoutingTest {
     }
 
     private HttpResponse<Object> list(MutableHttpRequest<Object> request) {
-        return controller.list(ORDERS, null, null, null, null, null, null, null, null, request);
+        return controller.list(ORDERS, null, null, null, null, null, null, null, request);
     }
 
     @Test
@@ -115,11 +115,11 @@ class RestApiControllerRoutingTest {
         MutableHttpRequest<Object> update = get(SQL_PROJECT, SQL_PROJECT);
         MutableHttpRequest<Object> delete = get(SQL_PROJECT, SQL_PROJECT);
 
-        assertThatThrownBy(() -> controller.create(ORDERS, body, null, null, null, create))
+        assertThatThrownBy(() -> controller.create(ORDERS, body, null, null, create))
                 .hasMessageContaining("the SQL path was taken");
-        assertThatThrownBy(() -> controller.update(ORDERS, body, null, null, update))
+        assertThatThrownBy(() -> controller.update(ORDERS, body, null, update))
                 .hasMessageContaining("the SQL path was taken");
-        assertThatThrownBy(() -> controller.delete(ORDERS, null, null, delete))
+        assertThatThrownBy(() -> controller.delete(ORDERS, null, delete))
                 .hasMessageContaining("the SQL path was taken");
         verify(documents, never()).handle(anyString(), any(), any());
     }

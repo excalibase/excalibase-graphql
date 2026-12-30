@@ -385,8 +385,8 @@ class DocumentRestIntegrationTest extends EngineIntegrationTest {
     @Test
     void aWriteThatAsksForNeitherIsSavedAsBeforeAndAReadIgnoresBoth() throws Exception {
         String token = token("plain", "user");
-        // Unknown preferences are ignored and names are matched as written, as on a SQL database.
-        for (String preference : List.of("", "tx=commit", "handling=strict", "foo=bar", "max-affected=", "Tx=Rollback")) {
+        // Unknown preferences are ignored.
+        for (String preference : List.of("", "tx=commit", "Tx = commit", "handling=strict", "foo=bar")) {
             freshDocumentsOf("plain");
             assertThat(send(WRITES.get(0), token, preference).status()).as(preference).isEqualTo(201);
             assertThat(documentsOf("plain")).as(preference).hasSize(3);
@@ -394,6 +394,27 @@ class DocumentRestIntegrationTest extends EngineIntegrationTest {
         http.get(PATH, AUTHORIZATION, BEARER + token, PREFER, ROLLBACK + ", " + CAP)
                 .expect(jsonPath("$", hasSize(3)));
         removeDocumentsOf("plain");
+    }
+
+    @Test
+    void aTrialInAnySpellingOnAnyLineSavesNothing() throws Exception {
+        String token = token("spelled", "user");
+        SoftAssertions softly = new SoftAssertions();
+        for (String[] lines : List.of(new String[] {"Tx=rollback"}, new String[] {"tx = rollback"},
+                new String[] {"tx=\"rollback\""}, new String[] {"tx=commit", "tx=rollback"},
+                new String[] {"return=representation", "count=exact", "TX=rollback"}, new String[] {"Max-Affected = 1"},
+                new String[] {"tx=Rollback"}, new String[] {"tx="}, new String[] {"tx=banana"}, new String[] {"tx=\"rollback"},
+                new String[] {"return=representation; tx=rollback"})) {
+            for (Write write : WRITES) {
+                List<Document> before = freshDocumentsOf("spelled");
+                HttpAnswer answer = send(write, token, lines);
+                String asked = write.method() + " " + String.join(" | ", lines);
+                softly.assertThat(answer.status()).as(asked).isEqualTo(400);
+                softly.assertThat(documentsOf("spelled")).as(asked + ": nothing changed").isEqualTo(before);
+            }
+        }
+        removeDocumentsOf("spelled");
+        softly.assertAll();
     }
 
     @Test
@@ -405,6 +426,7 @@ class DocumentRestIntegrationTest extends EngineIntegrationTest {
             for (Write write : WRITES) {
                 HttpAnswer plain = send(write, token);
                 HttpAnswer trial = send(write, token, ROLLBACK);
+                softly.assertThat(send(write, token, "tx=banana").body()).as(write.method()).isEqualTo(plain.body());
                 softly.assertThat(trial.status()).as(write.method()).isEqualTo(plain.status()).isIn(401, 403, 404);
                 softly.assertThat(trial.body()).as(write.method()).isEqualTo(plain.body());
             }
