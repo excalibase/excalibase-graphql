@@ -16,12 +16,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 
+import java.time.Duration;
+import java.util.stream.IntStream;
+import java.util.stream.Collectors;
 import java.util.List;
 import java.util.Map;
 
 import static io.github.excalibase.admin.AdminTestEngine.HEADER;
 import static io.github.excalibase.admin.AdminTestEngine.PROJECT;
 import static io.github.excalibase.admin.AdminTestEngine.SECRET;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
@@ -269,6 +273,19 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
         String line = String.join("\n", auditLines());
         assertThat(line).contains("admin_data_refused", "role=clerk", "operation=mutation")
                 .doesNotContain("hush-value-77");
+    }
+
+    @Test
+    @DisplayName("fragments nested past the bound are refused on the admin port too, before any of the work")
+    void aLongFragmentChainIsRefused() {
+        String chain = IntStream.range(0, 990).mapToObj(i -> "fragment F" + i + " on Query { "
+                + (i < 989 ? "...F" + (i + 1) : "__typename") + " }").collect(Collectors.joining(" "));
+
+        HttpAnswer answer = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> run("{ __schema { queryType { name } } ...F0 } " + chain));
+
+        assertThat(answer.status()).isEqualTo(400);
+        assertThat(answer.body()).contains("nest deeper than 100");
     }
 
     @Test

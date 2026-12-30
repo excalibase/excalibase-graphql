@@ -359,9 +359,9 @@ abstract class NamedOperationContract extends EngineIntegrationTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"1000, 1, true", "1000, 3, false"})
+    @CsvSource({"998, 1, true", "1000, 3, false"})
     @Timeout(10)
-    @DisplayName("a thousand fragments of the named operation: a chain answers, a net is too many selections")
+    @DisplayName("about a thousand fragments of the named operation: a chain within the limit answers, a net is refused")
     void aThousandFragmentsOfTheNamedOperationAreBounded(int count, int width, boolean answered) {
         String document = behindAWriter("query Q { asked: " + list() + " { ...F0 } }", fragments(count, width));
 

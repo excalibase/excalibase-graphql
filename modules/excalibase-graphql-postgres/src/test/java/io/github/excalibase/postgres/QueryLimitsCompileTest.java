@@ -115,4 +115,96 @@ class QueryLimitsCompileTest {
     void aColumnNameCannotSplitAParameterName() {
         assertThat(SqlKeywords.namedParam("p_", "first name; DROP", 3)).matches("[A-Za-z0-9_]+");
     }
+
+    /** {@code count} fragments, each spreading the next; the last one selects a field. */
+    private static String chain(int count) {
+        StringBuilder query = new StringBuilder("{ publicUsers { ...F0 } } ");
+        for (int level = 0; level < count; level++) {
+            query.append("fragment F").append(level).append(" on PublicUsers { ")
+                    .append(level < count - 1 ? "...F" + (level + 1) : "id").append(" } ");
+        }
+        return query.toString();
+    }
+
+    private static void assertRefused(Runnable call, String reason) {
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () ->
+                assertThatThrownBy(call::run).isInstanceOf(QueryRejectedException.class).hasMessageContaining(reason));
+    }
+
+    @Test
+    void aSpreadOfAFragmentThatDoesNotExistIsRefused() {
+        assertRefused(() -> compiler().compile(Parser.parse("{ publicUsers { id ...Nope } }")), "Unknown fragment 'Nope'");
+    }
+
+    @Test
+    void anUnknownSpreadInAFragmentNothingUsesIsRefused() {
+        assertRefused(() -> compiler().compile(Parser.parse(
+                "{ publicUsers { id } } fragment A on PublicUsers { ...Nope }")), "Unknown fragment 'Nope'");
+    }
+
+    @Test
+    void twoFragmentsOfOneNameAreRefused() {
+        assertRefused(() -> compiler().compile(Parser.parse("{ publicUsers { ...A } } "
+                + "fragment A on PublicUsers { id } fragment A on PublicUsers { name }")), "more than once");
+    }
+
+    @Test
+    void everyFragmentSpreadCountsTowardsTheSelectionLimit() {
+        String query = "{ publicUsers { " + "...A ".repeat(600) + "} } fragment A on PublicUsers { id }";
+        assertRefused(() -> compiler().compile(Parser.parse(query)), "more than 1000");
+    }
+
+    @Test
+    void aChainTheSelectionLimitAllowsStillCompiles() {
+        assertThat(compiler().compile(Parser.parse(chain(998))).sql()).isNotBlank();
+    }
+
+    @Test
+    void aChainPastTheSelectionLimitIsRefused() {
+        assertRefused(() -> compiler().compile(Parser.parse(chain(999))), "more than 1000");
+    }
+
+    @Test
+    void forALibraryFragmentsNestedToTheBoundPass() {
+        compiler().enforceLimits(Parser.parse(chain(100)));
+    }
+
+    @Test
+    void forALibraryFragmentsNestedPastTheBoundAreRefused() {
+        assertRefused(() -> compiler().enforceLimits(Parser.parse(chain(101))), "nest deeper than 100");
+        assertRefused(() -> compiler().enforceLimits(Parser.parse(chain(990))), "nest deeper than 100");
+    }
+
+    @Test
+    void theWholeDocumentCheckCountsEveryOperation() {
+        String query = "query A { publicUsers { " + "id ".repeat(600) + "} } query B { publicUsers { "
+                + "id ".repeat(600) + "} }";
+        assertRefused(() -> compiler().enforceLimits(Parser.parse(query)), "more than 1000");
+    }
+
+    @Test
+    void theWholeDocumentCheckCountsAFragmentNothingUses() {
+        String query = "{ publicUsers { " + "id ".repeat(600) + "} } fragment A on PublicUsers { "
+                + "id ".repeat(600) + "}";
+        assertRefused(() -> compiler().enforceLimits(Parser.parse(query)), "more than 1000");
+    }
+
+    @Test
+    void aSmallFragmentNothingUsesIsLeftToTheLibrary() {
+        compiler().enforceLimits(Parser.parse("{ publicUsers { id } } fragment A on PublicUsers { id }"));
+    }
+
+    @Test
+    void twoHundredFieldsInTwentyFragmentsCompile() {
+        StringBuilder query = new StringBuilder("{ publicUsers { ");
+        for (int f = 0; f < 20; f++) query.append("...F").append(f).append(' ');
+        query.append("} } ");
+        for (int f = 0; f < 20; f++) {
+            query.append("fragment F").append(f).append(" on PublicUsers { ");
+            for (int i = 0; i < 10; i++) query.append("a").append(f).append('_').append(i).append(": id ");
+            query.append("} ");
+        }
+        compiler().enforceLimits(Parser.parse(query.toString()));
+        assertThat(compiler().compile(Parser.parse(query.toString())).sql()).isNotBlank();
+    }
 }

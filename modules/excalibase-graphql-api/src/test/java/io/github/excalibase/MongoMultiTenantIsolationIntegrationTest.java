@@ -438,7 +438,7 @@ class MongoMultiTenantIsolationIntegrationTest extends EngineIntegrationTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
-            "query Q { orders { ...A } } fragment A on Orders { ...B } fragment B on Orders { ...A }|FragmentCycle",
+            "query Q { orders { ...A } } fragment A on Orders { ...B } fragment B on Orders { ...A }|spreads itself",
             "query Q { orders { id } } fragment Orphan on Orders { label }|UnusedFragment"})
     @Timeout(10)
     void aDocumentDatabase_refusesACycleItUses_andAFragmentNobodyUses(String named, String refusal) {
