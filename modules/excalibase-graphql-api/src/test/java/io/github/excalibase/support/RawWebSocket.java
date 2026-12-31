@@ -114,6 +114,18 @@ public final class RawWebSocket implements AutoCloseable {
         return new Frame(opcode, in.readNBytes(length));
     }
 
+    /** The next frame if one starts within {@code millis}; null when the server sent nothing yet. */
+    public Frame readFrameWithin(int millis) throws IOException {
+        socket.setSoTimeout(millis);
+        try {
+            return readFrame();
+        } catch (SocketTimeoutException _) {
+            return null;
+        } finally {
+            socket.setSoTimeout(READ_TIMEOUT_MILLIS);
+        }
+    }
+
     @Override
     public void close() throws IOException {
         socket.close();

@@ -28,17 +28,31 @@ class WebSocketLimitIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
-    @DisplayName("a second socket from a client at its cap is closed with 1013")
-    void socketOverTheClientCapIsClosedWith1013() throws IOException {
+    @DisplayName("of two sockets from a client at its cap, exactly one is closed with 1013")
+    void socketOverTheClientCapIsClosedWith1013() throws IOException, InterruptedException {
         try (RawWebSocket first = RawWebSocket.connect(http.base(), PATH, null);
              RawWebSocket second = RawWebSocket.connect(http.base(), PATH, null)) {
             assertThat(first.handshakeAnswer()).startsWith("HTTP/1.1 101");
             assertThat(second.handshakeAnswer()).startsWith("HTTP/1.1 101");
 
-            RawWebSocket.Frame answer = second.readFrame();
+            RawWebSocket refused = null;
+            RawWebSocket.Frame answer = null;
+            RawWebSocket kept = null;
+            long deadline = System.nanoTime() + java.time.Duration.ofSeconds(8).toNanos();
+            while (refused == null && System.nanoTime() < deadline) {
+                if ((answer = first.readFrameWithin(100)) != null) {
+                    refused = first;
+                    kept = second;
+                } else if ((answer = second.readFrameWithin(100)) != null) {
+                    refused = second;
+                    kept = first;
+                }
+            }
 
+            assertThat(refused).as("one socket is refused").isNotNull();
             assertThat(answer.opcode()).isEqualTo(RawWebSocket.CLOSE);
             assertThat(answer.closeCode()).isEqualTo(1013);
+            assertThat(kept.readFrameWithin(500)).as("the other socket stays open").isNull();
         }
     }
 }
