@@ -39,6 +39,7 @@ class OverloadRefusalIntegrationTest extends EngineIntegrationTest {
                 Map.entry("app.security.insecure-dev-mode", "true"),
                 Map.entry("app.database-type", "postgres"),
                 Map.entry("app.overload.max-connections-per-cpu", "2"),
+                Map.entry("app.overload.max-client-share-percent", "100"),
                 Map.entry("app.overload.admission-wait-ms", "100"),
                 Map.entry("micronaut.server.port", "-1"),
                 Map.entry("endpoints.all.port", Integer.toString(MANAGEMENT_PORT)),

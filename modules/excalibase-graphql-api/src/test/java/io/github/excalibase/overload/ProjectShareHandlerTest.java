@@ -31,10 +31,11 @@ class ProjectShareHandlerTest {
     private static final String PATH = "/" + PROJECT + "/graphql";
 
     private final ProjectShare share = new ProjectShare(4, 75);
+    private final ProjectShare clients = new ProjectShare(4, 100);
     private boolean connectionsScarce;
 
     private EmbeddedChannel connection() {
-        return new EmbeddedChannel(new ProjectShareHandler(share, () -> connectionsScarce, 120_000));
+        return new EmbeddedChannel(new ProjectShareHandler(share, clients, () -> connectionsScarce, 120_000));
     }
 
     private static HttpRequest request(HttpMethod method, String path) {
@@ -284,7 +285,7 @@ class ProjectShareHandlerTest {
                 reads.incrementAndGet();
                 context.read();
             }
-        }, new ProjectShareHandler(share, () -> false, 120_000));
+        }, new ProjectShareHandler(share, clients, () -> false, 120_000));
         channel.config().setAutoRead(false);
         int before = reads.get();
 
@@ -423,7 +424,7 @@ class ProjectShareHandlerTest {
                 reads.incrementAndGet();
                 context.read();
             }
-        }, new ProjectShareHandler(share, () -> false, 120_000));
+        }, new ProjectShareHandler(share, clients, () -> false, 120_000));
         channel.config().setAutoRead(false);
         send(channel, request(HttpMethod.GET, PATH));
         DefaultHttpContent body = part(4);

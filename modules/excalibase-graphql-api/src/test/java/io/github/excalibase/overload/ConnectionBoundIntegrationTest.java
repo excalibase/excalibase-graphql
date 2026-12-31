@@ -40,6 +40,7 @@ class ConnectionBoundIntegrationTest extends EngineIntegrationTest {
                 Map.entry("app.security.insecure-dev-mode", "true"),
                 Map.entry("app.database-type", "postgres"),
                 Map.entry("app.overload.max-connections-per-cpu", "2"),
+                Map.entry("app.overload.max-client-share-percent", "100"),
                 // This test is about the connection bound: the per-client and per-project socket caps stay out of it.
                 Map.entry("app.websocket.max-per-client-percent", "100"),
                 Map.entry("app.websocket.max-per-project-percent", "100"),
@@ -67,6 +68,8 @@ class ConnectionBoundIntegrationTest extends EngineIntegrationTest {
     @DisplayName("a burst past the bound that fits the wait queue is served in full, at most the bound in flight")
     void flood_isQueuedNotDropped() throws Exception {
         int flood = CPUS * 3;
+        // the endpoint is shared by every test class of this run: only this flood is measured
+        SlowEndpoint.PEAK.set(0);
         List<CompletableFuture<HttpResponse<String>>> responses = new ArrayList<>();
         for (int i = 0; i < flood; i++) {
             HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + port() + "/" + PROJECT + "/slow"))

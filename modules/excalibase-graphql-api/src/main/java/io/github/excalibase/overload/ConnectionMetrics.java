@@ -13,7 +13,8 @@ final class ConnectionMetrics {
     private ConnectionMetrics() {
     }
 
-    static void register(MeterRegistry registry, ConnectionGate gate, ConnectionBound bound, ProjectShare share) {
+    static void register(MeterRegistry registry, ConnectionGate gate, ConnectionBound bound, ProjectShare share,
+                         ProjectShare clients) {
         Gauge.builder("tomcat.connections.config.max", bound, ConnectionBound::maxConnections)
                 .tag("name", CONNECTOR).baseUnit("connections").register(registry);
         Gauge.builder("tomcat.connections.current", gate, ConnectionGate::open)
@@ -27,6 +28,9 @@ final class ConnectionMetrics {
                 .baseUnit("connections").register(registry);
         FunctionCounter.builder("excalibase.connections.over.share", share, ProjectShare::refused)
                 .description("Requests refused with a 429 because their project was over its share of the server")
+                .baseUnit("requests").register(registry);
+        FunctionCounter.builder("excalibase.connections.client.over.share", clients, ProjectShare::refused)
+                .description("Requests refused with a 429 because their client address was over its share of the places")
                 .baseUnit("requests").register(registry);
     }
 }

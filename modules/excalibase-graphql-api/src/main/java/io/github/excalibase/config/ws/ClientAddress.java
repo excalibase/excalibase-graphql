@@ -4,33 +4,43 @@ import io.micronaut.http.HttpRequest;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.net.UnknownHostException;
 import java.util.List;
-import java.util.Optional;
 
 /**
- * The address a WebSocket client is counted under. Behind the edge proxy every peer is the proxy, so the last
+ * The address a client is counted under, for its live sockets and for its plain requests. Behind the edge proxy every peer is the proxy, so the last
  * {@code X-Forwarded-For} entry (the one the proxy appended) is used, but only when the peer is on a private
  * network: a client that reaches the engine directly cannot pick its own address.
  */
 public final class ClientAddress {
 
-    private static final String FORWARDED_FOR = "X-Forwarded-For";
+    public static final String FORWARDED_FOR = "X-Forwarded-For";
     private static final int MAX_LENGTH = 64;
 
     private ClientAddress() {
     }
 
     public static String of(HttpRequest<?> request) {
-        InetAddress peer = Optional.ofNullable(request.getRemoteAddress())
-                .map(InetSocketAddress::getAddress).orElse(null);
+        return of(request.getRemoteAddress(), request.getHeaders().getAll(FORWARDED_FOR));
+    }
+
+    /** The same for a request that is not yet more than its peer and its {@code X-Forwarded-For} lines. */
+    public static String of(SocketAddress remote, List<String> forwardedLines) {
+        InetAddress peer = remote instanceof InetSocketAddress socket ? socket.getAddress() : null;
         if (peer != null && isInternal(peer)) {
-            String forwarded = lastForwarded(request.getHeaders().getAll(FORWARDED_FOR));
+            String forwarded = lastForwarded(forwardedLines);
             if (forwarded != null) {
                 return byPrefix(forwarded);
             }
         }
         return peer == null ? "unknown" : byPrefix(peer.getHostAddress());
+    }
+
+    /** The address of a client that is connected without a proxy between, before it has sent anything; otherwise null. */
+    public static String ofDirect(SocketAddress remote) {
+        InetAddress peer = remote instanceof InetSocketAddress socket ? socket.getAddress() : null;
+        return peer == null || isInternal(peer) ? null : byPrefix(peer.getHostAddress());
     }
 
     /**

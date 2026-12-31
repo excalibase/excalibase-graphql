@@ -1,8 +1,11 @@
 package io.github.excalibase.overload;
 
 import io.micronaut.context.annotation.Requires;
+import io.micronaut.http.MediaType;
+import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
+import io.micronaut.http.annotation.Post;
 import io.micronaut.scheduling.TaskExecutors;
 import io.micronaut.scheduling.annotation.ExecuteOn;
 import java.util.concurrent.CountDownLatch;
@@ -23,6 +26,12 @@ class SlowEndpoint {
     String slowerThanTheReadTimeout() throws InterruptedException {
         boolean answeredEarly = new CountDownLatch(1).await(2500, TimeUnit.MILLISECONDS);
         return answeredEarly ? "early" : "ok";
+    }
+
+    /** Answered once its whole body is in. */
+    @Post(value = "/upload", consumes = MediaType.ALL)
+    String upload(@Body String body) {
+        return "ok";
     }
 
     @Get

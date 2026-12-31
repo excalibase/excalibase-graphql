@@ -13,6 +13,8 @@ import org.slf4j.LoggerFactory;
  * flight than a multiple of what is still free (the dynamic threshold of Choudhury and Hahne, 1998): one busy project
  * alone stops at {@code maxSharePercent} of the capacity, several shrink together, and something is always free for a
  * project that is asking for little. No configuration per project and nothing shared between copies of the engine.
+ *
+ * <p>A second instance applies the same rule to client addresses ({@link #ofClients}).
  */
 final class ProjectShare {
 
@@ -28,16 +30,28 @@ final class ProjectShare {
     private final LongAdder refused = new LongAdder();
     private final Map<String, Report> reports = new HashMap<>();
     private final LongSupplier clock;
+    private final boolean clients;
     private int inFlight;
 
     ProjectShare(int capacity, int maxSharePercent) {
-        this(capacity, maxSharePercent, System::nanoTime);
+        this(capacity, maxSharePercent, System::nanoTime, false);
     }
 
     ProjectShare(int capacity, int maxSharePercent, LongSupplier clock) {
+        this(capacity, maxSharePercent, clock, false);
+    }
+
+    /** The same rule for client addresses. An address is personal, so the warning does not name it. */
+    static ProjectShare ofClients(int capacity, int maxSharePercent) {
+        return new ProjectShare(capacity, maxSharePercent, System::nanoTime, true);
+    }
+
+    private ProjectShare(int capacity, int maxSharePercent, LongSupplier clock, boolean clients) {
+        this.clients = clients;
         this.clock = clock;
         if (maxSharePercent < 1 || maxSharePercent > UNLIMITED_PERCENT) {
-            throw new IllegalArgumentException("app.overload.max-project-share-percent must be between 1 and 100");
+            throw new IllegalArgumentException("app.overload.max-" + (clients ? "client" : "project")
+                    + "-share-percent must be between 1 and 100");
         }
         this.capacity = capacity;
         this.percent = maxSharePercent;
@@ -59,7 +73,9 @@ final class ProjectShare {
             toReport = dueReport(project);
         }
         // Every event loop takes the lock above, so nothing is written while it is held.
-        if (toReport > 0 && log.isWarnEnabled()) {
+        if (toReport > 0 && clients) {
+            log.warn("client_over_share refused={}", toReport);
+        } else if (toReport > 0 && log.isWarnEnabled()) {
             // The id is whatever the caller put in the path.
             log.warn("project_over_share project={} refused={}",
                     project.substring(0, Math.min(project.length(), 64)).replaceAll("[^A-Za-z0-9_.-]", "?"), toReport);
