@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+
+{# The diagram script is loaded from one pinned version, with an integrity hash, on every page. A reader who reaches
+   the diagram page through instant navigation never runs this block again, so the script has to be there already. #}
+{% block scripts %}
+  <script src="https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js" integrity="sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2" crossorigin="anonymous"></script>
+  {{ super() }}
+{% endblock %}
