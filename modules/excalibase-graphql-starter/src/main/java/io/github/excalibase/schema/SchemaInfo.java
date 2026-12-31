@@ -68,6 +68,8 @@ public class SchemaInfo {
     // bulk introspection query so query-builders can light up FTS / vector /
     // other extension-gated features without an extra round-trip.
     private final Map<String, String> extensions = new LinkedHashMap<>();
+    // names of the database's range types, its own and the customer's, whatever they are called
+    private final Set<String> rangeTypes = new HashSet<>();
 
     public void load(JdbcTemplate jdbc, String schema) {
         load(jdbc, schema, "postgres");
@@ -128,6 +130,7 @@ public class SchemaInfo {
         arrayInsertRelationships = null;
         objectInsertRelationships = null;
         enumTypes.clear();
+        rangeTypes.clear();
         columnEnumType.clear();
         fullTextColumns.clear();
         uniqueKeys.clear();
@@ -552,6 +555,13 @@ public class SchemaInfo {
     public FunctionInfo getFunction(String name) { return functions.get(name); }
     public Map<String, List<CompositeTypeField>> getCompositeTypes() { return Collections.unmodifiableMap(compositeTypes); }
     public boolean isCompositeType(String typeName) { return compositeTypes.containsKey(typeName); }
+
+    /** Records that {@code name} is a range type. */
+    public void addRangeType(String name) {
+        rangeTypes.add(name);
+    }
+
+    public Set<String> getRangeTypes() { return Collections.unmodifiableSet(rangeTypes); }
 
     /** Records that a Postgres extension is installed. */
     public void addExtension(String name, String version) {

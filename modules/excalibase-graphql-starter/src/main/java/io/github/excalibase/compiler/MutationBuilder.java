@@ -3,6 +3,8 @@ package io.github.excalibase.compiler;
 import graphql.language.*;
 import io.github.excalibase.*;
 import io.github.excalibase.schema.NamingUtils;
+import io.github.excalibase.errors.DataError;
+import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.schema.TableAccess;
 import io.github.excalibase.security.RlsContext;
@@ -366,7 +368,8 @@ public class MutationBuilder {
     /** {@code value} as a write binds it: a composite as its tuple, a number sent as a string as the number. */
     public Object bindValue(String tableName, String colName, Object value) {
         String type = schemaInfo.getColumnType(tableName, colName);
-        return dialect.bindValue(type, NumericInput.coerce(type, jsonText(type, convertCompositeValue(tableName, colName, value))));
+        Object plain = StructuredInput.require(schemaInfo, colName, type, convertCompositeValue(tableName, colName, value));
+        return dialect.bindValue(type, NumericInput.coerce(type, jsonText(type, plain)));
     }
 
     /** A JSON column given an object or list (a variable holding one) takes its JSON text, as a literal does. */
@@ -389,18 +392,30 @@ public class MutationBuilder {
         if (fields == null) return value;
 
         if (value instanceof Map<?, ?> map) {
+            requireFieldsOf(colName, fields, map);
             return buildTupleString(fields, map);
         }
         if (value instanceof String stringValue && stringValue.startsWith("{")) {
+            Map<?, ?> parsed;
             try {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> parsed = OBJECT_MAPPER.readValue(stringValue, Map.class);
-                return buildTupleString(fields, parsed);
-            } catch (Exception _) {
+                parsed = OBJECT_MAPPER.readValue(stringValue, Map.class);
+            } catch (JsonProcessingException _) {
                 return value;
             }
+            requireFieldsOf(colName, fields, parsed);
+            return buildTupleString(fields, parsed);
         }
         return value;
+    }
+
+    /** A field the composite type does not have would be dropped without a word, and an object in one stored as {@code {a=1}}. */
+    private void requireFieldsOf(String colName, List<SchemaInfo.CompositeTypeField> fields, Map<?, ?> map) {
+        List<String> known = fields.stream().map(SchemaInfo.CompositeTypeField::name).toList();
+        map.keySet().stream().map(String::valueOf).filter(key -> !known.contains(key)).findFirst().ifPresent(unknown -> {
+            throw new DataErrorException(DataError.invalidValue(colName, "Invalid value for column '" + colName
+                    + "': it has no field '" + unknown + "'; its fields are " + known));
+        });
+        fields.forEach(field -> StructuredInput.require(schemaInfo, colName + "." + field.name(), field.type(), map.get(field.name())));
     }
 
     private String buildTupleString(List<SchemaInfo.CompositeTypeField> fields, Map<?, ?> map) {

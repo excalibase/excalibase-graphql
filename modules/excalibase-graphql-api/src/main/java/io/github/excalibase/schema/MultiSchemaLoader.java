@@ -33,6 +33,7 @@ final class MultiSchemaLoader {
             }
             merger.merge(schemaInfo, schema, temp);
             mergeEnumsProcsAndComposites(schemaInfo, schema, temp);
+            temp.getRangeTypes().forEach(schemaInfo::addRangeType);
             // Extensions are global to the database, so every per-schema temp
             // carries the same set. Copying once onto the target is enough —
             // duplicates are harmless since addExtension uses a map put.

@@ -263,6 +263,10 @@ public class PostgresSchemaLoader implements SchemaLoader {
                        NULL::bigint as ordinal, NULL as enum_label, NULL::double precision as sort_order,
                        NULL as proc_name, NULL as args_signature, NULL as return_type, NULL as function_name
                 FROM pg_extension
+              ),
+              ranges AS (
+                -- A range type is known by its kind, not its name; global, as a column may use one of another schema.
+                SELECT DISTINCT 'range' as kind, typname as udt_name FROM pg_type WHERE typtype = 'r'
               )
             SELECT row_to_json(x) FROM cols x
             UNION ALL SELECT row_to_json(x) FROM pkeys x
@@ -275,6 +279,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
             UNION ALL SELECT row_to_json(x) FROM functions x
             UNION ALL SELECT row_to_json(x) FROM computed x
             UNION ALL SELECT row_to_json(x) FROM extensions x
+            UNION ALL SELECT row_to_json(x) FROM ranges x
             """;
 
     @Override
@@ -287,7 +292,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
         Map<String, String[]> fkTables = new HashMap<>();
 
         inBatches(jdbc, batched -> batched.query(BULK_INTROSPECTION_QUERY, ps -> {
-            // 10 CTEs take the schema-array param; the extensions CTE takes none.
+            // 10 CTEs take the schema-array param; the extensions and ranges CTEs take none.
             for (int i = 1; i <= 10; i++) {
                 ps.setArray(i, ps.getConnection().createArrayOf("text", schemaArray));
             }
@@ -347,6 +352,12 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
             if ("extension".equals(kind)) {
                 handleExtension(node, schemaArray, perSchema);
+                return;
+            }
+            if ("range".equals(kind)) {
+                for (String each : schemaArray) {
+                    perSchema.computeIfAbsent(each, k -> new SchemaInfo()).addRangeType(node.get(COL_UDT_NAME).asText());
+                }
                 return;
             }
             if (schema == null) return;

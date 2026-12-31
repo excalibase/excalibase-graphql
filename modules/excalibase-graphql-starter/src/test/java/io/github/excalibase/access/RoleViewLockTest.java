@@ -25,6 +25,15 @@ class RoleViewLockTest {
         assertThat(view.locksBeforeDelete("public.seats")).isTrue();
     }
 
+    @Test
+    void aRolesSchema_keepsWhichTypesAreRanges() {
+        SchemaInfo reflected = new SchemaInfo();
+        reflected.addColumn("public.seats", "id", "span");
+        reflected.addRangeType("span");
+
+        assertThat(RoleView.build(reflected, Map.of("public.seats", rules("public.seats"))).getRangeTypes()).containsExactly("span");
+    }
+
     private static TableRules rules(String table) {
         return new TableRules(table, Optional.of(new TableRules.SelectRule(null, Set.of("id"), null, false)),
                 Optional.empty(), Optional.empty(), Optional.empty());

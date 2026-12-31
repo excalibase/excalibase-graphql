@@ -31,6 +31,7 @@ final class RoleView {
         reflected.getCompositeTypes().forEach((name, fields) ->
                 fields.forEach(field -> view.addCompositeTypeField(name, field.name(), field.type())));
         reflected.getExtensions().forEach(view::addExtension);
+        reflected.getRangeTypes().forEach(view::addRangeType);
         return view;
     }
 
