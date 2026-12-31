@@ -128,7 +128,7 @@ const CASES = [
     anonymous: (await graphqlAs(engine, '{ __typename }', {})).status, tokenIgnored: (await graphqlAs(engine, '{ __typename }', { Authorization: 'Bearer junk' })).status,
   })), { anonymous: 200, tokenIgnored: 200 }],
   ['an unknown observability level refuses to start', refusal({ ...SINGLE_DATABASE_ENV, EXCALIBASE_OBSERVABILITY_LEVEL: 'bogus' }, 'must be one of full, lite, off'), { refused: true, mentions: true }],
-  ['APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT holds one project to its share of the bound', runtime({ ...MULTI_TENANT_ENV, TENANT_DB_SSLMODE: 'disable', APP_OVERLOAD_MAX_CONNECTIONS_PER_CPU: '4', APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT: '25' }, { ...READY_APP, cpus: 1 }, async (engine) => {
+  ['APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT holds one project to its share of the bound', runtime({ ...MULTI_TENANT_ENV, TENANT_DB_SSLMODE: 'disable', APP_OVERLOAD_MAX_CONNECTIONS_PER_CPU: '4', APP_OVERLOAD_MAX_PROJECT_SHARE_PERCENT: '25', APP_OVERLOAD_MAX_CLIENT_SHARE_PERCENT: '100' }, { ...READY_APP, cpus: 1 }, async (engine) => {
     const read = () => graphqlAs(engine, '{ hanaCustomer(limit: 1) { customer_id } }');
     await read();
     const lock = spawn('docker', ['exec', docker('ps', '-q', '--filter', 'label=com.docker.compose.service=postgres', '--filter', `network=${stack.network}`), 'psql', '-U', 'hana001', '-d', 'hana', '-c', 'BEGIN; LOCK TABLE hana.customer; SELECT pg_sleep(15)'], { stdio: 'ignore' });

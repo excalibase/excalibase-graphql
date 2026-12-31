@@ -52,6 +52,7 @@ class SecurityFilterThreadsIntegrationTest extends EngineIntegrationTest {
         properties.put("app.security.auth.hmac-secret", SECRET);
         properties.put("app.security.auth.require-aud", "false");
         properties.put("app.overload.max-connections-per-cpu", "1");
+        properties.put("app.overload.max-client-share-percent", "100");
         properties.put("app.overload.accept-count-per-cpu", "256");
         // This test is about requests held for a slot: a long wait and a deep queue keep them from being refused.
         properties.put("app.overload.admission-wait-ms", "60000");

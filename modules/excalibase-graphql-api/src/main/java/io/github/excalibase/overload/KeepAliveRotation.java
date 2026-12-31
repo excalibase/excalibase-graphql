@@ -27,8 +27,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 final class KeepAliveRotation extends ChannelDuplexHandler {
 
-    /** How long a quiet connection keeps its place when others are waiting for one. */
-    static final long FULL_IDLE_MILLIS = 5_000;
+    /**
+     * How long a quiet connection keeps its place when others are waiting for one
+     * (QuietConnectionsTest.aBurstThatIsOverLeavesRoomForTheNext).
+     */
+    static final long FULL_IDLE_MILLIS = 500;
 
     private final int maxRequests;
     private final long idleMillis;

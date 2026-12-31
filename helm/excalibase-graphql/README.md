@@ -176,7 +176,7 @@ Tomcat's connection limit and accept queue are derived from the CPUs the contain
 | `overload.admissionWaitMs` | How long a connection over the limit waits for a slot before a 503 | `250` |
 | `overload.waitQueuePerCpu` | Connections per CPU over the limit that may wait at once; more get a 503 immediately (`-1` = same as `maxConnectionsPerCpu`) | `-1` |
 | `overload.maxKeepAliveRequests` | Requests per keep-alive connection before the server closes it | `20` |
-| `overload.keepAliveTimeoutMs` | Idle keep-alive time before the connection gives its slot back; with every slot taken, a newcomer takes the longest idle one after 5 s | `75000` |
+| `overload.keepAliveTimeoutMs` | Idle keep-alive time before the connection gives its slot back; with every slot taken, a newcomer takes the longest idle one after half a second | `75000` |
 | `management.port` | Actuator port used by the probes; outside the bound, not published by the Service | `8081` |
 
 The effective values are logged once at startup.

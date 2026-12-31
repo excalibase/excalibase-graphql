@@ -22,6 +22,7 @@ class EngineClientClosesIntegrationTest extends EngineIntegrationTest {
     public Map<String, String> getProperties() {
         Map<String, String> settings = new HashMap<>(EngineProperties.unreachableDatabase("test-proj"));
         settings.put("app.overload.max-connections-per-cpu", Integer.toString(PER_CPU));
+        settings.put("app.overload.max-client-share-percent", "100");
         settings.put("test.slow-endpoint", "true");
         return settings;
     }

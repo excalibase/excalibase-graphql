@@ -74,18 +74,32 @@ public class OverloadConfig {
         return share;
     }
 
+    /**
+     * One client address's share of the connections' places, counted as {@link ProjectShareHandler} says. Honest at one CPU: a page of 60 files, three people in the
+     * same second and a server at 60 calls a second (ClientShareTest.honestCallersFit, clientsBesideAGreedyOneFit),
+     * and another project's calls from the same address (aSlowProjectLeavesItsAddressToOthers).
+     */
+    record ClientShare(ProjectShare places) {
+    }
+
+    @Singleton
+    ClientShare clientShare(ConnectionBound bound,
+            @Value("${app.overload.max-client-share-percent:40}") int maxSharePercent) {
+        return new ClientShare(ProjectShare.ofClients(bound.maxConnections(), maxSharePercent));
+    }
+
     /** Makes the share's handler for each connection. */
     record ProjectShareHandlers(Supplier<ProjectShareHandler> factory) {
     }
 
     @Singleton
     ProjectShareHandlers projectShareHandlers(ConnectionGate gate, ConnectionBound bound, ProjectShare share,
-            @Value("${app.overload.request-body-timeout-seconds:120}") long bodyTimeoutSeconds) {
+            ClientShare clients, @Value("${app.overload.request-body-timeout-seconds:120}") long bodyTimeoutSeconds) {
         // Refused connections are closed once they would eat into what is kept for other projects.
         long scarceAt = share.portionOf(bound.maxConnections());
         long timeoutMillis = TimeUnit.SECONDS.toMillis(Math.max(0, bodyTimeoutSeconds));
         return new ProjectShareHandlers(
-                () -> new ProjectShareHandler(share, () -> gate.open() >= scarceAt, timeoutMillis));
+                () -> new ProjectShareHandler(share, clients.places(), () -> gate.open() >= scarceAt, timeoutMillis));
     }
 
     /** Puts the bound on every connection of the main port. */
@@ -114,8 +128,9 @@ public class OverloadConfig {
     }
 
     @Singleton
-    MeterBinder connectionMetrics(ConnectionGate gate, ConnectionBound bound, ProjectShare share) {
-        return registry -> ConnectionMetrics.register(registry, gate, bound, share);
+    MeterBinder connectionMetrics(ConnectionGate gate, ConnectionBound bound, ProjectShare share,
+            ClientShare clients) {
+        return registry -> ConnectionMetrics.register(registry, gate, bound, share, clients.places());
     }
 
     /** The accept backlog follows the CPUs too; it only absorbs a burst, since a connection over the bound is accepted and refused. */

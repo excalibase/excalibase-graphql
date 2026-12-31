@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 class QuietConnectionIntegrationTest extends EngineIntegrationTest {
 
     private static final int CPUS = Runtime.getRuntime().availableProcessors();
-    /** Longer than the 5 seconds after which a connection counts as quiet. */
+    /** Longer than the half second after which a connection counts as quiet. */
     private static final Duration PAUSE = Duration.ofSeconds(6);
 
     @Override
@@ -33,6 +33,7 @@ class QuietConnectionIntegrationTest extends EngineIntegrationTest {
                 Map.entry("app.security.insecure-dev-mode", "true"),
                 Map.entry("app.database-type", "postgres"),
                 Map.entry("app.overload.max-connections-per-cpu", "1"),
+                Map.entry("app.overload.max-client-share-percent", "100"),
                 Map.entry("micronaut.server.port", "-1"),
                 Map.entry("endpoints.all.port", "-1"),
                 Map.entry("test.slow-endpoint", "true"));

@@ -368,6 +368,14 @@
       "declaredIn": "yaml"
     },
     {
+      "property": "app.overload.max-client-share-percent",
+      "default": "40",
+      "envForms": [
+        "APP_OVERLOAD_MAX_CLIENT_SHARE_PERCENT"
+      ],
+      "declaredIn": "yaml"
+    },
+    {
       "property": "app.overload.request-body-timeout-seconds",
       "default": "120",
       "envForms": [

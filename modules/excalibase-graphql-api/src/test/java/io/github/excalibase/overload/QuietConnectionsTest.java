@@ -51,8 +51,8 @@ class QuietConnectionsTest {
     void keptForTheIdleTime() {
         EmbeddedChannel channel = connect(new ConnectionGate(4), LONG_IDLE);
         serve(channel);
-        pass(5_000, channel);
-        pass(LONG_IDLE - 5_001, channel);
+        pass(KeepAliveRotation.FULL_IDLE_MILLIS, channel);
+        pass(LONG_IDLE - KeepAliveRotation.FULL_IDLE_MILLIS - 1, channel);
         assertThat(channel.isOpen()).isTrue();
         pass(2, channel);
         assertThat(channel.isOpen()).isFalse();
@@ -80,20 +80,40 @@ class QuietConnectionsTest {
     }
 
     @Test
-    @DisplayName("a connection quiet for under 5 seconds keeps its place until then, also with others waiting")
+    @DisplayName("a connection quiet for under half a second keeps its place until then, also with others waiting")
     void shortPauseKeepsThePlace() {
         ConnectionGate gate = new ConnectionGate(1);
         EmbeddedChannel quiet = connect(gate, LONG_IDLE);
         serve(quiet);
         EmbeddedChannel newcomer = connect(gate, LONG_IDLE);
 
-        pass(4_999, quiet);
+        pass(KeepAliveRotation.FULL_IDLE_MILLIS - 1, quiet);
         assertThat(quiet.isOpen()).isTrue();
         pass(2, quiet);
         pass(0, newcomer);
 
         assertThat(quiet.isOpen()).isFalse();
         assertThat(gate.waiting()).isZero();
+    }
+
+    @Test
+    @DisplayName("connections left over from a burst give their places to the next one a second later")
+    void aBurstThatIsOverLeavesRoomForTheNext() {
+        ConnectionGate gate = new ConnectionGate(3);
+        EmbeddedChannel[] burst = {connect(gate, LONG_IDLE), connect(gate, LONG_IDLE), connect(gate, LONG_IDLE)};
+        for (EmbeddedChannel channel : burst) {
+            serve(channel);
+        }
+
+        pass(1_000, burst);
+        for (int i = 0; i < 3; i++) {
+            connect(gate, LONG_IDLE);
+            pass(0, burst);
+        }
+
+        assertThat(gate.waiting()).isZero();
+        assertThat(gate.open()).isEqualTo(3);
+        assertThat(burst).noneMatch(EmbeddedChannel::isOpen);
     }
 
     @Test
@@ -135,7 +155,7 @@ class QuietConnectionsTest {
     }
 
     @Test
-    @DisplayName("an idle time under 5 seconds is used as set")
+    @DisplayName("an idle time shorter than that is used as set")
     void shorterSettingIsKept() {
         EmbeddedChannel channel = connect(new ConnectionGate(4), 300);
         serve(channel);

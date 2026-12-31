@@ -35,7 +35,9 @@ class KeepAliveRotationTest {
         assertThat(channel.isOpen()).isTrue();
 
         channel.writeOutbound(new DefaultFullHttpResponse(HttpVersion.HTTP_1_1, HttpResponseStatus.OK));
-        channel.advanceTimeBy(6, TimeUnit.SECONDS);
+        channel.advanceTimeBy(KeepAliveRotation.FULL_IDLE_MILLIS, TimeUnit.MILLISECONDS);
+        channel.runScheduledPendingTasks();
+        channel.advanceTimeBy(5, TimeUnit.SECONDS);
         channel.runScheduledPendingTasks();
         assertThat(channel.isOpen()).isFalse();
     }

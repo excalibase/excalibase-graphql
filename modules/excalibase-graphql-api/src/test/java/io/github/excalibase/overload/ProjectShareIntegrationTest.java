@@ -32,6 +32,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.IntFunction;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -146,10 +147,23 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
                 .until(() -> share.inFlight() == 0 && gate.open() <= BOUND / 16);
     }
 
+    /** A site's server and other customers' servers can reach the engine from one address. */
+    private static final String SHARED_ADDRESS = "198.51.100.7";
+
+    /** Another visitor for each number. */
+    private static String visitor(int i) {
+        return "10.9." + i / 250 + "." + i % 250;
+    }
+
     private HttpRequest query(String project) {
+        return query(project, SHARED_ADDRESS);
+    }
+
+    private HttpRequest query(String project, String address) {
         return HttpRequest.newBuilder(URI.create(server.getURL() + "/" + project + "/graphql"))
                 .timeout(Duration.ofSeconds(30))
                 .header("Content-Type", "application/json")
+                .header("X-Forwarded-For", address)
                 .POST(HttpRequest.BodyPublishers.ofString("{\"query\":\"{ tenantProducts { id } }\"}"))
                 .build();
     }
@@ -169,7 +183,7 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
             statement.execute("LOCK TABLE tenant.products IN ACCESS EXCLUSIVE MODE");
 
             for (int i = 0; i < BOUND * 2; i++) {
-                stuck.add(client.sendAsync(query(BUSY), HttpResponse.BodyHandlers.ofString()));
+                stuck.add(client.sendAsync(query(BUSY, visitor(i)), HttpResponse.BodyHandlers.ofString()));
             }
             Awaitility.await().atMost(Duration.ofSeconds(8))
                     .until(() -> stuck.stream().filter(CompletableFuture::isDone).count() >= BOUND);
@@ -192,6 +206,35 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
     }
 
     @Test
+    @DisplayName("a project whose database hangs leaves places for another project whose calls come from the same address")
+    void hangingDatabase_doesNotShutOutItsAddress() throws Exception {
+        assertThat(ask(BUSY).body()).contains(ROWS);
+        assertThat(ask(CALM).body()).contains(ROWS);
+        List<CompletableFuture<HttpResponse<String>>> stuck = new ArrayList<>();
+        try (Connection lock = connect(database.getJdbcUrl()); Statement statement = lock.createStatement()) {
+            lock.setAutoCommit(false);
+            statement.execute("LOCK TABLE tenant.products IN ACCESS EXCLUSIVE MODE");
+            for (int i = 0; i < BOUND; i++) {
+                stuck.add(client.sendAsync(query(BUSY), HttpResponse.BodyHandlers.ofString()));
+            }
+            // each call waits for the locked table or is refused, before anything is asked of the other project
+            ProjectShare share = server.getApplicationContext().getBean(ProjectShare.class);
+            Awaitility.await().atMost(Duration.ofSeconds(8)).until(
+                    () -> share.inFlight() + stuck.stream().filter(CompletableFuture::isDone).count() >= BOUND * 9 / 10);
+
+            for (int i = 0; i < 20; i++) {
+                assertThat(askOnANewConnection(CALM)).isEqualTo(200);
+            }
+            assertThat(ask(BUSY).statusCode()).isEqualTo(429);
+            lock.rollback();
+        }
+        for (CompletableFuture<HttpResponse<String>> response : stuck) {
+            response.get();
+        }
+        assertThat(ask(BUSY).body()).contains(ROWS);
+    }
+
+    @Test
     @DisplayName("slow bodies to a project, chunked ones too, do not take its share; dropping them leaves nothing behind")
     void slowBodies_doNotUseTheShare() throws Exception {
         assertThat(ask(BUSY).body()).contains(ROWS);
@@ -201,6 +244,7 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
                 String framing = i % 2 == 0 ? "Content-Length: 100\r\n\r\n{\"que"
                         : "Transfer-Encoding: chunked\r\n\r\n5\r\n{\"que\r\n";
                 connections.open().send("POST /" + BUSY + "/graphql HTTP/1.1\r\nHost: localhost\r\n"
+                        + "X-Forwarded-For: " + visitor(i) + "\r\n"
                         + "Content-Type: application/json\r\n" + framing);
             }
             for (int i = 0; i < 10; i++) {
@@ -224,7 +268,12 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
     }
 
     private static String slow(String project) {
+        return slow(project, SHARED_ADDRESS);
+    }
+
+    private static String slow(String project, String address) {
         return "POST /" + project + "/graphql HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                + "X-Forwarded-For: " + address + "\r\n"
                 + "Content-Length: " + QUERY.length() + "\r\n\r\n" + QUERY;
     }
 
@@ -238,7 +287,7 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
             lock.setAutoCommit(false);
             statement.execute("LOCK TABLE tenant.products IN ACCESS EXCLUSIVE MODE");
             // all sent before any answer is read: the held requests only wait until their database gives up
-            for (Client connection : connections.openAndSend(BOUND * 80 / 100, cheap(CALM) + slow(BUSY))) {
+            for (Client connection : connections.openAndSend(BOUND * 80 / 100, i -> cheap(CALM) + slow(BUSY, visitor(i)))) {
                 connection.reply();
             }
 
@@ -259,7 +308,7 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
                 Connections connections = new Connections(server.getURL().toURI())) {
             lock.setAutoCommit(false);
             statement.execute("LOCK TABLE tenant.products IN ACCESS EXCLUSIVE MODE");
-            List<Client> waiting = connections.openAndSend(sent, preflight(BUSY) + slow(BUSY));
+            List<Client> waiting = connections.openAndSend(sent, i -> preflight(BUSY) + slow(BUSY, visitor(i)));
             for (Client connection : waiting) {
                 connection.reply();
             }
@@ -303,6 +352,13 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
 
             assertThat(connection.reply().status()).isEqualTo(200);
             assertThat(connection.reply().status()).isEqualTo(101);
+        }
+    }
+
+    /** A new visitor: a connection already open would get through however full the server is. */
+    private int askOnANewConnection(String project) throws IOException, InterruptedException {
+        try (HttpClient visitor = HttpClient.newHttpClient()) {
+            return visitor.send(query(project), HttpResponse.BodyHandlers.ofString()).statusCode();
         }
     }
 
@@ -377,11 +433,11 @@ class ProjectShareIntegrationTest extends EngineIntegrationTest {
             return new Client(socket, new BufferedInputStream(socket.getInputStream()));
         }
 
-        List<Client> openAndSend(int count, String bytes) throws IOException {
+        List<Client> openAndSend(int count, IntFunction<String> bytes) throws IOException {
             List<Client> clients = new ArrayList<>();
             for (int i = 0; i < count; i++) {
                 Client client = open();
-                client.send(bytes);
+                client.send(bytes.apply(i));
                 clients.add(client);
             }
             return clients;
