@@ -30,7 +30,7 @@ project. Not sure? See [Choose Your Protocol →](choose-your-protocol.md).
 **REST:**
 
 ```bash
-GET /api/v1/issues?status=in.(todo,in_progress)&order=id.desc&limit=10
+GET /e2e-test/api/v1/issues?status=in.(todo,in_progress)&order=id.desc&limit=10
 Accept-Profile: kanban
 ```
 
@@ -114,7 +114,7 @@ Accept-Profile: hana
     where: {
       active: { eq: true },
       last_name: { startsWith: "S" },
-      story_points: { gte: 5 }
+      customer_id: { gte: 5 }
     }
     orderBy: { last_name: ASC }
     limit: 10
@@ -170,8 +170,8 @@ mutation {
 ```
 
 ```bash
-POST /api/v1/customers
-Content-Profile: public
+POST /e2e-test/api/v1/customer
+Content-Profile: hana
 Content-Type: application/json
 
 {"first_name": "Alice", "last_name": "Smith", "email": "alice@example.com"}

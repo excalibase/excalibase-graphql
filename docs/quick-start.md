@@ -25,6 +25,9 @@ sample project's permissions, the auth service and GraphiQL (http://localhost:20
 `excalibase/excalibase-graphql` image. The sample permissions let anonymous callers read some tables; a table with
 no permission for a role is invisible to it.
 
+The GraphiQL image in `docker-compose.yml` is built for arm64 only; on an x86 machine it does not start, so use any
+GraphQL client against the endpoint above.
+
 ### MySQL Stack
 
 ```bash
@@ -103,7 +106,7 @@ Stored procedures: `get_customer_order_count`, `transfer_funds` (the engine refl
     id
     title
     author_id
-    hanaUsers {
+    hanaAuthor {
       username
       first_name
     }
@@ -140,7 +143,10 @@ Stored procedures: `get_customer_order_count`, `transfer_funds` (the engine refl
 ### Tracked function
 
 Functions are reachable only when the project tracks them ([Functions](features/functions.md)).
-The e2e fixture tracks `hana.transfer_between_wallets` for the `user` role:
+The e2e fixture tracks `hana.transfer_between_wallets` for the `user` role, so send a token for that role; a request
+with no token does not see the field. The sample auth service (port 24000) issues one once you register and log in at
+`http://localhost:24000/auth/e2e-org/e2e-test/register` and `.../login` (`{"email", "password"}`; `register` also takes
+`fullName`); send the `accessToken` it returns as `Authorization: Bearer <accessToken>`:
 
 ```graphql
 mutation {
