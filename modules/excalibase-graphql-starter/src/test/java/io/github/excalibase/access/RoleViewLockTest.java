@@ -26,6 +26,20 @@ class RoleViewLockTest {
     }
 
     @Test
+    void aRolesSchema_keepsWhichTablesAreForeign() {
+        SchemaInfo reflected = new SchemaInfo();
+        reflected.addColumn("public.remote", "id", "int4");
+        reflected.addColumn("public.seats", "id", "int4");
+        reflected.addForeignTable("public.remote");
+
+        SchemaInfo view = RoleView.build(reflected, Map.of("public.remote", rules("public.remote"),
+                "public.seats", rules("public.seats")));
+
+        assertThat(view.isForeignTable("public.remote")).isTrue();
+        assertThat(view.isForeignTable("public.seats")).isFalse();
+    }
+
+    @Test
     void aRolesSchema_keepsWhichTypesAreRanges() {
         SchemaInfo reflected = new SchemaInfo();
         reflected.addColumn("public.seats", "id", "span");

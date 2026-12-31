@@ -39,6 +39,8 @@ final class RealtimeGate {
     /** The code a subscription is refused under when nothing could deliver it. */
     static final String REALTIME_UNAVAILABLE = "realtime_unavailable";
     private static final String PROJECT_UNAVAILABLE = "project_unavailable";
+    /** The start of the refusal for a table the role may read but whose changes never arrive. */
+    static final String NOT_FOLLOWED = "Changes cannot be followed on this table: ";
 
     private RealtimeGate() {
     }
@@ -133,7 +135,9 @@ final class RealtimeGate {
         String orgSlug = principal != null && principal.claims() != null ? principal.claims().orgSlug() : null;
         try {
             return plans.realtime(orgSlug, projectId, principal, subscriptionKey)
-                    .map(access -> new Opening(new Delivery(access), null, false))
+                    .map(access -> followable(access)
+                            ? new Opening(new Delivery(access), null, false)
+                            : Opening.refused(NOT_FOLLOWED + subscriptionKey))
                     .orElseGet(() -> Opening.refused("Unknown subscription: " + subscriptionKey));
         } catch (PermissionsUnavailableException e) {
             return new Opening(null, PermissionsUnavailableException.CODE, true);
@@ -158,6 +162,14 @@ final class RealtimeGate {
         } catch (IllegalStateException e) {
             return Opening.refused("Unauthenticated: send connection_init first");
         }
+    }
+
+    /**
+     * A foreign table's rows live in another server, so no change of theirs ever arrives. Asked only once the role
+     * may read the table: one that may not gets the answer an unknown table gets.
+     */
+    private static boolean followable(AccessPlans.RealtimeAccess access) {
+        return access.documents() || access.view() == null || !access.view().isForeignTable(access.table());
     }
 
     private static Map<String, Object> asRow(Map<?, ?> data) {

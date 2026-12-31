@@ -326,6 +326,52 @@ class RealtimeWebSocketHandlerTest {
         assertThat(mapper.readTree(sent.getFirst()).get("message").asText()).contains("Unknown collection");
     }
 
+    /** notes for {@code ROLE}, and two foreign tables: one the role may read, one it may not. */
+    private RealtimeWebSocketHandler plannedWithForeignTables() {
+        SchemaInfo schema = new SchemaInfo();
+        for (String table : List.of("public.notes", "public.remotes", "public.hidden_remotes")) {
+            schema.setTableSchema(table, "public");
+            schema.addColumn(table, "id", "integer");
+            schema.addPrimaryKey(table, "id");
+        }
+        schema.addForeignTable("public.remotes");
+        schema.addForeignTable("public.hidden_remotes");
+        String document = StubbedSchemaManager.document("p1",
+                "{\"table\":\"public.notes\",\"role\":\"" + ROLE + "\",\"select\":" + THING_IDS + "}",
+                "{\"table\":\"public.remotes\",\"role\":\"" + ROLE + "\",\"select\":" + THING_IDS + "}");
+        AccessPlans plans = StubbedSchemaManager.withDocument(schema, document, (sql, params) -> false);
+        return new RealtimeWebSocketHandler(subscriptionService, mapper, (JwtService) null,
+                new WebSocketHeartbeat(0), plans, (RequestMetrics) null);
+    }
+
+    private static final String THING_IDS = "{\"filter\":{},\"columns\":[\"id\"]}";
+
+    private String refusalFor(RealtimeWebSocketHandler planned, String collection) throws Exception {
+        var sent = new ArrayList<String>();
+        WsSession session = userSession(sent);
+        planned.afterConnectionEstablished(session);
+        planned.handleTextMessage(session, new TextMessage(mapper.writeValueAsString(Map.of(
+                "type", "subscribe", "id", "s1", "collection", collection))));
+        assertThat(sent).hasSize(1);
+        return mapper.readTree(sent.getFirst()).get("message").asText();
+    }
+
+    @Test
+    @DisplayName("a foreign table the role may read is refused with a clear answer")
+    void readableForeignTable_isRefusedWithAClearAnswer() throws Exception {
+        assertThat(refusalFor(plannedWithForeignTables(), "remotes"))
+                .isEqualTo("Changes cannot be followed on this table: remotes");
+    }
+
+    @Test
+    @DisplayName("a foreign table the role may not read gets the answer an unknown collection gets")
+    void hiddenForeignTable_looksUnknown() throws Exception {
+        var planned = plannedWithForeignTables();
+
+        assertThat(refusalFor(planned, "hidden_remotes")).isEqualTo("Unknown collection: hidden_remotes");
+        assertThat(refusalFor(planned, "no_such_table")).isEqualTo("Unknown collection: no_such_table");
+    }
+
     @Test
     @DisplayName("subscribe without id or collection returns error")
     void missingFields_error() throws Exception {

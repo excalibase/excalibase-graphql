@@ -60,6 +60,8 @@ public class SchemaInfo {
     private final Set<String> viewNames = new HashSet<>();
     // tables whose rows the database login may delete but not lock: no UPDATE right, or its row security applies
     private final Set<String> unlockedDeletes = new HashSet<>();
+    // foreign tables: their rows live in another server, so no change of theirs reaches the change stream
+    private final Set<String> foreignTables = new HashSet<>();
     // functions and procedures as reflected: name → FunctionInfo
     private final Map<String, FunctionInfo> functions = new LinkedHashMap<>();
     // composite types: typeName → list of fields
@@ -102,6 +104,7 @@ public class SchemaInfo {
         primaryKeys.remove(table);
         viewNames.remove(table);
         unlockedDeletes.remove(table);
+        foreignTables.remove(table);
         computedFields.remove(table);
         // Clean column enum type entries
         if (cols != null) {
@@ -138,6 +141,7 @@ public class SchemaInfo {
         computedFields.clear();
         viewNames.clear();
         unlockedDeletes.clear();
+        foreignTables.clear();
         functions.clear();
         compositeTypes.clear();
     }
@@ -413,6 +417,15 @@ public class SchemaInfo {
 
     public boolean locksBeforeDelete(String table) {
         return !unlockedDeletes.contains(table);
+    }
+
+    /** {@code table} is a foreign table: its rows are kept by another server. */
+    public void addForeignTable(String table) {
+        foreignTables.add(table);
+    }
+
+    public boolean isForeignTable(String table) {
+        return foreignTables.contains(table);
     }
 
     public void addEnumValue(String enumTypeName, String label) {

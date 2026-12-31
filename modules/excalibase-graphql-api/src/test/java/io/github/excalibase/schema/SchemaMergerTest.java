@@ -24,6 +24,20 @@ class SchemaMergerTest {
     }
 
     @Test
+    void aForeignTable_staysForeignUnderItsQualifiedName() {
+        SchemaInfo source = new SchemaInfo();
+        source.addColumn("remote", "id", "int");
+        source.addColumn("seats", "id", "int");
+        source.addForeignTable("remote");
+        SchemaInfo target = new SchemaInfo();
+
+        new SchemaMerger().merge(target, "app", source);
+
+        assertThat(target.isForeignTable("app.remote")).isTrue();
+        assertThat(target.isForeignTable("app.seats")).isFalse();
+    }
+
+    @Test
     void aMergedColumnKeepsItsFullTextIndex() {
         SchemaInfo source = new SchemaInfo();
         source.addColumn("article", "body", "text");
