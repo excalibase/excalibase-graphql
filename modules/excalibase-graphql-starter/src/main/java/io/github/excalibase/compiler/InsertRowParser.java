@@ -77,6 +77,7 @@ public final class InsertRowParser {
                 columns.put(field.getName(), MutationBuilder.extractValue(field.getValue(), variables));
             }
         }
+        BoundValues.spendRow(columns);
         return new InsertRow(columns, nested);
     }
 
@@ -91,6 +92,7 @@ public final class InsertRowParser {
                 columns.put(name, value);
             }
         });
+        BoundValues.spendRow(columns);
         return new InsertRow(columns, nested);
     }
 

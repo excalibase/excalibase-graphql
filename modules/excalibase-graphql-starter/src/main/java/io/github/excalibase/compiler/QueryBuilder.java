@@ -181,6 +181,7 @@ public class QueryBuilder {
                 .filter(vectorField -> "column".equals(vectorField.getName()))
                 .forEach(vectorField -> filterBuilder.requireColumn(tableName,
                         String.valueOf(filterBuilder.extractValue(vectorField.getValue()))));
+        BoundValues.spend(ov);
         return vectorSearchBuilder.build(ov, alias, schemaInfo, params);
     }
 
@@ -540,6 +541,7 @@ public class QueryBuilder {
      * row-value comparison {@code (k1, …, kn) > (v1, …, vn)} written out key by key, NULL-aware.
      */
     private String keysetCondition(ConnectionCtx ctx, String cursor, boolean after, Map<String, Object> params) {
+        BoundValues.spendText(cursor);
         List<Object> values = decodeCursor(cursor, ctx.sortKeys.size());
         List<String> alternatives = new ArrayList<>();
         List<String> equalPrefix = new ArrayList<>();
@@ -855,6 +857,7 @@ public class QueryBuilder {
         if (key == null || !GRAPHQL_NAME.matcher(key).matches()) {
             throw new IllegalArgumentException("Invalid field name: " + key);
         }
+        BoundValues.spendText(key);
         return "'" + key + "'";
     }
 

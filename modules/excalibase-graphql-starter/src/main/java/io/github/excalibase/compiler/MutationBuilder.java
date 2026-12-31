@@ -450,11 +450,13 @@ public class MutationBuilder {
                     result.put(of.getName(), extractValue(of.getValue(), vars));
                 }
             }
+            BoundValues.spendRow(result);
             return result;
         }
         if (value instanceof VariableReference vr && vars.get(vr.getName()) instanceof Map<?, ?> map) {
             Map<String, Object> result = new LinkedHashMap<>();
             map.forEach((k, v) -> result.put(k.toString(), v));
+            BoundValues.spendRow(result);
             return result;
         }
         return Map.of();
@@ -481,7 +483,10 @@ public class MutationBuilder {
                     if (item instanceof Map<?, ?> map) {
                         Map<String, Object> row = new LinkedHashMap<>();
                         map.forEach((k, v) -> row.put(k.toString(), v));
+                        BoundValues.spendRow(row);
                         result.add(row);
+                    } else {
+                        BoundValues.spend(1);
                     }
                 }
                 return result;

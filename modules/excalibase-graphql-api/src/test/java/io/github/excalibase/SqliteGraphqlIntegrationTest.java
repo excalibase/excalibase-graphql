@@ -1,6 +1,8 @@
 package io.github.excalibase;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.excalibase.support.EngineIntegrationTest;
 import io.github.excalibase.support.HttpAnswer;
 import io.github.excalibase.support.SqliteFile;
@@ -9,7 +11,12 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -17,7 +24,29 @@ import static org.assertj.core.api.Assertions.assertThat;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
 
-    private static final SqliteFile DATABASE = SqliteFile.create(SqliteFile.SHOP);
+    /** Each declared type a list filter takes, with the value of row g. */
+    private static final Map<String, String> EVERY_TYPE = new TreeMap<>(Map.ofEntries(
+            Map.entry("integer", "g"), Map.entry("bigint", "g"), Map.entry("smallint", "g"), Map.entry("tinyint", "g"),
+            Map.entry("real", "g+0.5"), Map.entry("double", "g+0.5"), Map.entry("float", "g+0.5"), Map.entry("numeric", "g*1.5"),
+            Map.entry("decimal(10,2)", "g*1.5"), Map.entry("text", "'n'||g"), Map.entry("varchar(50)", "'n'||g"),
+            Map.entry("char(10)", "'n'||g"), Map.entry("clob", "'n'||g"), Map.entry("uuid", "'00000000-0000-0000-0000-'||printf('%012d',g)"),
+            Map.entry("date", "date('2000-01-01','+'||g||' days')"), Map.entry("datetime", "datetime('2000-01-01','+'||g||' seconds')"),
+            Map.entry("timestamp", "datetime('2000-01-01','+'||g||' hours')"), Map.entry("timestamptz", "datetime('2000-01-01','+'||g||' minutes')"),
+            Map.entry("json", "'{\"a\":'||g||'}'"), Map.entry("blob", "CAST('b'||g AS BLOB)")));
+
+    private static String columnOf(String type) {
+        return "c_" + type.replaceAll("\\W", "_");
+    }
+
+    private static String everyType() {
+        return "CREATE TABLE every_type (id INTEGER PRIMARY KEY" + EVERY_TYPE.keySet().stream()
+                .map(type -> ", " + columnOf(type) + " " + type).collect(Collectors.joining()) + ");\n"
+                + "INSERT INTO every_type WITH RECURSIVE rows(g) AS (SELECT 1 UNION ALL SELECT g+1 FROM rows WHERE g < 300) "
+                + "SELECT g, " + String.join(", ", EVERY_TYPE.values()) + " FROM rows;\n";
+    }
+
+    /** After the types it is made of. */
+    private static final SqliteFile DATABASE = SqliteFile.create(SqliteFile.SHOP + everyType());
 
     @Override
     public Map<String, String> getProperties() {
@@ -86,6 +115,35 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
         assertThat(data("{ mainCustomers(where: { id: { in: [1, 3] } }) { id } }").path("mainCustomers")).hasSize(2);
         assertThat(data("{ mainCustomers(where: { email: { isNull: true } }) { id } }").path("mainCustomers")).hasSize(1);
         assertThat(data("{ mainOrders(where: { note: { contains: \"%\" } }) { id } }").path("mainOrders")).hasSize(1);
+    }
+
+    @Test
+    @Order(4)
+    void aLongListIsAnswered() {
+        String ids = IntStream.rangeClosed(2, 5001).mapToObj(String::valueOf).collect(Collectors.joining(","));
+        String five = " { count sum { id } avg { id } min { id } max { id } } }";
+
+        for (String where : List.of("{ id: { in: [" + ids + "] } }", "{ or: [{ id: { in: [" + ids + "] } }, { id: { eq: 2 } }] }")) {
+            assertThat(data("{ mainCustomersAggregate(where: " + where + ")" + five).path("mainCustomersAggregate").path("count").asInt())
+                    .as(where.substring(0, 12)).isEqualTo(2);
+        }
+        assertThat(data("{ mainCustomersAggregate(where: { id: { notIn: [" + ids + "] } })" + five)
+                .path("mainCustomersAggregate").path("count").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    @Order(4)
+    void aLongListAnswersAsAShortOne() {
+        String filler = ",\"no such name\"".repeat(120);
+        String numbers = ",999999".repeat(120);
+        for (String[] each : new String[][]{{"name", "\"alice\"", filler}, {"name", "\"ALICE\"", filler}, {"name", "\"a'\\\"\\\\\\t\"", filler},
+                {"name", "\"carol\",null", filler}, {"visits", "9007199254740993", numbers}, {"visits", "\"9007199254740993\"", numbers}}) {
+            for (String operator : List.of("in", "notIn")) {
+                String query = "{ mainCustomers(orderBy: { id: ASC }, where: { %s: { %s: [%s%s] } }) { id } }";
+                assertThat(data(query.formatted(each[0], operator, each[1], each[2]))).as(each[0] + " " + operator + " " + each[1])
+                        .isEqualTo(data(query.formatted(each[0], operator, each[1], "")));
+            }
+        }
     }
 
     @Test
@@ -216,5 +274,36 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
     void unsupportedOperators_areNotInTheSchema() {
         assertThat(error("{ mainCustomers(where: { name: { regex: \"a\" } }) { id } }")).contains("regex");
         assertThat(error("{ mainCustomers(where: { meta: { contains: \"a\" } }) { id } }")).contains("contains");
+    }
+
+    /** The values of 300 rows as the API answers them, repeated to make a list of {@code count}. */
+    private List<JsonNode> valuesOf(String column, int count) {
+        List<JsonNode> values = new ArrayList<>();
+        for (int page = 0; page < 10; page++) {
+            data("{ mainEveryType(orderBy: { id: ASC }, limit: 30, offset: " + page * 30 + ") { " + column + " } }")
+                    .path("mainEveryType").forEach(row -> values.add(row.path(column)));
+        }
+        return IntStream.range(0, count).mapToObj(i -> values.get(i % values.size())).toList();
+    }
+
+    private String answer(String column, String operator, List<JsonNode> values) {
+        String query = "query($w: MainEveryTypeWhereInput) { " + IntStream.range(0, 8)
+                .mapToObj(i -> "a" + i + ": mainEveryTypeAggregate(where: $w) { count }").collect(Collectors.joining(" ")) + " }";
+        return http.post("/shop/graphql", JsonNodeFactory.instance.objectNode().put("query", query)
+                .<ObjectNode>set("variables", JsonNodeFactory.instance.objectNode().set("w", JsonNodeFactory.instance.objectNode()
+                        .set(column, JsonNodeFactory.instance.objectNode().set(operator, JsonNodeFactory.instance.arrayNode().addAll(values)))))
+                .toString(), "Content-Type", "application/json").body();
+    }
+
+    @Test
+    @Order(4)
+    void aLongListAnswersAsAShortOneForEverySqliteType() {
+        for (String type : EVERY_TYPE.keySet()) {
+            String column = columnOf(type);
+            for (String operator : List.of("in", "notIn")) {
+                String small = answer(column, operator, valuesOf(column, 300));
+                assertThat(answer(column, operator, valuesOf(column, 5000))).as(type + " " + operator).isEqualTo(small);
+            }
+        }
     }
 }

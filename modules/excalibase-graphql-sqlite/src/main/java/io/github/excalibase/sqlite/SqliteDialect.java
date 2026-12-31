@@ -396,4 +396,41 @@ public class SqliteDialect implements SqlDialect {
     public String wrapMutationResult(String mutationSql, String fieldName) {
         return mutationSql;
     }
+
+    @Override
+    public boolean countsBoundValues() { return true; }
+
+    private static final String AS_SENT = "value";
+    private static final String FROM_HEX = "unhex(value)";
+
+    /** A list as JSON: whole numbers as numbers, bytes as hex, all else as the text the driver binds. */
+    @Override
+    public SharedList sharedList(ListColumn column, List<Object> items) {
+        boolean bytes = items.stream().anyMatch(byte[].class::isInstance);
+        List<Object> written = new java.util.ArrayList<>(items.size());
+        for (Object item : items) {
+            if (item == null || item instanceof Integer || item instanceof Long) {
+                if (bytes && item != null) return null;
+                written.add(item);
+            } else if (item instanceof byte[] raw) {
+                written.add(java.util.HexFormat.of().formatHex(raw));
+            } else if (bytes || !(item instanceof String || item instanceof BigDecimal) || item.toString().indexOf('\0') >= 0) {
+                return null; // json_each would cut a text at a zero character
+            } else {
+                written.add(item.toString());
+            }
+        }
+        try {
+            String text = JSON.writeValueAsString(written);
+            return new SharedList(bytes ? FROM_HEX : AS_SENT, text, text.length());
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("A list could not be written", e);
+        }
+    }
+
+    /** The left side brings its affinity and its collation, as for an item. */
+    @Override
+    public String inSharedList(String colRef, String param, SharedList list, boolean negate) {
+        return colRef + (negate ? " NOT IN" : " IN") + " (SELECT " + list.form() + " FROM json_each(" + param + "))";
+    }
 }

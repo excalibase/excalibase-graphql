@@ -136,6 +136,7 @@ public class FilterBuilder {
         if (contributor == null) return;
         RlsWhereContributor.Contribution contribution = contributor.contribute(tableName, alias, op);
         if (contribution == null || contribution.sql() == null || contribution.sql().isBlank()) return;
+        BoundValues.spend(contribution.params().size());
         params.putAll(contribution.params());
         conditions.add("(" + contribution.sql() + ")");
     }
@@ -220,6 +221,7 @@ public class FilterBuilder {
     }
 
     public void buildFilterConditions(ObjectValue ov, String alias, Map<String, Object> params, List<String> conditions, String tableName) {
+        long left = BoundValues.left();
         for (ObjectField of : ov.getObjectFields()) {
             if (applyLogicalOperator(of, alias, params, conditions, tableName)) continue;
             requireColumn(tableName, of.getName());
@@ -229,6 +231,8 @@ public class FilterBuilder {
             }
             applyColumnFilter(of.getName(), filterObj, alias, params, conditions, tableName);
         }
+        // An object that binds nothing is still read, and written into the SQL, once for every field using it.
+        if (BoundValues.left() == left) BoundValues.spend(1);
     }
 
     /**
@@ -290,6 +294,17 @@ public class FilterBuilder {
         String opName = field.getName();
         requireSupported(tableName, col, opName);
         ObjectField op = new ObjectField(opName, operand(field.getValue()));
+        if ((IN_OPERATORS.contains(opName) || KEY_OPERATORS.contains(opName)) && op.getValue() instanceof ArrayValue list) {
+            BoundValues.spendItems(list);
+        }
+        if (IN_OPERATORS.contains(opName) && applySharedList(opName, op, new ColumnRef(tableName, col, colRef, paramCast), params, conditions)) return;
+        if (KEY_OPERATORS.contains(opName)) {
+            // Counted where they are written, see applyJsonKeysArray.
+        } else if (IN_OPERATORS.contains(opName) && !isArrayColumn(tableName, col)) {
+            BoundValues.spendEach(op.getValue());
+        } else {
+            BoundValues.spend(op.getValue());
+        }
         if (ARRAY_OPERATORS.containsKey(opName) && isArrayColumn(tableName, col)) {
             applyArrayPredicate(op, new ColumnRef(tableName, col, colRef, paramCast), params, conditions);
             return;
@@ -316,6 +331,8 @@ public class FilterBuilder {
             default -> throw unknownOperator(col, opName);
         }
     }
+
+    private static final Set<String> KEY_OPERATORS = Set.of(FILTER_HAS_KEYS, FILTER_HAS_ANY_KEYS);
 
     /** The Postgres operator of each array filter; the SDK's names map onto the same three. */
     private static final Map<String, String> ARRAY_OPERATORS = Map.of(
@@ -440,6 +457,52 @@ public class FilterBuilder {
         String paramName = nextParam("p_" + col + suffix, params);
         conditions.add(colRef + sqlOp + ":" + paramName + target.paramCast());
         params.put(paramName, typedValue(target.table(), col, extractValue(op.getValue())));
+    }
+
+    private static final Set<String> IN_OPERATORS = Set.of(FILTER_IN, FILTER_NOT_IN, FILTER_NIN);
+
+    /** A list as one value when it is long or used again; false when it has to go item by item. */
+    private boolean applySharedList(String opName, ObjectField op, ColumnRef target,
+                                    Map<String, Object> params, List<String> conditions) {
+        if (!(op.getValue() instanceof ArrayValue list) || target.table() == null || schemaInfo == null) return false;
+        String type = schemaInfo.getColumnType(target.table(), target.column());
+        int use = BoundValues.use(list);
+        if (type == null || use == 0 || keepsItems(list, use)) return false;
+        boolean negate = !FILTER_IN.equals(opName);
+        var column = new SqlDialect.ListColumn(type, target.paramCast());
+        SqlDialect.SharedList shared = BoundValues.shared(list, target.table() + "." + target.column(), () -> {
+            requireTypedValues(target.table(), target.column(), op.getValue());
+            return dialect.sharedList(column, list.getValues().stream()
+                    .map(item -> typedValue(target.table(), target.column(), extractValue(item))).toList());
+        });
+        if (shared == null) return false;
+        BoundValues.spendShared(shared);
+        String paramName = nextParam("p_" + target.column() + (negate ? "_notin" : "_in"), params);
+        conditions.add(dialect.inSharedList(target.ref(), ":" + paramName, shared, negate));
+        params.put(paramName, shared.value());
+        return true;
+    }
+
+    /** A short list used once keeps today's statement. */
+    private static boolean keepsItems(ArrayValue list, int use) {
+        return use <= 1 && list.getValues().size() < BoundValues.SHARED_FROM;
+    }
+
+    /** As {@link #applySharedList}, for the keys of a JSON column. */
+    private boolean applySharedKeys(String paramPrefix, SqlDialect.JsonPredicate predicate, ArrayValue keys,
+                                    ColumnRef target, Map<String, Object> params, List<String> conditions) {
+        int use = BoundValues.use(keys);
+        if (use == 0 || keepsItems(keys, use)) return false;
+        SqlDialect.SharedList shared = BoundValues.shared(keys, "", () ->
+                dialect.sharedKeys(keys.getValues().stream().map(this::extractValue).toList()));
+        if (shared == null) return false;
+        String paramName = nextParam(paramPrefix, params);
+        Optional<String> sql = dialect.jsonKeysShared(predicate, target.ref(), ":" + paramName);
+        if (sql.isEmpty()) return false;
+        BoundValues.spendShared(shared);
+        conditions.add(sql.get());
+        params.put(paramName, shared.value());
+        return true;
     }
 
     /** Handles FILTER_IN, FILTER_NOT_IN, "nin". */
@@ -580,6 +643,8 @@ public class FilterBuilder {
             throw new IllegalArgumentException("Filter operator '" + op.getName() + "' on column '" + target.column()
                     + "' takes a non-empty list of keys");
         }
+        if (applySharedKeys(paramPrefix, predicate, av, target, params, conditions)) return;
+        BoundValues.spendEach(av);
         List<String> elements = new ArrayList<>();
         for (int i = 0; i < av.getValues().size(); i++) {
             String paramName = nextParam(paramPrefix + i, params);
@@ -674,6 +739,7 @@ public class FilterBuilder {
         if (value == null || value instanceof NullValue) return result;
         List<?> objects = value instanceof ArrayValue list ? list.getValues() : List.of(value);
         for (Object element : objects) {
+            BoundValues.spend(1);
             Value<?> resolved = resolveVariable((Value<?>) element);
             if (resolved == null || resolved instanceof NullValue) continue;
             if (!(resolved instanceof ObjectValue ov)) {
@@ -866,12 +932,16 @@ public class FilterBuilder {
     private static Value<?> resolveVariable(Value<?> value) {
         if (!(value instanceof VariableReference variable)) return value;
         Map<String, Object> variables = boundVariables();
-        return variables.containsKey(variable.getName()) ? literal(variables.get(variable.getName())) : null;
+        if (!variables.containsKey(variable.getName())) return null;
+        return BoundValues.literalOf(variable.getName(), () -> literal(variables.get(variable.getName())));
     }
 
     /** {@code value} with a variable, at its top, replaced by the literal it holds; null when the variable is unset. */
     public Value<?> resolvedValue(Value<?> value) {
-        return resolveVariable(value);
+        Value<?> resolved = resolveVariable(value);
+        // A list read this way (distinctOn, a conflict's columns) is written into the SQL by every field using it.
+        if (resolved instanceof ArrayValue list) BoundValues.spend(list.getValues().size());
+        return resolved;
     }
 
     /** As {@link #resolveVariable}, but an unset variable is refused: a filter part without a value is not a filter. */
@@ -899,6 +969,9 @@ public class FilterBuilder {
                 map.forEach((key, item) -> object.objectField(new ObjectField(String.valueOf(key), literal(item))));
                 yield object.build();
             }
+            // A list without filters is built in one go.
+            case Collection<?> items when BoundValues.counting() && items.stream().noneMatch(item -> item instanceof Map) ->
+                    ArrayValue.newArrayValue().values(items.stream().<Value>map(FilterBuilder::literal).toList()).build();
             case Collection<?> items -> {
                 ArrayValue.Builder array = ArrayValue.newArrayValue();
                 items.forEach(item -> array.value(literal(item)));

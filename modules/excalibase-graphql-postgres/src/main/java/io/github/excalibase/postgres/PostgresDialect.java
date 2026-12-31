@@ -28,6 +28,18 @@ import static io.github.excalibase.compiler.SqlKeywords.*;
  */
 public class PostgresDialect implements SqlDialect {
 
+    /** The wire protocol counts a statement's parameters in two bytes. */
+    @Override
+    public boolean countsBoundValues() {
+        return true;
+    }
+
+    /** As many items as a statement took when every item was a parameter. */
+    @Override
+    public long maxListItems() {
+        return 65_535;
+    }
+
     private static final String JSONB_CAST = "::jsonb";
     /** jsonb_build_object takes at most 100 arguments, so 50 key/value pairs. */
     private static final int MAX_PAIRS_PER_OBJECT = 50;
@@ -304,5 +316,56 @@ public class PostgresDialect implements SqlDialect {
             case "IP", "INNER_PRODUCT" -> Optional.of("<#>");
             default -> Optional.empty();
         };
+    }
+
+    /**
+     * An array of the type each item would be bound as: its cast, else what the driver sends for a text, a whole
+     * number or a decimal. So {@code = ANY} finds the same operator as {@code IN} does, for every column type.
+     */
+    @Override
+    public SharedList sharedList(ListColumn column, List<Object> items) {
+        List<Object> sent = items.stream().filter(java.util.Objects::nonNull).toList();
+        String cast;
+        if (sent.stream().allMatch(String.class::isInstance)) {
+            cast = column.itemCast().isEmpty() ? "::varchar" : column.itemCast();
+        } else if (!column.itemCast().isEmpty() || !sent.stream().allMatch(Number.class::isInstance)) {
+            return null;
+        } else if (SINGLE.contains(column.type())) {
+            cast = "::real";
+        } else {
+            cast = sent.stream().allMatch(Integer.class::isInstance) && !BIG.contains(column.type()) ? "::integer"
+                    : sent.stream().allMatch(item -> item instanceof Integer || item instanceof Long) ? "::bigint" : "::numeric";
+        }
+        return array(items, cast);
+    }
+
+    /** A whole number list on these is bound as {@code bigint[]}, the column's own type, which Postgres can hash. */
+    private static final Set<String> BIG = Set.of("bigint", "int8");
+    /** IN rounds a decimal to such a column, {@code = ANY} over decimals would not: 1.1 would be missed. */
+    private static final Set<String> SINGLE = Set.of("real", "float4");
+
+    private static SharedList array(List<Object> items, String cast) {
+        String text = String.valueOf(ArrayColumns.literal(items));
+        if ("::box".equals(cast)) {
+            // The one type whose arrays are written with semicolons.
+            text = items.stream().map(item -> String.valueOf(ArrayColumns.literal(java.util.Collections.singletonList(item))))
+                    .map(one -> one.substring(1, one.length() - 1)).collect(Collectors.joining(";", "{", "}"));
+        }
+        return new SharedList(cast + "[]", new SqlParameterValue(Types.OTHER, text), text.length());
+    }
+
+    @Override
+    public String inSharedList(String colRef, String param, SharedList list, boolean negate) {
+        return colRef + (negate ? " <> ALL(" : " = ANY(") + param + list.form() + ")";
+    }
+
+    @Override
+    public SharedList sharedKeys(List<Object> keys) {
+        return keys.stream().allMatch(String.class::isInstance) ? array(keys, "::text") : null;
+    }
+
+    @Override
+    public Optional<String> jsonKeysShared(JsonPredicate variant, String colRef, String param) {
+        return jsonPredicateSql(variant, colRef, param + "::text[]");
     }
 }
