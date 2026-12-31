@@ -163,7 +163,7 @@ final class BoundValues {
         if (CURRENT.isBound()) CURRENT.get().itemsLeft = CURRENT.get().maxItems;
     }
 
-    static void spendShared(SqlDialect.SharedList list) { spend(1 + list.length() / (2 * TEXT_PER_VALUE)); }
+    static void spendShared(SqlDialect.SharedList list) { spend(1L + list.length() / (2 * TEXT_PER_VALUE)); }
 
     /** Counts one more use of a list: 1 for the first. 0 when nothing is counted, or the list is too short to share. */
     static int use(ArrayValue list) {
@@ -191,7 +191,7 @@ final class BoundValues {
     private static long sent(Value<?> value) {
         return switch (value) {
             case VariableReference variable -> sent(FilterBuilder.boundVariables().get(variable.getName()));
-            case StringValue text -> 1 + text.getValue().length() / TEXT_PER_VALUE;
+            case StringValue text -> 1L + text.getValue().length() / TEXT_PER_VALUE;
             case ArrayValue array -> 1 + array.getValues().stream().mapToLong(BoundValues::sent).sum();
             case ObjectValue object -> 1 + object.getObjectFields().stream()
                     .mapToLong(field -> field.getName().length() / TEXT_PER_VALUE + sent(field.getValue())).sum();
@@ -201,7 +201,7 @@ final class BoundValues {
 
     private static long sent(Object value) {
         return switch (value) {
-            case CharSequence text -> 1 + text.length() / TEXT_PER_VALUE;
+            case CharSequence text -> 1L + text.length() / TEXT_PER_VALUE;
             case Map<?, ?> map -> 1 + map.entrySet().stream()
                     .mapToLong(entry -> String.valueOf(entry.getKey()).length() / TEXT_PER_VALUE + sent(entry.getValue()))
                     .sum();
