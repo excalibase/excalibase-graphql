@@ -4,7 +4,7 @@ The engine limits open connections to what the CPUs it has can serve. Past the l
 
 | Setting (env) | Default | Meaning |
 |---|---|---|
-| `app.overload.enabled` (`APP_OVERLOAD_ENABLED`) | `true` | `false` keeps Tomcat's own defaults |
+| `app.overload.enabled` (`APP_OVERLOAD_ENABLED`) | `true` | `false` keeps the HTTP server's own defaults |
 | `app.overload.max-connections-per-cpu` (`APP_OVERLOAD_MAX_CONNECTIONS_PER_CPU`) | `256` | open connections per CPU, websockets included |
 | `app.overload.accept-count-per-cpu` (`APP_OVERLOAD_ACCEPT_COUNT_PER_CPU`) | `256` | kernel accept backlog per CPU (absorbs a burst; excess connections are accepted and refused) |
 | `app.overload.max-keep-alive-requests` (`APP_OVERLOAD_MAX_KEEP_ALIVE_REQUESTS`) | `20` | requests before the server closes a keep-alive connection |
@@ -15,7 +15,7 @@ The engine limits open connections to what the CPUs it has can serve. Past the l
 | `app.overload.max-client-share-percent` (`APP_OVERLOAD_MAX_CLIENT_SHARE_PERCENT`) | `40` | most of the bound one client address may hold with requests it is still sending, and most of it one address may hold with requests to one project; `100` = no limit |
 | `app.overload.request-body-timeout-seconds` (`APP_OVERLOAD_REQUEST_BODY_TIMEOUT_SECONDS`) | `120` | the whole body of a request has this long to arrive, then `408` and the connection is closed; `0` = no deadline |
 
-The effective values and the CPU count are logged once at startup. `server.tomcat.max-connections` and `server.tomcat.accept-count` no longer have an effect while the bound is enabled; use the per-CPU settings.
+The effective values and the CPU count are logged once at startup. `server.tomcat.max-connections` and `server.tomcat.accept-count` (settings of the earlier build) are not read; use the per-CPU settings.
 
 ## One client address's share
 
@@ -45,7 +45,7 @@ A single-project engine has no share. If the handler pool is platform threads (`
 
 Actuator (`/actuator/health`, `/actuator/metrics`) is served on its own port, `management.server.port` (`MANAGEMENT_SERVER_PORT`, default `8081`), which the bound does not apply to. Probes therefore keep answering when the main port is full. This port has no authentication: publish it to the kubelet or loopback only, never through an ingress or a public port mapping. The engine refuses to start when `MANAGEMENT_SERVER_PORT` equals `SERVER_PORT`, since the actuator would then answer on the public listener.
 
-The bound is visible as `tomcat.connections.config.max` and `tomcat.connections.current` on that port.
+The bound is visible as `tomcat.connections.config.max` and `tomcat.connections.current` on that port (the metric names are kept from the earlier build).
 
 Refusals are counted in `excalibase.connections.refused` (Prometheus `excalibase_connections_refused_connections_total`), and `excalibase.connections.waiting` shows the queue.
 

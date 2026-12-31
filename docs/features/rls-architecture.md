@@ -9,7 +9,7 @@ Permissions apply to **every request** — with or without a token.
 ## Project routing — the project is in the URL
 
 Every surface carries the project in its URL; there is no unscoped route. `projectId` is a single
-opaque segment that provisioning emits (e.g. `proj-237qoqksdb`).
+opaque segment that provisioning emits (e.g. `my-project`).
 
 | Surface        | Route                                     |
 |----------------|-------------------------------------------|
@@ -80,7 +80,7 @@ the project's cached permissions, reflection and engines at once.
   `service`. Each refusal logs `permissions_document_refused` and increments
   `excalibase_permissions_document_refused_total{project}`.
 
-Permissions compile to Postgres and MySQL SQL. A database the compiler does not speak refuses to start
+Permissions compile to Postgres, MySQL and SQLite SQL, and to typed predicates on MongoDB and DocumentDB. A database the compiler does not speak refuses to start
 with a permission source rather than serve rows unfiltered.
 
 ## Error contract

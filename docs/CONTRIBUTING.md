@@ -5,9 +5,9 @@ Thank you for your interest in contributing! This project is currently in early 
 ## Getting Started
 
 ### Prerequisites
-- Java 21+
-- Maven 3.8+
-- PostgreSQL 15+ (for testing)
+- Java 25
+- Maven 3.9+
+- Docker (the integration tests start their databases with Testcontainers)
 - Git
 
 ### Development Setup
@@ -22,21 +22,16 @@ Thank you for your interest in contributing! This project is currently in early 
 
 2. **Run with Docker Compose:**
    ```bash
-   docker-compose up -d
+   docker compose up -d
    ```
 
 3. **Run tests:**
    ```bash
-   # Option 1: Using make (recommended)
+   # End-to-end suite against the running stack
    make test-only
-   
-   # Option 2: Direct container access
-   docker-compose exec excalibase-app mvn test
-   
-   # Option 3: Local testing by changing to module directory
-   cd modules/excalibase-graphql-api && mvn test
-   cd modules/excalibase-graphql-postgres && mvn test
-   cd modules/excalibase-graphql-starter && mvn test
+
+   # Unit and integration tests of one module (needs Docker)
+   mvn -pl modules/excalibase-graphql-postgres -am test
    ```
 
 #### Option 2: Local Development
@@ -62,7 +57,7 @@ Thank you for your interest in contributing! This project is currently in early 
 
 ### Java Guidelines
 
-- **Java Version**: Use Java 21+ features
+- **Java Version**: Java 25
 - **Code Style**: Follow standard Java conventions
 - **Line Length**: Maximum 120 characters
 - **Indentation**: 4 spaces (no tabs)
@@ -136,31 +131,24 @@ public Map<String, TableInfo> reflectSchema() {
 
 ### Test Structure
 
-We use **Spock Framework** (Groovy) for testing with **Testcontainers** for database integration:
+We use **JUnit 5** with **AssertJ** and **Mockito**, and **Testcontainers** for database integration:
 
-```groovy
-class DatabaseReflectorTest extends Specification {
-    
-    @Shared
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:15-alpine")
-    
-    def setupSpec() {
-        postgres.start()
-    }
-    
-    def "should reflect table schema correctly"() {
-        given: "a database with test table"
-        // setup code
-        
-        when: "reflecting schema"
-        def result = reflector.reflectSchema()
-        
-        then: "should return expected table info"
-        result.size() == 1
-        result.containsKey("test_table")
+```java
+@Testcontainers
+class SchemaReflectionIntegrationTest {
+
+    @Container
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Test
+    void reflectsTheTableSchema() {
+        // create the table in postgres, reflect the schema, then assert on the result
+        assertThat(result).containsKey("test_table");
     }
 }
 ```
+
+See [Testing](testing.md) for the test layout and the end-to-end suites.
 
 ### Testing Requirements
 
@@ -172,20 +160,15 @@ class DatabaseReflectorTest extends Specification {
 ### Running Tests
 
 ```bash
-# Run all tests (all modules from project root)
+# Run all tests (all modules from project root; needs Docker)
 mvn test
 
-# Run tests for specific modules (change to module directory)
-cd modules/excalibase-graphql-api && mvn test
-cd modules/excalibase-graphql-postgres && mvn test
-cd modules/excalibase-graphql-starter && mvn test
+# Run tests for specific modules
+mvn -pl modules/excalibase-graphql-postgres -am test
+mvn -pl modules/excalibase-graphql-starter test
 
-# Run specific test classes (from module directory)
-cd modules/excalibase-graphql-api && mvn test -Dtest=GraphqlControllerTest
-cd modules/excalibase-graphql-api && mvn test -Dtest=SqlCompilerIntegrationTest
-
-# Run with coverage (from project root)
-mvn clean test jacoco:report
+# Run a specific test class
+mvn -pl modules/excalibase-graphql-api -am test -Dtest=SqlCompilerIntegrationTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ## Sonar pre-check
@@ -319,11 +302,9 @@ test: add integration tests for relationship queries
 
 ### Current Priorities
 
-1. **MongoDB Support**: Add MongoDB database implementation
-2. **Subscription Filtering**: Row-level WHERE filtering on subscription events
-3. **Authentication**: JWT or API key auth for GraphQL and WebSocket endpoints
-4. **Observability**: Grafana dashboards and alerting rules
-5. **excalibase-watcher HA**: Health-check integration and failover
+1. **Databases**: more dialect coverage for MySQL, SQLite and MongoDB
+2. **Observability**: Grafana dashboards and alerting rules
+3. **excalibase-watcher HA**: Health-check integration and failover
 
 ### Good First Issues
 
@@ -339,29 +320,24 @@ Understanding the codebase:
 
 ```
 modules/
-├── excalibase-graphql-starter/    # Core: SqlCompiler, QueryBuilder, MutationBuilder, FilterBuilder, interfaces
-├── excalibase-graphql-postgres/   # PostgresDialect, PostgresSchemaLoader, PostgresMutationCompiler
-├── excalibase-graphql-mysql/      # MysqlDialect, MysqlSchemaLoader, MysqlMutationCompiler
-└── excalibase-graphql-api/        # GraphqlController, WebSocket, Micronaut app, config
+├── excalibase-graphql-starter/    # Core: SqlCompiler, QueryBuilder, MutationBuilder, FilterBuilder, SPI, CDC
+├── excalibase-graphql-postgres/   # PostgresDialect and its schema loader and mutation compiler
+├── excalibase-graphql-mysql/      # MysqlDialect and its schema loader and mutation compiler
+├── excalibase-graphql-sqlite/     # SQLite dialect
+├── excalibase-graphql-mongodb/    # MongoDB and DocumentDB engine
+├── excalibase-rest-api/           # PostgREST-style REST surface
+├── excalibase-rls-core/           # Permission model and evaluation
+├── excalibase-rls-jdbc/           # Permission enforcement over JDBC
+├── excalibase-test-support/       # Shared test helpers
+└── excalibase-graphql-api/        # HTTP server (Micronaut), WebSocket, config; composes everything
 ```
 
 ### Adding Database Support
 
-To add a new database (e.g., MySQL):
-
-1. **Create reflector implementation:**
-   ```java
-   @ExcalibaseService(serviceName = "MySQL")
-   public class MySQLDatabaseSchemaReflectorImplement implements IDatabaseSchemaReflector {
-       // Implementation
-   }
-   ```
-
-2. **Add corresponding generator, fetcher, and mutator classes**
-
-3. **Add to DatabaseType enum**
-
-4. **Write comprehensive tests**
+A database is a plugin: it implements `SqlDialect` and is registered as an `io.github.excalibase.SqlEngineProvider`.
+The steps, from identifier quoting to the filter operators and features it declares, are under
+[Adding a new database](database-compatibility.md#adding-a-new-database). `PostgresDialect` and `MysqlDialect` are the
+reference implementations.
 
 ## Questions and Help
 
@@ -369,13 +345,12 @@ To add a new database (e.g., MySQL):
 
 - **Check existing issues** first
 - **Create a GitHub issue** for bugs or feature requests
-- **Start a discussion** for questions or ideas
+- **Open an issue** for questions or ideas
 
 ### Contact
 
-This is currently a solo project, but I'm happy to help contributors:
+Questions from contributors are welcome:
 - GitHub Issues: Bug reports and features
-- GitHub Discussions: Questions and general discussion
 
 ## Code of Conduct
 

@@ -1,15 +1,15 @@
 # GraphQL Filtering Documentation
 
-Excalibase GraphQL now supports modern, object-based GraphQL filtering syntax that provides consistency with industry standards and PostgREST-style APIs, **with comprehensive Enhanced PostgreSQL Types support**.
+Excalibase GraphQL uses an object-based filtering syntax that is consistent with industry standards and PostgREST-style APIs, with support for Enhanced PostgreSQL Types.
 
 !!! info "Which operators work on my database?"
     The schema generated for your server only includes operators your DB supports. See the **[database compatibility matrix](../database-compatibility.md)** for the canonical list (PostgreSQL vs MySQL, operator-by-operator, with side-by-side SQL).
 
 ## Filter Syntax Overview
 
-### New Syntax (Recommended)
+### The `where` argument
 
-Instead of the old flat syntax like `customer_id_eq: 524`, we now use nested object filters:
+Filters are nested objects under `where`, one object per column, with the operator inside:
 
 ```graphql
 {
@@ -21,19 +21,8 @@ Instead of the old flat syntax like `customer_id_eq: 524`, we now use nested obj
 }
 ```
 
-### Legacy Syntax (Still Supported)
-
-The old syntax continues to work for backward compatibility:
-
-```graphql
-{
-  hanaCustomer(customer_id: 524) {
-    customer_id
-    first_name
-    last_name
-  }
-}
-```
+The older flat form (`hanaCustomer(customer_id: 524)`, `customer_id_gte: 524`) and an `or` argument next to `where`
+are not accepted: the request is refused with `Unknown argument`. Put `or` and `and` inside `where`.
 
 ## 🎯 Enhanced PostgreSQL Types Filtering ✅ **NEW**
 
@@ -58,11 +47,7 @@ where: { profile: { hasKeys: ["theme", "notifications"] } }
 # JSON contains (supports nested objects)
 where: { profile: { contains: "{\"settings\": {\"theme\": \"dark\"}}" } }
 
-# JSON path operations
-where: { profile: { path: ["settings", "theme"] } }
-
-# JSON path as text
-where: { profile: { pathText: ["user", "name"] } }
+# JSON path checks are REST only (`jsonpath`, see the REST filtering page)
 ```
 
 **Complex JSON Filtering:**
@@ -88,13 +73,10 @@ where: { profile: { pathText: ["user", "name"] } }
 where: { tags: { contains: "developer" } }
 
 # Array has any of these elements
-where: { categories: { hasAny: ["tech", "programming"] } }
+where: { categories: { arrayHasAny: ["tech", "programming"] } }
 
 # Array has all of these elements  
-where: { skills: { hasAll: ["java", "postgresql"] } }
-
-# Array length operations
-where: { items: { length: { gt: 5 } } }
+where: { skills: { arrayHasAll: ["java", "postgresql"] } }
 
 # Check if array is not null
 where: { tags: { isNotNull: true } }
@@ -105,7 +87,7 @@ where: { tags: { isNotNull: true } }
 {
   hanaPosts(where: {
     categories: { contains: "postgresql" },
-    tags: { hasAny: ["development", "database"] }
+    tags: { arrayHasAny: ["development", "database"] }
   }) {
     title
     categories
@@ -236,10 +218,10 @@ cannot run is not in its schema and is refused with an error.
 - `gt`, `gte`, `lt`, `lte`
 
 ### JSON Operations ✅ **NEW**
-- `hasKey`, `hasKeys`, `contains`, `containedBy`, `path`, `pathText`
+- `hasKey`, `hasKeys`, `contains`, `containedBy`
 
 ### Array Operations ✅ **NEW**
-- `contains`, `hasAny`, `hasAll`, `length`
+- `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll`
 
 ### Network Operations ✅ **NEW**
 - `eq`, `neq`, `like`, `startsWith`, `endsWith`
@@ -376,10 +358,10 @@ where: { customer_id: { notIn: [1, 2, 3] } }
 
 ```graphql
 {
-  hanaCustomer(or: [
+  hanaCustomer(where: { or: [
     { customer_id: { eq: 524 } },
     { customer_id: { eq: 525 } }
-  ]) {
+  ] }) {
     customer_id
     first_name
     last_name
@@ -391,10 +373,10 @@ where: { customer_id: { notIn: [1, 2, 3] } }
 
 ```graphql
 {
-  hanaCustomer(or: [
+  hanaCustomer(where: { or: [
     { customer_id: { lt: 5 } },
     { customer_id: { gt: 615 } }
-  ]) {
+  ] }) {
     customer_id
     first_name
     last_name
@@ -406,11 +388,11 @@ where: { customer_id: { notIn: [1, 2, 3] } }
 
 ```graphql
 {
-  hanaUsers(or: [
+  hanaUsers(where: { or: [
     { profile: { hasKey: "admin" } },
     { tags: { contains: "moderator" } },
     { ip_address: { like: "10.%" } }
-  ]) {
+  ] }) {
     id
     name
     profile
@@ -424,10 +406,10 @@ where: { customer_id: { notIn: [1, 2, 3] } }
 
 ```graphql
 {
-  hanaCustomer(or: [
+  hanaCustomer(where: { or: [
     { first_name: { eq: "John" }, active: { eq: true } },
     { customer_id: { gte: 600 } }
-  ]) {
+  ] }) {
     customer_id
     first_name
     last_name
@@ -438,16 +420,18 @@ where: { customer_id: { notIn: [1, 2, 3] } }
 
 ## Combining WHERE and OR
 
-You can combine both `where` and `or` conditions. They are combined with AND logic:
+`or` goes inside `where`, next to the column filters. Everything in the same `where` is combined with AND logic:
 
 ```graphql
 {
   hanaCustomer(
-    where: { active: { eq: true } }
-    or: [
-      { customer_id: { lt: 10 } },
-      { customer_id: { gt: 600 } }
-    ]
+    where: {
+      active: { eq: true }
+      or: [
+        { customer_id: { lt: 10 } },
+        { customer_id: { gt: 600 } }
+      ]
+    }
   ) {
     customer_id
     first_name
@@ -464,14 +448,14 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 ```graphql
 {
   hanaPosts(
-    where: { 
+    where: {
       published: { eq: true },
-      categories: { hasAny: ["tech", "programming"] }
+      categories: { arrayHasAny: ["tech", "programming"] }
+      or: [
+        { metadata: { hasKey: "featured" } },
+        { author_id: { in: [1, 2, 3] } }
+      ]
     }
-    or: [
-      { metadata: { hasKey: "featured" } },
-      { author_id: { in: [1, 2, 3] } }
-    ]
   ) {
     title
     categories
@@ -566,10 +550,10 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 - `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isNull`, `isNotNull`, `in`, `notIn`
 
 ### JSON Filters ✅ **NEW**
-- `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy`, `path`, `pathText`, `isNull`, `isNotNull`
+- `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy`, `isNull`, `isNotNull`
 
 ### Array Filters ✅ **NEW**
-- `contains`, `hasAny`, `hasAll`, `length`, `isNull`, `isNotNull`
+- `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll`, `isNull`, `isNotNull`
 
 ### Network Filters ✅ **NEW**
 - `eq`, `neq`, `like`, `startsWith`, `endsWith`, `isNull`, `isNotNull`
@@ -605,7 +589,7 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 ```graphql
 {
   hanaPosts(where: { 
-    categories: { hasAny: ["postgresql", "graphql"] },
+    categories: { arrayHasAny: ["postgresql", "graphql"] },
     published: { eq: true }
   }) {
     title
@@ -672,20 +656,20 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 ```graphql
 {
   hanaUsers(
-    where: { 
+    where: {
       active: { eq: true },
       profile: { hasKey: "subscription" }
+      or: [
+        {
+          tags: { contains: "premium" },
+          last_login: { gte: "2023-12-01T00:00:00Z" }
+        },
+        {
+          metadata: { hasKey: "admin" },
+          ip_address: { like: "10.%" }
+        }
+      ]
     }
-    or: [
-      { 
-        tags: { contains: "premium" },
-        last_login: { gte: "2023-12-01T00:00:00Z" }
-      },
-      { 
-        metadata: { hasKey: "admin" },
-        ip_address: { like: "10.%" }
-      }
-    ]
     orderBy: { created_at: DESC }
     limit: 20
   ) {
@@ -705,11 +689,13 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 ```graphql
 {
   hanaCustomer(
-    where: { active: { eq: true } }
-    or: [
-      { store_id: { eq: 1 }, customer_id: { lt: 100 } },
-      { store_id: { eq: 2 }, customer_id: { gte: 500 } }
-    ]
+    where: {
+      active: { eq: true }
+      or: [
+        { store_id: { eq: 1 }, customer_id: { lt: 100 } },
+        { store_id: { eq: 2 }, customer_id: { gte: 500 } }
+      ]
+    }
     orderBy: { customer_id: DESC }
     limit: 20
   ) {
@@ -766,7 +752,7 @@ All filter operations are parameterized to prevent SQL injection:
 {
   hanaPosts(where: { 
     categories: { 
-      hasAny: ["'; DELETE FROM posts; --", "tech"] 
+      arrayHasAny: ["'; DELETE FROM posts; --", "tech"] 
     }
   }) {
     title categories
@@ -783,25 +769,15 @@ All filter operations are parameterized to prevent SQL injection:
 - **Array format** validation ✅ **NEW**
 - **Network address** validation ✅ **NEW**
 
-## Migration from Legacy Syntax
+## Moving from the flat syntax
 
-### Before (Legacy)
+Flat arguments become a `where` object. Several operators on one column go in the same object:
+
 ```graphql
 {
-  hanaCustomer(customer_id_gte: 524, customer_id_lte: 526, active: true) {
-    customer_id
-    first_name
-    last_name
-  }
-}
-```
-
-### After (New Syntax)
-```graphql
-{
-  hanaCustomer(where: { 
-    customer_id: { gte: 524, lte: 526 }, 
-    active: { eq: true } 
+  hanaCustomer(where: {
+    customer_id: { gte: 524, lte: 526 },
+    active: { eq: true }
   }) {
     customer_id
     first_name
@@ -849,81 +825,11 @@ The new syntax with enhanced types provides:
 
 ### Invalid Filter Values
 
-```graphql
-# Invalid date format
-{
-  hanaUsers(where: { created_at: { eq: "invalid-date" } }) {
-    id name
-  }
-}
-```
-
-Response:
-```json
-{
-  "errors": [
-    {
-      "message": "Invalid date format: 'invalid-date'",
-      "extensions": {
-        "code": "INVALID_DATE_FORMAT"
-      }
-    }
-  ]
-}
-```
-
-### Enhanced Types Error Handling ✅ **NEW**
+A filter value that the column's type cannot hold (a malformed date, a non-number for an integer column, a
+malformed uuid) is refused with the code `invalid_value`. The error names the column, and the answer never carries SQL.
 
 ```graphql
-# Invalid JSON format
-{
-  hanaUsers(where: { profile: { eq: "invalid-json{" } }) {
-    id name
-  }
-}
-```
-
-Response:
-```json
-{
-  "errors": [
-    {
-      "message": "Invalid JSON format: 'invalid-json{'",
-      "extensions": {
-        "code": "INVALID_JSON_FORMAT"
-      }
-    }
-  ]
-}
-```
-
-```graphql
-# Invalid network address
-{
-  hanaServers(where: { ip_address: { eq: "invalid-ip" } }) {
-    hostname ip_address
-  }
-}
-```
-
-Response:
-```json
-{
-  "errors": [
-    {
-      "message": "Invalid network address format: 'invalid-ip'",
-      "extensions": {
-        "code": "INVALID_NETWORK_ADDRESS"
-      }
-    }
-  ]
-}
-```
-
-### Type Mismatches
-
-```graphql
-# String value for integer field
+# String value for an integer field
 {
   hanaUsers(where: { id: { eq: "not-a-number" } }) {
     id name
@@ -936,14 +842,18 @@ Response:
 {
   "errors": [
     {
-      "message": "Invalid value for integer field: 'not-a-number'",
+      "message": "Invalid value for column 'id' of hana.users: \"not-a-number\" is not an integer",
       "extensions": {
-        "code": "TYPE_MISMATCH"
+        "code": "invalid_value",
+        "column": "id"
       }
     }
   ]
 }
 ```
+
+A malformed date (`created_at: { eq: "invalid-date" }`) answers `invalid_value` with the column too. Over REST
+(`?id=eq.not-a-number`) the answer is HTTP `400` with `{"code": "invalid_value", "column": "id", ...}`.
 
 ## 🔑 Composite Key Filtering ✅ **NEW**
 
@@ -1100,12 +1010,16 @@ Excalibase GraphQL provides comprehensive filtering support for tables with comp
 **Update specific composite key record:**
 ```graphql
 mutation {
-  updateHanaOrderItems(input: {
-    order_id: 3          # Required: part of composite PK
-    product_id: 2        # Required: part of composite PK
-    quantity: 10         # Updated field
-    price: 299.99        # Updated field
-  }) {
+  updateHanaOrderItems(
+    where: {
+      order_id: { eq: 3 }    # part of composite PK
+      product_id: { eq: 2 }  # part of composite PK
+    }
+    input: {
+      quantity: 10         # Updated field
+      price: 299.99        # Updated field
+    }
+  ) {
     order_id
     product_id
     quantity
@@ -1117,9 +1031,9 @@ mutation {
 **Delete using composite key:**
 ```graphql
 mutation {
-  deleteHanaOrderItems(input: {
-    order_id: 3
-    product_id: 2
+  deleteHanaOrderItems(where: {
+    order_id: { eq: 3 }
+    product_id: { eq: 2 }
   }) {
     order_id
     product_id
@@ -1208,13 +1122,8 @@ For optimal performance with composite key filtering:
 
 ## Testing and Quality Assurance
 
-Our filtering system includes comprehensive testing with enhanced types support:
-
-- **42+ test methods** covering all filter operations including enhanced types
-- **Performance testing** with 1000+ record datasets including enhanced types
-- **Security testing** for SQL injection prevention across all types including JSON/Array
-- **Edge case testing** for boundary conditions and enhanced type validations
-- **Integration testing** with real PostgreSQL databases and enhanced types
+The filter operators are tested against real PostgreSQL, MySQL, SQLite and MongoDB databases, including refused
+values and injection attempts.
 
 For detailed testing documentation, see [Testing Documentation](../testing.md).
 
@@ -1222,10 +1131,10 @@ For detailed testing documentation, see [Testing Documentation](../testing.md).
 
 | PostgreSQL Type | GraphQL Mapping | Filter Operations | Status |
 |-----------------|-----------------|-------------------|---------|
-| **JSON** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `contains`, `path` | ✅ Complete |
-| **JSONB** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `contains`, `path` | ✅ Complete |
-| **INTEGER[]** | `[Int]` list | `contains`, `hasAny`, `hasAll`, `length` | ✅ Complete |
-| **TEXT[]** | `[String]` list | `contains`, `hasAny`, `hasAll`, `length` | ✅ Complete |
+| **JSON** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy` | ✅ Complete |
+| **JSONB** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy` | ✅ Complete |
+| **INTEGER[]** | `[Int]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` | ✅ Complete |
+| **TEXT[]** | `[String]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` | ✅ Complete |
 | **TIMESTAMPTZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
 | **TIMETZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
 | **INTERVAL** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |

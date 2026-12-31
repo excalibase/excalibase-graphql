@@ -20,7 +20,7 @@ phfts haskey jsoncontains contains cs jsoncontained containedin cd`.
 Live updates (Beta) work for one configured database, [not yet for multi-tenant projects](../features/subscriptions.md#mysql).
 
 Not available, so absent from the schema and refused when reached: `webSearch` (no MySQL equivalent), JSON `eq` and
-`neq`, JSON `path`, arrays, vector search, network types, `distinctOn`, nested inserts, tracked functions.
+`neq`, arrays, vector search, network types, `distinctOn`, nested inserts, tracked functions.
 
 ### Regex
 

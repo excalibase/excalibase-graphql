@@ -486,7 +486,7 @@ wscat -c ws://localhost:10000/{projectId}/graphql -s graphql-transport-ws
 
 ### Application Configuration
 
-Configure the NATS CDC consumer in your `application.yaml`:
+Configure the NATS CDC consumer in `application.yml` (or with the environment variables shown in the compose example below):
 
 ```yaml
 app:
@@ -499,33 +499,31 @@ app:
 
 ### Docker Compose Setup
 
-The `docker-compose.yml` includes all required services:
+The repository's `docker-compose.yml` includes all required services. The parts that matter for realtime:
 
 ```yaml
 services:
   postgres:
-    image: postgres:15-alpine
+    image: pgvector/pgvector:pg15
     command: postgres -c wal_level=logical -c max_replication_slots=10 -c max_wal_senders=10
 
   nats:
     image: nats:2.10
     command: ["-js", "-m", "8222"]    # JetStream enabled
 
+  nats-init:                          # creates the CDC stream once; the watcher does not create it
+    image: natsio/nats-box:0.14.5
+    # runs: nats stream add CDC --subjects='cdc.>' ...
+
   excalibase-watcher:
-    image: excalibase/excalibase-watcher
+    image: excalibase/excalibase-watcher-go:<version>
+    command: ["--config", "/config/config.yaml"]
     environment:
-      APP_CDC_POSTGRES_URL: jdbc:postgresql://postgres:5432/mydb
-      APP_CDC_POSTGRES_USERNAME: myuser
-      APP_CDC_POSTGRES_PASSWORD: mypassword
-      APP_CDC_POSTGRES_ENABLED: true
-      APP_CDC_SLOT_NAME: cdc_slot
-      APP_CDC_PUBLICATION_NAME: cdc_publication
-      APP_CDC_CREATE_SLOT_IF_NOT_EXISTS: true
-      APP_CDC_CREATE_PUBLICATION_IF_NOT_EXISTS: true
-      APP_NATS_URL: nats://nats:4222
-      APP_NATS_STREAM_NAME: CDC
-      APP_NATS_SUBJECT_PREFIX: cdc
-      APP_NATS_ENABLED: true
+      WATCHER_POSTGRES_USERNAME: myuser
+      WATCHER_POSTGRES_PASSWORD: mypassword
+      WATCHER_NATS_URL: nats://nats:4222
+    volumes:
+      - ./e2e/watcher-go/config.yaml:/config/config.yaml:ro   # database, slot, publication and subject settings
 
   excalibase-app:
     image: excalibase/excalibase-graphql
@@ -540,6 +538,8 @@ services:
       excalibase-watcher:
         condition: service_started
 ```
+
+See `e2e/watcher-go/config.yaml` for the watcher's own settings.
 
 ### Helm Chart
 
@@ -655,8 +655,7 @@ const client = createClient({
 **Common Issues:**
 
 1. **Subscription returns "Subscription execution failed"**
-    - The `data` field requires subselection — use `data { customer_id first_name ... }` not just `data`
-    - Check the GraphQL schema introspection for the correct `*SubscriptionData` type name
+    - Check the GraphQL schema introspection: the subscription field is `<field>Changes`, and a field that names no table the role can select is refused
 
 2. **No events received**
     - Verify `APP_NATS_ENABLED=true` on both watcher and excalibase-graphql
@@ -669,9 +668,9 @@ const client = createClient({
 
 **Debug Logging:**
 ```yaml
-logging:
-  level:
-    io.github.excalibase.service.NatsCDCService: DEBUG
+logger:
+  levels:
+    io.github.excalibase.cdc.NatsCDCService: DEBUG
     io.github.excalibase.config.ws.GraphQLWebSocketHandler: DEBUG
 ```
 
@@ -685,11 +684,11 @@ Run the subscription-specific test suite:
 # Test NatsCDCService (NATS consumer, routing, DDL cache invalidation)
 mvn test -pl modules/excalibase-graphql-starter -Dtest=NatsCDCServiceTest
 
-# Test subscription implementation (event transformation)
-mvn test -pl modules/excalibase-graphql-postgres -Dtest=PostgresDatabaseSubscriptionImplementTest
+# Test the subscription service (event routing and delivery)
+mvn test -pl modules/excalibase-graphql-starter -Dtest=SubscriptionServiceTest
 
-# Test WebSocket handler
-mvn test -pl modules/excalibase-graphql-api -Dtest=GraphQLWebSocketHandlerTest
+# Test the WebSocket handler (needs Docker for the modules it builds on)
+mvn test -pl modules/excalibase-graphql-api -am -Dtest=GraphQLWebSocketHandlerTest -Dsurefire.failIfNoSpecifiedTests=false
 ```
 
 ### Integration Testing
@@ -720,9 +719,7 @@ INSERT INTO customer (first_name, last_name, email) VALUES ('Test', 'User', 'tes
 
 ### Future Enhancements
 
-- Row-level subscription filtering based on WHERE conditions
 - Cross-table subscription support
-- Authentication and authorization for subscription access
 - Watcher health-check integration for cache TTL fallback
 
 ## Excalibase Ecosystem

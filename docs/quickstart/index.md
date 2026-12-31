@@ -4,18 +4,18 @@ Excalibase GraphQL generates a full GraphQL API from your database schema — no
 
 ## Choose Your Backend
 
-**PostgreSQL** — full feature set (http://localhost:10000/{projectId}/graphql):
+**PostgreSQL** — full feature set (http://localhost:10000/{projectId}/graphql; the sample project is `e2e-test`):
 ```bash
-docker-compose up -d
-# Starts: postgres + nats + excalibase-watcher + excalibase-graphql + graphiql
+docker compose up -d
+# Starts: postgres + nats + excalibase-watcher + mock control plane + excalibase-auth + excalibase-graphql + graphiql
 ```
 JSON/JSONB, arrays, network types, composite types, domain types, views, materialized views, tracked functions, real-time subscriptions (via [excalibase-watcher](https://github.com/excalibase/excalibase-watcher) + NATS), Row-Level Security.
 
-**MySQL** — (http://localhost:10001/{projectId}/graphql):
+**MySQL** — (http://localhost:10001/{projectId}/graphql; the sample project is `e2e-test`):
 ```bash
-docker-compose -f docker-compose.mysql.yml up -d
+docker compose -f docker-compose.mysql.yml up -d
 ```
-CRUD, ENUM/JSON types, views, FK relationships.
+CRUD, ENUM/JSON types, views, FK relationships, permissions; realtime is in Beta.
 
 ## Key Concepts
 

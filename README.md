@@ -6,10 +6,10 @@
 [![Java](https://img.shields.io/badge/Java-25-orange.svg)](https://openjdk.java.net/)
 [![Micronaut](https://img.shields.io/badge/Micronaut-4.10-brightgreen.svg)](https://micronaut.io)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15+-blue.svg)](https://www.postgresql.org/)
-[![MySQL](https://img.shields.io/badge/MySQL-8.4+-orange.svg)](https://www.mysql.com/)
+[![MySQL](https://img.shields.io/badge/MySQL-8.0%20%7C%208.4-orange.svg)](https://www.mysql.com/)
 [![Docs](https://img.shields.io/badge/docs-excalibase.github.io-brightgreen.svg)](https://excalibase.github.io/excalibase-graphql/)
 
-**Instant GraphQL + REST APIs on your existing Postgres or MySQL.** Introspects the schema at startup, compiles each GraphQL request into one SQL statement, enforces per-role permissions in the engine (the same rules on MySQL, which has no row-level security), streams realtime changes over WebSocket (MySQL: [Beta, not yet for multi-tenant projects](docs/features/subscriptions.md#mysql)), and ships a 134 MB native binary.
+**Instant GraphQL + REST APIs on your existing Postgres, MySQL, SQLite or MongoDB.** Introspects the schema at startup, compiles each GraphQL request into one SQL statement, enforces per-role permissions in the engine (the same rules on MySQL, which has no row-level security), streams realtime changes over WebSocket (MySQL: [Beta, not yet for multi-tenant projects](docs/features/subscriptions.md#mysql)), and ships a 134 MB native binary.
 
 This is the API engine of [Excalibase](https://github.com/excalibase/excalibase), an open-source platform as a service: databases, generated APIs, permissions, end-user auth, functions and app hosting in one project. Hosted beta at [excalibase.io](https://excalibase.io).
 
@@ -107,14 +107,14 @@ Phase 3, warm ladder:
 | p99 at 1600 rps | 82 ms [53-93] | 5.2 ms [4.5-5.6] | 13.4 ms [13.3-13.5] |
 | Memory (RSS) after the cold minute | 379 MiB [377-404] | 199 MiB [198-206] | 27.6 MiB [27.6-28.2] |
 
-1600 rps is the highest step every run of every build passed cleanly. CPU was not recorded in a usable form and GraphQL was not measured, so neither is reported. The harness and the raw run files are in the private [excalibase/benchmarking](https://github.com/excalibase/benchmarking) repo, folder `spring-vs-micronaut/`, with a script that recomputes these tables.
+1600 rps is the highest step every run of every build passed cleanly. CPU was not recorded in a usable form and GraphQL was not measured, so neither is reported.
 
 **Staying on Spring:** the last Spring Boot release is tagged `spring-v1.6.3`, and the Spring code lives on the `spring-1.x` branch.
 
 ## Development
 
 ```bash
-# Run the full test suite (unit + IT + E2E)
+# Build the image and run the Postgres end-to-end suite
 make e2e
 
 # Build the native image (requires GraalVM 25)
@@ -128,7 +128,7 @@ See **[Testing](docs/testing.md)** for the full workflow and **[Contributing](do
 
 ## Architecture (60 seconds)
 
-- **Modules**: `starter` (shared SPI + CDC) · `postgres` + `mysql` (dialect impls) · `rest-api` · `rls-core` + `rls-jdbc` (permissions) · `graphql-api` (composes everything)
+- **Modules**: `starter` (shared SPI + CDC) · `postgres` + `mysql` + `sqlite` (dialect impls) · `mongodb` (document engine) · `rest-api` · `rls-core` + `rls-jdbc` (permissions) · `graphql-api` (composes everything)
 - **SqlDialect SPI**: each DB declares which operators it supports; schema is built dynamically from that. Adding a new DB = implementing one dialect interface
 - **CDC path**: Watcher tails WAL → publishes to NATS JetStream → `NatsCDCService` → `SubscriptionService` (reactor sinks per table) → WebSocket out
 - **Permissions**: per role, table and operation (row filters, column lists, write checks), compiled into the same SQL statement; checked on MySQL against native Postgres RLS by a differential test suite

@@ -36,8 +36,8 @@ GET /api/v1/issues?status=eq.todo&priority=eq.high&story_points=gte.3
 
 Every example below runs against a live stack — URL-encode special characters
 (`{`, `}`, `(`, `)`, spaces, non-ASCII) with `encodeURIComponent` before
-sending. Tomcat rejects raw reserved characters in query strings with a 400
-before the request reaches the controller.
+sending. The engine rejects raw reserved characters in query strings with a 400
+before the request is handled.
 
 ## Equality and comparison
 
@@ -124,8 +124,8 @@ character. `startswith` and `endswith` (and GraphQL's `contains`, `startsWith`, 
 themselves.
 
 !!! warning "`^`, `{`, `}`, `[`, `]` must be url-encoded"
-    Tomcat rejects unencoded reserved characters in query strings with a
-    `400 Bad Request` before the controller sees them. In JS use
+    The engine rejects unencoded reserved characters in query strings with a
+    `400 Bad Request` before the request is handled. In JS use
     `encodeURIComponent(value)`.
 
 ## JSON operators (jsonb)
@@ -152,7 +152,7 @@ GET /api/v1/products?metadata=jsonpath.%24.brand
 
 !!! note "`jsonpath` uses the function form, not the `@?` operator"
     Postgres's `@?` operator contains a `?` character which clashes with
-    Spring's `NamedParameterJdbcTemplate` placeholder parser. The compiler
+    the named-parameter placeholder parser. The compiler
     emits `jsonb_path_exists(col, :v::jsonpath)` instead — same semantics,
     no parser collision.
 

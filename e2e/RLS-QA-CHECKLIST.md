@@ -114,7 +114,10 @@ have native Postgres RLS, so they exercise the *engine*.
 **Verdict:** engine RLS is enforced on every tested surface/operation — reads
 (GraphQL+REST+count), writes (WITH-CHECK on both), routing, RPC auth, isolation.
 
-## 8. Known gaps (documented, not yet closed)
+## 8. Notes
 
-- RPC cannot row-filter *inside* an opaque function (auth-gated only) — `SETOF`-table output wrapping planned.
-- WS subscriptions (GraphQL + realtime) now enforce per-row RLS + column masking; relationship (`EXISTS`) policies fail closed (in-memory matcher can't probe a second table) — DB-backed evaluation planned.
+- A tracked function's rows are filtered by the select permission of the table it returns; what the function body
+  itself reads or writes is not governed by the permissions (see [Functions](../docs/features/functions.md)).
+- WS subscriptions (GraphQL + realtime) enforce per-row permissions and column masking. A rule that reads a second
+  table (a relationship or `_exists`) is checked with a database probe for an insert or an update's new image
+  (see [Real-Time Subscriptions](../docs/features/subscriptions.md)).

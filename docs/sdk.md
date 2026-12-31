@@ -1,9 +1,5 @@
 # SDK — @excalibase/sdk
 
-!!! info "Pre-release"
-    `@excalibase/sdk` v0.1 is in active development. Install from GitHub for
-    now; npm publish is scheduled with the next platform release.
-
 Official TypeScript client for Excalibase. Single package covers **auth**,
 **GraphQL**, **REST**, and **Functions** (typed RPC) surfaces with helpers
 and a persistent refresh-token session.
@@ -34,9 +30,9 @@ npm install @excalibase/sdk graphql-request
 import { createClient, localStorageAdapter } from "@excalibase/sdk";
 
 const db = createClient({
-  url: "https://api.example.com",
-  projectId: "acme/prod",
-  publishableKey: "esk_pub_...",
+  url: "https://api.example.com",   // the platform's base URL, no project and no service path
+  projectId: "my-project",     // the project's id
+  key: "esk_pub_...",               // publishable key
   storage: localStorageAdapter(),  // or memoryStorageAdapter() for SSR
   autoRefreshToken: true,
 });
@@ -95,40 +91,33 @@ const nearby = await db.graphql.query(`
 ## REST
 
 ```ts
-// GET /api/v1/rest/customer?status=eq.active&limit=10
-const customers = await db.rest.get("customer", {
-  query: { status: "eq.active", limit: 10 },
-});
+// GET {url}/{projectId}/api/v1/customer?status=eq.active&limit=10
+const customers = await db.rest.get("/customer?status=eq.active&limit=10");
 
 // POST
-await db.rest.post("customer", { body: { name: "Vu", status: "active" } });
+await db.rest.post("/customer", { name: "Vu", status: "active" });
 ```
 
-## Functions (typed RPC)
+## Functions
 
-Deployed functions are called as `db.functions.<module>.<name>(args)`.
-Functions hold logic; the data stays behind the project's REST and GraphQL
-API shown above. A function has no `ctx.db`: when it needs data it calls that
-API with a project key kept as a function secret.
+A deployed function is reached by its id: `db.functions.invite(args)` calls the function whose id is `invite`, and
+`db.functions.images.urls(args)` the one whose id is `images.urls`. The call sends `{"args": ...}` as the JSON body
+and resolves to `data` when the function answers `{"data": ...}`. Functions hold logic; the data stays behind the
+project's REST and GraphQL API shown above. A function has no database handle: when it needs data it calls that API
+with a project key kept as a function secret.
 
 ```ts
-// deployed with id "users.welcome" (server-side)
-import { z } from "zod";
-import { mutation } from "@excalibase/server";
-
-export default mutation({
-  args: z.object({ email: z.string() }),
-  handler: async (ctx, { email }) => {
-    await ctx.scheduler.runAfter(0, { moduleName: "mail", exportName: "default" }, { to: email });
-    return { queued: true };
-  },
-});
+// index.ts of the function `invite`
+export default async (req: Request): Promise<Response> => {
+  const { args } = await req.json();
+  return Response.json({ data: { invited: args.email } });
+};
 ```
 
 Then from the client:
 
 ```ts
-await db.functions.users.welcome({ email: "vu@acme.com" });
+await db.functions.invite({ email: "vu@acme.com" });
 ```
 
 ## Codegen
@@ -174,14 +163,20 @@ See the [error contract](features/rls-architecture.md#error-contract).
 
 ## Realtime
 
-WebSocket-based subscriptions land in a future SDK release — today the
-server exposes `/api/v1/realtime` and GraphQL subscriptions, and any
-`graphql-ws` or browser `WebSocket` client works. SDK-level
-`db.realtime.channel(...).on(...)` helpers are on the roadmap.
+`db.graphql.subscribe` opens the project's WebSocket (`graphql-transport-ws`), sends the session's token in
+`connection_init` and delivers each change the caller's permissions cover. Turn realtime on for the table first
+(see [Real-Time Subscriptions](features/subscriptions.md)).
+
+```ts
+const sub = db.graphql.subscribe(
+  "subscription { publicOrdersChanges { operation table data } }",
+  { next: (data) => console.log(data), error: (err) => console.warn("updates stopped", err) },
+);
+sub.unsubscribe();
+```
 
 ## Roadmap
 
-- [ ] `db.realtime` helpers
 - [ ] Python SDK
 - [ ] Dart SDK (Flutter-first)
 - [ ] Typed filter builder variants per DB (PostgreSQL-only ops gated by `Database` generic)
@@ -189,7 +184,7 @@ server exposes `/api/v1/realtime` and GraphQL subscriptions, and any
 ## Links
 
 - **GitHub**: [excalibase/excalibase-sdk-js][sdk]
-- **npm** *(pending)*: `@excalibase/sdk`
+- **npm**: [`@excalibase/sdk`](https://www.npmjs.com/package/@excalibase/sdk)
 - **Issues / feedback**: [GitHub Issues](https://github.com/excalibase/excalibase-sdk-js/issues)
 
 [sdk]: https://github.com/excalibase/excalibase-sdk-js

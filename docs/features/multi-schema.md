@@ -4,17 +4,18 @@ Excalibase GraphQL can expose tables from multiple database schemas in a single 
 
 ## Configuration
 
-```yaml
-app:
-  schemas: public                  # single schema
-  schemas: public,sales            # multiple schemas
-  schemas: ALL                     # auto-discover all user schemas
-  database-type: postgres          # or: mysql
-```
+`app.schemas` / `APP_SCHEMAS` (and the Helm value `app.allowedSchema`) do not limit what is served at the moment;
+the permissions of the role do. The engine reads every user schema of the database and builds one GraphQL
+API from them. What a role can reach inside it is decided by the [permissions](permissions.md), which name tables as
+`<schema>.<table>`: a table with no permission for a role is not in that role's schema, so a schema none of whose
+tables a role holds a permission for is not served to it. A `service` role, and an engine with authentication off,
+are served every schema the database login can read.
 
-### Schema Discovery (`ALL`)
+### Schema Discovery
 
-When set to `ALL`, Excalibase queries `information_schema.schemata` and excludes system schemas (`pg_catalog`, `information_schema`, `pg_toast*`, `pg_temp_*`). Extension views like `pg_stat_statements` are also excluded.
+Excalibase reads the system catalogs and leaves out the system schemas (`pg_*` and `information_schema`) and the
+tables and views that extensions own. The platform schemas `auth`, `excalibase` and `excalibase_meta` are never
+served; add more names to that list with `APP_RESERVED_SCHEMAS` (comma separated).
 
 ## Naming Convention
 
@@ -162,25 +163,22 @@ Excalibase loads all schema metadata in a **single SQL query** regardless of how
 
 ```yaml
 environment:
-  APP_SCHEMAS: public,sales           # comma-separated
-  # or
-  APP_SCHEMAS: ALL                     # auto-discover
   APP_DATABASE_TYPE: postgres
+  APP_RESERVED_SCHEMAS: internal,staging   # optional: schemas never served, in addition to the built-in ones
 ```
 
 ## MySQL
 
-MySQL treats database names as schemas. The same `app.schemas` config works:
+MySQL treats database names as schemas: the schema of a MySQL project is the database named in the JDBC URL.
 
 ```yaml
 app:
-  schemas: excalibase
   database-type: mysql
 ```
 
 ```graphql
 {
-  excalibaseCustomer {
+  hanaCustomer {
     customer_id
     first_name
   }

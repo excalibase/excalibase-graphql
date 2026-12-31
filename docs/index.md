@@ -1,7 +1,7 @@
 # Excalibase
 
-**One schema. Two protocols.** Excalibase reads your PostgreSQL (or MySQL)
-schema and exposes it through both **GraphQL** and **REST**. Each is
+**One schema. Two protocols.** Excalibase reads your database schema
+(PostgreSQL, MySQL, SQLite, or a declared MongoDB or DocumentDB collection set) and exposes it through both **GraphQL** and **REST**. Each is
 first-class — pick whichever fits your app, or use both from the same
 project. Not sure? See [Choose Your Protocol →](choose-your-protocol.md).
 
@@ -44,7 +44,6 @@ auth + multi-schema routing. **Pick the protocol that fits the call site.**
 - **Queries** — list, filter, paginate, sort every table
 - **Mutations** — create, update, delete, bulk create (GraphQL + REST)
 - **Relationships** — foreign keys become GraphQL fields automatically
-- **Stored procedures** — call via GraphQL mutations
 - **Tracked functions** — PostgreSQL functions exposed per role, rows filtered by the return table's permissions
 - **Multi-Schema** — connect to multiple schemas simultaneously with automatic prefix naming
 - **Real-time subscriptions** — live table-change events via
@@ -61,35 +60,38 @@ auth + multi-schema routing. **Pick the protocol that fits the call site.**
 
 | Database | Status | Version | Notes |
 |----------|--------|---------|-------|
-| **PostgreSQL** | ✅ Supported | 15+ | Full feature set |
-| **MySQL** | ✅ Supported | 8.4+ | CRUD, ENUM/JSON, views |
-| **MongoDB** | 🔄 Planned | — | Coming soon |
+| **PostgreSQL** | ✅ Supported | 15+ | Full feature set. [Details](databases/postgresql.md) |
+| **MySQL** | ✅ Supported | 8.0 and 8.4 | CRUD, ENUM/JSON, views; realtime is Beta. [Details](databases/mysql.md) |
+| **SQLite** | ✅ Supported | a database file | JVM images; no realtime, no multi-tenant mode. [Details](features/sqlite.md) |
+| **MongoDB** and **DocumentDB** | ✅ Supported | MongoDB 7; DocumentDB | Declared collections; GraphQL and REST under the same permissions. [Details](databases/mongodb.md) |
+
+What each database runs is in the [compatibility matrix](database-compatibility.md).
 
 ---
 
 ## Quick Start
 
-**PostgreSQL** (port 10000):
+**PostgreSQL** (port 10000; the sample project is `e2e-test`):
 ```bash
 git clone https://github.com/excalibase/excalibase-graphql.git
 cd excalibase-graphql
-docker-compose up -d
+docker compose up -d
 ```
 
-**MySQL** (port 10001):
+**MySQL** (port 10001; the sample project is `e2e-test`):
 ```bash
-docker-compose -f docker-compose.mysql.yml up -d
+docker compose -f docker-compose.mysql.yml up -d
 ```
 
 Then open your GraphQL client (or curl) and start querying:
 
 ```graphql
-{ hanaUsers { id username email role } }
+{ hanaCustomer(limit: 2) { customer_id first_name last_name } }
 ```
 
 ```bash
-GET /api/v1/users?select=id,username,email,role
-Accept-Profile: public
+GET /e2e-test/api/v1/customer?limit=2
+Accept-Profile: hana
 ```
 
 ---
@@ -212,23 +214,20 @@ Both protocols, and realtime, apply the same permissions. See
 
 ## Native Binary
 
-Excalibase ships as a GraalVM native binary for minimal startup time and
-memory footprint:
+Excalibase also ships as a GraalVM native binary, for a fast start and a small
+memory footprint. See [Which engine image?](deploy/engine-images.md):
 
 ```bash
-# ~50ms startup, ~80MB RAM
 docker pull excalibase/excalibase-graphql:native
 ```
 
 ---
 
-## Test Coverage
+## Tests
 
-- **PostgreSQL unit + integration**: 304 tests
-- **REST module**: 150 tests (incl. 15 JSON/array integration)
-- **GraphQL JSONB filter**: 9 integration tests
-- **PostgreSQL e2e** (live stack): 99+ kanban + ecommerce + clinic tests
-- **MySQL e2e**: 74 tests
+Unit and integration tests run against real databases (PostgreSQL, MySQL, SQLite, MongoDB) started
+with Testcontainers, and end-to-end suites run against the Docker stacks on every change. See
+[Testing](testing.md).
 
 ---
 
@@ -244,3 +243,4 @@ docker pull excalibase/excalibase-graphql:native
 - [Real-Time Subscriptions →](features/subscriptions.md) — CDC setup
 - [API permissions →](features/permissions.md) — per-role tables, rows and columns
 - [Enhanced PostgreSQL Types →](features/enhanced-postgresql-types.md) — JSON, arrays, network types
+- [MongoDB and DocumentDB →](databases/mongodb.md) — declared collections, permissions, REST

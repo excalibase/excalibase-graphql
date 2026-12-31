@@ -61,13 +61,13 @@ refused with "needs a FULLTEXT index on this column alone".
 | `hasKeys` | | `jsonb_exists_all` | `JSON_CONTAINS_PATH(col, 'all', paths)` |
 | `hasAnyKeys` | | `jsonb_exists_any` | `JSON_CONTAINS_PATH(col, 'one', paths)` |
 | `eq` / `neq` | | yes | **not available**: MySQL compares JSON values by type rules a bound text value cannot meet; use `contains` and `containedBy` |
-| `path` / `pathText`, REST `jsonpath` | | yes | not available |
+| REST `jsonpath` (GraphQL has no path operator) | | yes | not available |
 
 ### Arrays, vectors and network types
 
 | Operator | PostgreSQL | MySQL |
 |---|---|---|
-| Array `contains`, `containedBy`, `overlaps`, `hasAny`, `hasAll`, `length` | yes (`type[]` columns) | not available: no array type |
+| Array `contains`, `containedBy`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` | yes (`type[]` columns) | not available: no array type |
 | Vector k-NN (`vector` argument, REST `vector`) | yes, with pgvector | not available: refused |
 | Network (`inet`, `cidr`) | yes | not available: no such type |
 

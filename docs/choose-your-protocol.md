@@ -1,6 +1,6 @@
 # Choose Your Protocol — GraphQL or REST?
 
-Excalibase exposes every table, view, and stored procedure through **two
+Excalibase exposes every table, view and tracked function through **two
 co-equal protocols**: GraphQL and REST. Both hit the same Postgres schema,
 both get the same auth + multi-schema routing, both ship in every release.
 **Pick whichever fits your app, or use both** — they compose.
@@ -20,11 +20,11 @@ guessing.
 | A mobile app with offline sync | **REST** | Easier HTTP cache inspection, `Range` headers for pagination |
 | Aggregate queries (count + sum + avg + min + max) | **GraphQL** | Native `<Table>Aggregate` field returns all 5 in one call |
 | JSONB path queries | **Both work** | GraphQL's `JsonFilterInput` or REST's `haskey` / `jsoncontains` |
-| Array (`text[]`/`int[]`) filters | **REST** | `arraycontains` / `arrayhasany` / `arrayhasall` — GraphQL array filter types are v0.2 |
+| Array (`text[]`/`int[]`) filters | **Both work** | GraphQL `contains` / `overlaps` / `arrayHasAny` / `arrayHasAll`, or REST `arraycontains` / `arrayhasany` / `arrayhasall` |
 | Range queries on timestamp columns | **Both work** | GraphQL `DateTimeFilterInput` or REST `gt`/`lt` chains |
 | Relay cursor pagination | **GraphQL** | Native `<Table>Connection { edges { node cursor }, pageInfo, totalCount }` |
 | Content-Range header pagination | **REST** | Native `Prefer: count=exact` + `Range` header support |
-| Real-time subscriptions | **GraphQL** | Only surface with WebSocket subscriptions (via excalibase-watcher) |
+| Real-time subscriptions | **GraphQL** | Typed `<table>Changes` subscriptions over WebSocket (via excalibase-watcher); REST has a plain WebSocket feed at `/{projectId}/api/v1/realtime` |
 | Server-side rendering (Next.js SSR) | **Either** | REST is slightly simpler — no GraphQL client in SSR context |
 | Bulk upsert from a CSV | **REST** | `POST` + `Prefer: resolution=merge-duplicates` handles it natively |
 
@@ -47,7 +47,7 @@ guessing.
   enum members, caught at query-parse time. REST values are stringly-typed.
 - **You're using Relay-style cursors.** `<Table>Connection(first, after)` is
   the standard Relay spec shape with `{ edges, pageInfo, totalCount }`.
-- **Subscriptions.** Real-time change feeds only ship as GraphQL
+- **Subscriptions.** Typed real-time change feeds are GraphQL
   subscriptions (see [Real-Time Subscriptions](features/subscriptions.md)).
 
 ## You'll prefer **REST** when…
@@ -134,20 +134,20 @@ The cleanest apps use GraphQL and REST side by side, each for what it's good at:
 | Enum typed filter narrowing | ✅ | ❌ | GraphQL knows enum members at parse time |
 | JSONB containment (`@>` / `<@`) | ✅ | ✅ | `JsonFilterInput.contains` ↔ REST `jsoncontains` |
 | JSONB `hasKey` / `hasKeys` / `hasAnyKeys` | ✅ | ✅ | |
-| JSONB path existence | ✅ (v0.2) | ✅ (`jsonpath`) | |
-| Array contains / has-any / has-all | v0.2 | ✅ (`arraycontains`, `arrayhasany`, `arrayhasall`) | |
-| Full-text `search` / `webSearch` / `phrase` / `raw` | ✅ | ✅ (`plfts`, `wfts`, `phfts`, `fts`) | Different names, same semantics |
+| JSONB path existence | ❌ | ✅ (`jsonpath`) | |
+| Array contains / has-any / has-all | ✅ (`contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll`) | ✅ (`arraycontains`, `arrayhasany`, `arrayhasall`) | |
+| Full-text `search` / `webSearch` / `phraseSearch` / `rawSearch` | ✅ | ✅ (`plfts`, `wfts`, `phfts`, `fts`) | Different names, same semantics |
 | Vector k-NN | ✅ (top-level `vector` arg) | ✅ (`vector.{json}`) | |
 | Insert / Update / Delete | ✅ (typed mutations) | ✅ (POST / PATCH / DELETE) | |
 | Bulk upsert | ✅ (`createMany<Table>`) | ✅ (`Prefer: resolution=merge-duplicates`) | |
 | Returning rows from writes | ✅ (mutation return type) | ✅ (`Prefer: return=representation`) | |
 | Transaction rollback (dry run) | ❌ | ✅ (`Prefer: tx=rollback`) | |
-| Stored procedures | ✅ (`call<Proc>` mutations) | ❌ | Call via GraphQL |
+| Tracked functions | ✅ (query or mutation fields) | ✅ (`/rpc/<fn>`) | Procedures are never exposed; see [Functions](features/functions.md) |
 | Aggregate (count / sum / avg / min / max in one call) | ✅ (`<Table>Aggregate`) | ❌ (only `count=exact`) | |
 | Relay cursor pagination | ✅ (`<Table>Connection`) | ❌ (simulate with `id=gt.N`) | |
 | `Range` / `Content-Range` header pagination | ❌ | ✅ | |
-| Schema introspection | ✅ (`__schema`) | ❌ (no OpenAPI today) | |
-| Real-time subscriptions | ✅ (WebSocket) | ❌ | |
+| Schema introspection | ✅ (`__schema`) | ✅ (OpenAPI: `GET /{projectId}/api/v1` with `Accept: application/openapi+json`) | |
+| Real-time subscriptions | ✅ (WebSocket) | ✅ (WebSocket at `/api/v1/realtime`) | |
 | FK traversal (nested projection) | ✅ | ❌ | |
 | Co-fetch multiple tables | ✅ | ❌ (N requests) | |
 | HTTP caching | ❌ (POST) | ✅ (GET with URL keys) | |
