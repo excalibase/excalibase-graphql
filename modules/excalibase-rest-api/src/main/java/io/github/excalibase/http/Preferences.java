@@ -48,6 +48,20 @@ public final class Preferences {
         return this;
     }
 
+    /**
+     * What asks to hold a write back: a trial, a cap, or a preference that may be either and cannot be read. Empty when
+     * nothing does. A place that cannot keep it refuses the write before anything runs.
+     */
+    public Optional<String> holdsBack() {
+        if (rollback()) {
+            return Optional.of(TX + "=rollback");
+        }
+        if (problem != null) {
+            return Optional.of("tx or max-affected written so that it cannot be read");
+        }
+        return capped() ? Optional.of(MAX_AFFECTED) : Optional.empty();
+    }
+
     public boolean rollback() {
         return all.stream().anyMatch(preference -> preference.equals(new Preference(TX, "rollback")));
     }

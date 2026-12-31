@@ -22,4 +22,9 @@ class PostgresPreferTrialIntegrationTest extends PreferTrialContract {
         return "jdbc:postgresql://" + postgres.getHost() + ":" + port + "/" + postgres.getDatabaseName()
                 + "?sslmode=disable&prepareThreshold=0";
     }
+
+    @Override
+    String graphqlName() {
+        return "PublicPreferTrial";
+    }
 }

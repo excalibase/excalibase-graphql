@@ -237,6 +237,36 @@ class AdminDataIntegrationTest extends EngineIntegrationTest {
         assertThat(run(NOTES, VIEW_AS, USER, "X-Excalibase-Role", SERVICE).body()).doesNotContain(ANN_NOTE);
     }
 
+    private int ordersOf(String owner) {
+        try (var connection = java.sql.DriverManager.getConnection(postgres.getJdbcUrl(), postgres.getUsername(),
+                postgres.getPassword());
+             var count = connection.prepareStatement("select count(*) from public.orders where owner = ?")) {
+            count.setString(1, owner);
+            try (var rows = count.executeQuery()) {
+                rows.next();
+                return rows.getInt(1);
+            }
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("a service write that asks for a trial or a cap is refused and saves nothing; a read with it is answered")
+    void aServiceWriteThatAsksForATrialIsRefused() {
+        String write = "mutation { createPublicOrders(input: { owner: \"trial-eve\", amount: 5 }) { id } }";
+        for (String preference : List.of("tx=rollback", "max-affected=1")) {
+            HttpAnswer answer = run(write, "Prefer", preference);
+
+            assertThat(answer.status()).as(preference + " " + answer.body()).isEqualTo(400);
+            assertThat(answer.body()).contains("Prefer", "GraphQL mutation", "nothing was run");
+            assertThat(ordersOf("trial-eve")).as(preference).isZero();
+        }
+        HttpAnswer read = run(OWNERS, "Prefer", "tx=rollback");
+        assertThat(read.status()).isEqualTo(200);
+        assertThat(read.body()).contains("ann").doesNotContain("errors");
+    }
+
     @Test
     @DisplayName("a service write works, and is audit-logged with who, where, as what and which operation, never a value")
     void serviceWriteIsAudited() {

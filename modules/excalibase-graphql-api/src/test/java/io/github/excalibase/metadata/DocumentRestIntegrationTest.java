@@ -454,6 +454,67 @@ class DocumentRestIntegrationTest extends EngineIntegrationTest {
         }
     }
 
+    private HttpAnswer graphql(String token, String query, String... preferences) {
+        List<String> all = new ArrayList<>(List.of(AUTHORIZATION, BEARER + token));
+        for (String preference : preferences) {
+            all.addAll(List.of(PREFER, preference));
+        }
+        return http.graphql("/" + PROJECT + "/graphql", query, all.toArray(String[]::new));
+    }
+
+    @Test
+    void aGraphqlMutationThatAsksForATrialIsRefusedAndAQueryIsAnswered() {
+        String token = token("gqltrial", "user");
+        SoftAssertions softly = new SoftAssertions();
+        for (String[] lines : List.of(new String[] {ROLLBACK}, new String[] {"return=representation", ROLLBACK},
+                new String[] {CAP}, new String[] {"tx=banana"}, new String[] {"Tx = rollback"})) {
+            List<Document> before = freshDocumentsOf("gqltrial");
+            String id = before.getFirst().getObjectId("_id").toHexString();
+            for (String mutation : List.of("mutation { createOrders(input: { total: 5 }) { id } }",
+                    "mutation { deleteOrders(id: \"" + id + "\") { id } }",
+                    "mutation { a: createOrders(input: { total: 6 }) { id } b: deleteOrders(id: \"" + id + "\") { id } }")) {
+                HttpAnswer answer = graphql(token, mutation, lines);
+                String asked = mutation + " " + String.join(" | ", lines);
+                softly.assertThat(answer.status()).as(asked + " " + answer.body()).isEqualTo(400);
+                softly.assertThat(answer.body()).as(asked).contains("Prefer", "GraphQL mutation", "nothing was run");
+                softly.assertThat(documentsOf("gqltrial")).as(asked + ": nothing changed").isEqualTo(before);
+            }
+            HttpAnswer read = graphql(token, "{ orders { total } }", lines);
+            softly.assertThat(read.status()).as(read.body()).isEqualTo(200);
+            softly.assertThat(read.body()).as(String.join(" | ", lines)).contains("\"total\":1").doesNotContain("errors");
+        }
+        HttpAnswer stranger = graphql("not-a-token", "mutation { createOrders(input: { total: 8 }) { id } }");
+        HttpAnswer strangerTrial = graphql("not-a-token", "mutation { createOrders(input: { total: 8 }) { id } }", ROLLBACK);
+        softly.assertThat(strangerTrial.status()).as("no valid token").isEqualTo(stranger.status()).isEqualTo(401);
+        softly.assertThat(strangerTrial.body()).isEqualTo(stranger.body());
+        HttpAnswer plain = graphql(token, "mutation { createOrders(input: { total: 7 }) { id } }", "tx=commit");
+        softly.assertThat(plain.body()).doesNotContain("errors");
+        softly.assertThat(documentsOf("gqltrial")).hasSize(3);
+        removeDocumentsOf("gqltrial");
+        softly.assertAll();
+    }
+
+    @Test
+    void aRequestThatCannotBeReadWithATrialIsRefusedBeforeTheDatabaseSeesIt() {
+        String token = token("gqlbroken", "user");
+        List<Document> before = freshDocumentsOf("gqlbroken");
+        SoftAssertions softly = new SoftAssertions();
+        for (String broken : List.of("mutation { createOrders(input: { total: 5 }) { id }",
+                "mutation { createOrders(input: { total: 5 }) { id } } }", "mutation createOrders(input: { total: 5 })")) {
+            for (String preference : List.of(ROLLBACK, CAP)) {
+                HttpAnswer answer = graphql(token, broken, preference);
+                softly.assertThat(answer.status()).as(broken + " " + preference + " " + answer.body()).isEqualTo(400);
+                softly.assertThat(answer.body()).as(broken).contains("Prefer", "cannot be read", "nothing was run");
+            }
+            HttpAnswer plain = graphql(token, broken);
+            softly.assertThat(plain.body()).as(broken + " without a preference: the engine says why")
+                    .doesNotContain("Prefer");
+        }
+        softly.assertThat(documentsOf("gqlbroken")).isEqualTo(before);
+        removeDocumentsOf("gqlbroken");
+        softly.assertAll();
+    }
+
     @Test
     void aProjectThatIsNotThisDeploymentsIsNotFound() {
         HttpAnswer answer = http.get("/other/api/v1/orders", AUTHORIZATION, BEARER + token(CAROL, READER));

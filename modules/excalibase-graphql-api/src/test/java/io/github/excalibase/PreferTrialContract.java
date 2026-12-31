@@ -14,6 +14,7 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -41,6 +42,9 @@ abstract class PreferTrialContract extends EngineIntegrationTest {
 
     /** The engine's JDBC URL through the proxy, readable on the wire. */
     abstract String urlThrough(int port);
+
+    /** The table's name in GraphQL types and mutations, schema first. */
+    abstract String graphqlName();
 
     @Override
     public Map<String, String> getProperties() {
@@ -178,9 +182,6 @@ abstract class PreferTrialContract extends EngineIntegrationTest {
         reset();
         HttpAnswer answer = send(write, prefer);
         List<String> after = stored();
-        if (!after.equals(UNTOUCHED)) {
-            System.out.println("SAVED " + describe(write, prefer) + " -> " + answer.status() + " " + after);
-        }
         softly.assertThat(after).as(describe(write, prefer) + " saved").isEqualTo(UNTOUCHED);
         return answer;
     }
@@ -314,5 +315,178 @@ abstract class PreferTrialContract extends EngineIntegrationTest {
             proxy.down(false);
         }
         assertThat(stored()).isEqualTo(UNTOUCHED);
+    }
+
+    // ---- a cap on an insert ----
+
+    private static String rows(int from, int count) {
+        return IntStream.range(from, from + count).mapToObj(id -> "{\"id\":" + id + ",\"qty\":" + id + "}")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+    }
+
+    @Test
+    void aCapOnAnInsertIsKept() {
+        Write many = new Write("POST", "", rows(3, 2), null);
+        Write three = new Write("POST", "", rows(3, 3), null);
+        Write merge = new Write("POST", "", "[{\"id\":1,\"qty\":7},{\"id\":3,\"qty\":3}]", "resolution=merge-duplicates");
+        Write ignore = new Write("POST", "", "[{\"id\":1,\"qty\":7},{\"id\":3,\"qty\":3}]", "resolution=ignore-duplicates");
+        Write thousand = new Write("POST", "", rows(3, 1000), null);
+        SoftAssertions softly = new SoftAssertions();
+        List<Object[]> asked = List.of(
+                new Object[] {many, lines("max-affected=1")},
+                new Object[] {many, lines("return=representation", "max-affected=1")},
+                new Object[] {many, lines("return=representation, max-affected=1")},
+                new Object[] {many, lines("max-affected=5", "Max-Affected = 1")},
+                new Object[] {three, lines("max-affected=2")},
+                new Object[] {merge, lines("max-affected=1")},
+                new Object[] {merge, lines("return=representation", "max-affected=1")},
+                new Object[] {ignore, lines("max-affected=1")},
+                new Object[] {INSERT, lines("max-affected=0")},
+                new Object[] {INSERT, lines("max-affected=abc")},
+                new Object[] {INSERT, lines("max-affected=-1")},
+                new Object[] {many, lines("max-affected=1", TRIAL)},
+                new Object[] {thousand, lines("max-affected=999")});
+        for (Object[] one : asked) {
+            Write write = (Write) one[0];
+            @SuppressWarnings("unchecked")
+            List<String> prefer = (List<String>) one[1];
+            HttpAnswer answer = keepsNothing(softly, write, prefer);
+            softly.assertThat(answer.status()).as(describe(write, prefer) + " " + answer.body()).isEqualTo(400);
+            softly.assertThat(answer.body()).as(describe(write, prefer)).contains("max-affected");
+        }
+        softly.assertAll();
+    }
+
+    @Test
+    void anInsertWithinItsCapIsSaved() {
+        reset();
+        HttpAnswer many = send(new Write("POST", "", rows(3, 2), null), lines("max-affected=2"));
+        assertThat(many.status()).as(many.body()).isEqualTo(201);
+        assertThat(stored()).containsExactly("1:1", "2:2", "3:3", "4:4");
+
+        reset();
+        HttpAnswer one = send(INSERT, lines("return=representation", "max-affected=1"));
+        assertThat(one.status()).as(one.body()).isEqualTo(201);
+        assertThat(one.body()).contains("\"qty\":3");
+        assertThat(stored()).containsExactly("1:1", "2:2", "3:3");
+
+        reset();
+        HttpAnswer merged = send(new Write("POST", "", "[{\"id\":1,\"qty\":7},{\"id\":3,\"qty\":3}]",
+                "resolution=merge-duplicates"), lines("max-affected=2"));
+        assertThat(merged.status()).as(merged.body()).isEqualTo(201);
+        assertThat(stored()).containsExactly("1:7", "2:2", "3:3");
+
+        reset();
+        HttpAnswer tried = send(new Write("POST", "", rows(3, 2), null), lines("max-affected=2", TRIAL));
+        assertThat(tried.status()).as(tried.body()).isEqualTo(201);
+        assertThat(stored()).isEqualTo(UNTOUCHED);
+    }
+
+    @Test
+    void theSameCappedInsertTwentyTimesAtOnceKeepsNothing() {
+        reset();
+        Write many = new Write("POST", "", rows(3, 2), null);
+        try (var pool = Executors.newFixedThreadPool(20)) {
+            List<CompletableFuture<Integer>> sent = IntStream.range(0, 20).mapToObj(i -> CompletableFuture.supplyAsync(
+                    () -> send(many, lines("max-affected=1")).status(), pool)).toList();
+            assertThat(sent.stream().map(CompletableFuture::join)).containsOnly(400);
+        }
+        assertThat(stored()).isEqualTo(UNTOUCHED);
+    }
+
+    // ---- GraphQL: a mutation cannot be held back, so it is refused ----
+
+    private static final String GRAPHQL = "/test-proj/graphql";
+
+    private String query() {
+        return Character.toLowerCase(graphqlName().charAt(0)) + graphqlName().substring(1);
+    }
+
+    /** Mutations of every shape, each named by what it does. */
+    private Map<String, String> mutations() {
+        String name = graphqlName();
+        Map<String, String> all = new LinkedHashMap<>();
+        all.put("create", "mutation { create" + name + "(input: { id: 3, qty: 3 }) { id } }");
+        all.put("createMany", "mutation { createMany" + name + "(inputs: [{ id: 4, qty: 4 }, { id: 5, qty: 5 }]) { id } }");
+        all.put("update", "mutation { update" + name + "(where: { id: { gte: 0 } }, input: { qty: 9 }) { id } }");
+        all.put("delete", "mutation { delete" + name + "(where: { id: { gte: 0 } }) { id } }");
+        all.put("several", "mutation { a: create" + name + "(input: { id: 3, qty: 3 }) { id } "
+                + "b: update" + name + "(where: { id: { eq: 1 } }, input: { qty: 9 }) { id } }");
+        all.put("named beside a query", "query Q { " + query() + " { id } } "
+                + "mutation M { delete" + name + "(where: { id: { gte: 0 } }) { id } }");
+        all.put("beside introspection", "mutation { __typename delete" + name + "(where: { id: { gte: 0 } }) { id } }");
+        return all;
+    }
+
+    private HttpAnswer graphql(String document, List<String> prefer) {
+        List<String> headers = new ArrayList<>();
+        prefer.forEach(line -> headers.addAll(List.of(PREFER, line)));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("query", document);
+        if (document.startsWith("query Q")) {
+            body.put("operationName", "M");
+        }
+        return http.postJson(GRAPHQL, body, headers.toArray(String[]::new));
+    }
+
+    @Test
+    void aMutationThatAsksForATrialIsRefused() {
+        List<List<String>> holding = new ArrayList<>(trials());
+        holding.addAll(unreadable());
+        holding.addAll(List.of(lines("max-affected=1"), lines("max-affected=100"), lines("return=representation", "max-affected=0"),
+                lines("max-affected=abc")));
+        SoftAssertions softly = new SoftAssertions();
+        for (Map.Entry<String, String> mutation : mutations().entrySet()) {
+            for (List<String> prefer : holding) {
+                reset();
+                HttpAnswer answer = graphql(mutation.getValue(), prefer);
+                String asked = databaseType() + " GraphQL " + mutation.getKey() + " [" + (prefer.size() > 5
+                        ? prefer.size() + " lines" : String.join(" | ", prefer).replace("\t", "\\t")) + "]";
+                List<String> after = stored();
+                softly.assertThat(after).as(asked + " saved").isEqualTo(UNTOUCHED);
+                softly.assertThat(answer.status()).as(asked + " " + answer.body()).isEqualTo(400);
+                softly.assertThat(answer.body()).as(asked).contains("Prefer", "GraphQL mutation", "nothing was run");
+            }
+        }
+        softly.assertAll();
+    }
+
+    @Test
+    void aQueryChosenBesideAMutationIsAnsweredAndNothingIsSaved() {
+        String document = "query Q { " + query() + "(orderBy: { id: ASC }) { id qty } } "
+                + "mutation M { delete" + graphqlName() + "(where: { id: { gte: 0 } }) { id } }";
+        for (List<String> prefer : List.of(lines(TRIAL), lines("return=representation", TRIAL), lines("max-affected=1"))) {
+            reset();
+            HttpAnswer answer = http.postJson(GRAPHQL, Map.of("query", document, "operationName", "Q"),
+                    prefer.stream().flatMap(line -> java.util.stream.Stream.of(PREFER, line)).toArray(String[]::new));
+            assertThat(answer.status()).as(prefer + " " + answer.body()).isEqualTo(200);
+            assertThat(answer.body()).as(prefer.toString()).contains("\"qty\":1", "\"qty\":2").doesNotContain("errors");
+            assertThat(stored()).as(prefer.toString()).isEqualTo(UNTOUCHED);
+        }
+    }
+
+    @Test
+    void aQueryWithTheHeaderIsAnswered() {
+        reset();
+        for (List<String> prefer : List.of(lines(TRIAL), lines("max-affected=1"), lines("tx=banana"),
+                lines("return=representation", TRIAL, "max-affected=0"))) {
+            HttpAnswer answer = http.postJson(GRAPHQL, Map.of("query", "{ " + query() + "(orderBy: { id: ASC }) { id qty } }"),
+                    prefer.stream().flatMap(line -> java.util.stream.Stream.of(PREFER, line)).toArray(String[]::new));
+            assertThat(answer.status()).as(prefer + " " + answer.body()).isEqualTo(200);
+            assertThat(answer.body()).as(prefer.toString()).contains("\"qty\":1", "\"qty\":2").doesNotContain("errors");
+        }
+        assertThat(stored()).isEqualTo(UNTOUCHED);
+    }
+
+    @Test
+    void aMutationThatAsksForNoTrialIsSavedAsBefore() {
+        for (List<String> prefer : List.of(lines(), lines("tx=commit"), lines("return=representation", "count=exact"),
+                lines("handling=strict", "foo=bar"), lines("note=\"" + TRIAL + "\""))) {
+            reset();
+            HttpAnswer answer = graphql(mutations().get("update"), prefer);
+            assertThat(answer.status()).as(prefer + " " + answer.body()).isEqualTo(200);
+            assertThat(answer.body()).doesNotContain("errors");
+            assertThat(stored()).as(prefer.toString()).containsExactly("1:9", "2:9");
+        }
     }
 }

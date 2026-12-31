@@ -89,4 +89,18 @@ class PreferencesTest {
     void aVeryLongHeaderIsReadToItsEnd() {
         assertThat(read("x=" + "y".repeat(1_000_000) + ", ".repeat(10_000) + "tx=rollback").rollback()).isTrue();
     }
+
+    @Test
+    void whatHoldsAWriteBackIsNamedSoAPlaceThatCannotKeepItRefusesTheWrite() {
+        assertThat(read("return=representation", "tx=rollback").holdsBack()).contains("tx=rollback");
+        assertThat(read("max-affected=1", "tx=rollback").holdsBack()).contains("tx=rollback");
+        assertThat(read("Max-Affected = 5").holdsBack()).contains("max-affected");
+        assertThat(read("max-affected=abc").holdsBack()).contains("max-affected");
+        assertThat(read("tx=banana").holdsBack()).hasValueSatisfying(what -> assertThat(what).contains("tx"));
+        assertThat(read("a=\"never closed").holdsBack()).isPresent();
+        for (String[] lines : List.of(new String[] {}, new String[] {"tx=commit"}, new String[] {"return=representation"},
+                new String[] {"count=exact", "resolution=ignore-duplicates"}, new String[] {"note=\"tx=rollback\""})) {
+            assertThat(read(lines).holdsBack()).as(String.join(" | ", lines)).isEmpty();
+        }
+    }
 }

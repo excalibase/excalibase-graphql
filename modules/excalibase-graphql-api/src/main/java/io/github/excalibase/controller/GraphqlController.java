@@ -16,6 +16,7 @@ import io.github.excalibase.compiler.SqlCompiler;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.errors.RefusedStatements;
+import io.github.excalibase.http.Preferences;
 import io.github.excalibase.rest.controller.CurrentRequest;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.config.GraphQLObservabilityInstrumentation;
@@ -78,6 +79,7 @@ public class GraphqlController {
     private static final String OPERATION_NAME_KEY = "operationName";
     private static final String ERRORS_KEY = "errors";
     private static final String DATA_KEY = "data";
+    private static final String PREFER = "Prefer";
     private static final String MESSAGE_KEY = "message";
     private static final String INTERNAL_ERROR = "internal_error";
     private static final String PROJECT_UNAVAILABLE = "project_unavailable";
@@ -148,6 +150,7 @@ public class GraphqlController {
         Map<String, Object> variables = request.containsKey(VARIABLES_KEY) && request.get(VARIABLES_KEY) instanceof Map
                 ? (Map<String, Object>) request.get(VARIABLES_KEY) : Map.of();
         Object requestedName = request.get(OPERATION_NAME_KEY);
+        String heldBack = Preferences.read(httpRequest.getHeaders().getAll(PREFER)).holdsBack().orElse(null);
 
         if (documentEngines != null) {
             String checked = checkedProject(projectId, httpRequest);
@@ -156,7 +159,7 @@ public class GraphqlController {
             }
             if (documentEngines.serves(checked)) {
                 return observability.observe(query, null, () ->
-                        documentAnswer(documentEngines, checked, principal, query, requestedName, variables));
+                        documentAnswer(documentEngines, checked, principal, query, requestedName, variables, heldBack));
             }
         }
 
@@ -174,6 +177,7 @@ public class GraphqlController {
                 Document document = RequestedOperation.of(parsed, RequestedOperation.name(requestedName));
                 observability.running(document);
                 writing = isMutation(document);
+                refuseHeldBack(document, heldBack);
                 if (state.compiler().isIntrospection(document)) {
                     state.compiler().enforceLimits(document);
                     HttpResponse<Object> introspection = handleIntrospection(state,
@@ -223,10 +227,11 @@ public class GraphqlController {
      * A database that cannot be reached is a 503 in fixed words, whether the engine could not be built or failed while running.
      */
     private HttpResponse<Object> documentAnswer(DocumentGateway engines, String projectId, Principal principal,
-                                                String query, Object requestedName, Map<String, Object> variables) {
+                                                String query, Object requestedName, Map<String, Object> variables,
+                                                String heldBack) {
         Principal caller = principal == null ? Principal.anonymous() : principal;
         try {
-            String chosen = chosenText(query, RequestedOperation.name(requestedName));
+            String chosen = chosenText(query, RequestedOperation.name(requestedName), heldBack);
             Map<String, Object> answer = engines.execute(projectId, chosen, variables, caller);
             return onlyUnavailable(answer) ? projectUnavailable() : Reply.ok(answer);
         } catch (UnknownProjectException _) {
@@ -244,16 +249,25 @@ public class GraphqlController {
         }
     }
 
-    /** The query holding the chosen operation only. One that does not parse goes as it is: the engine says why. */
-    private String chosenText(String query, String name) {
+    /**
+     * The query holding the chosen operation only. One that does not parse goes as it is, so the engine says why;
+     * with a trial or cap asked for it is refused here.
+     */
+    private String chosenText(String query, String name, String heldBack) {
         Document parsed;
         try {
             parsed = parsedQueries.parse(query);
         } catch (GraphQLException _) {
+            if (heldBack != null) {
+                // Unread, it could be a mutation: a trial or cap is never handed on unchecked.
+                throw new QueryRejectedException("Prefer: " + heldBack + " cannot be checked on a request that cannot "
+                        + "be read, so nothing was run. Correct the request, or send it without that preference.");
+            }
             return query;
         }
         Document chosen = RequestedOperation.of(parsed, name);
         observability.running(chosen);
+        refuseHeldBack(chosen, heldBack);
         // The document engine's library expands fragments while it validates: measured before it sees them.
         QueryComplexity.requireBounded(chosen);
         return RequestedOperation.text(query, parsed, chosen);
@@ -372,6 +386,19 @@ public class GraphqlController {
             body.put(ERRORS_KEY, introspectionBody.get(ERRORS_KEY));
         }
         return Reply.ok(body);
+    }
+
+    /**
+     * A mutation runs as it is sent: it cannot be tried and undone, nor held to a number of rows. One whose
+     * {@code Prefer} asks for that is refused before anything runs; a query is answered as always.
+     *
+     * @param heldBack what the request's {@code Prefer} holds back, null when nothing
+     */
+    private static void refuseHeldBack(Document document, @Nullable String heldBack) {
+        if (heldBack != null && isMutation(document)) {
+            throw new QueryRejectedException("Prefer: " + heldBack + " is not supported on a GraphQL mutation, "
+                    + "so nothing was run. Send the mutation without it.");
+        }
     }
 
     /** Whether any operation of the document writes. */

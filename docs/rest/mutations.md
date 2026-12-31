@@ -186,14 +186,17 @@ both is refused. Two are stricter, so that a write meant to be held back is not 
   `tx` or `max-affected` follows a `;` or a missing comma or is wrapped in quotes, or when a quoted value is not
   closed.
 
-`tx=rollback` also applies to function calls. `max-affected` caps `PATCH`, `PUT` and `DELETE`; a function call that
-asks for it is refused, and `POST` to a table ignores it. The cap counts every row the write changes, those the
-role cannot read back included. A document database refuses both.
+`tx=rollback` also applies to function calls. `max-affected` caps `PATCH`, `PUT`, `DELETE` and `POST`; a function
+call that asks for it is refused. The cap counts every row the write changes, those the role cannot read back
+included. A `POST` is judged on the rows it sends, before anything is written, so rows that
+`resolution=ignore-duplicates` would skip, or that an upsert would leave as they are, still count. A document database
+refuses both.
 
 A trial on MySQL cannot undo a write to a table of a non-transactional engine such as MyISAM, and no database undoes
 what a function does outside the transaction (a Postgres sequence still advances).
 
-GraphQL does not read `Prefer`: a mutation sent with `tx=rollback` or `max-affected` is saved in full.
+GraphQL cannot hold a mutation back: a mutation sent with `tx=rollback` or `max-affected`, or with either written so
+that it cannot be read, is refused with `400` and nothing runs. Send it without them. A query is answered as always.
 
 Nested transactions / multi-statement transactions are NOT supported via a
 single REST call. Use GraphQL mutations (which compose in one document) or
