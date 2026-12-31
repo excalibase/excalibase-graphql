@@ -1,80 +1,62 @@
 # Scripts Directory
 
-This directory contains scripts and configuration files for end-to-end testing of Excalibase GraphQL.
+Sample data, helper scripts and checks used by the Makefile, the Docker stacks and CI. To run the tests, use the
+Makefile (`make help`); see [Testing](../docs/testing.md).
 
-## File Overview
+## Sample data (loaded by the Docker stacks)
 
-### 📝 Database & Configuration
-- **`initdb.sql`** - PostgreSQL initialization script with sample data
-  - Creates customer, enhanced_types, and orders tables
-  - Inserts sample data for comprehensive testing
-  - Creates views and indexes for performance
-  - Used automatically by docker-compose on startup
+- **`initdb.sql`** - PostgreSQL sample data for the `hana` schema: users, posts, comments, tasks, customer, orders,
+  products, order_items, wallets, `enhanced_types`, views, tracked-function examples and the `rls_orders` table.
+  Loaded by `docker-compose.yml` on first start.
+- **`initdb-complex-domain.sql`**, **`initdb-ecommerce.sql`**, **`initdb-kanban.sql`**, **`initdb-clinic.sql`** -
+  further PostgreSQL schemas (`complex`, `shopify`, `kanban`, `clinic`) loaded by the same stack.
+- **`mysql-initdb.sql`** - MySQL sample data, loaded by `docker-compose.mysql.yml`.
+- **`sample-queries.md`** - GraphQL query examples with curl commands for manual testing.
 
-### 🧪 Testing Scripts
-- **`e2e-test.sh`** - Core E2E test suite (25+ tests)
-  - Tests schema introspection
-  - Validates basic GraphQL operations
-  - Tests enhanced PostgreSQL types
-  - Validates relationships and views
-  - Called by `make test-only` and `make e2e`
+## Benchmarks
 
-### 📖 Documentation
-- **`sample-queries.md`** - GraphQL query examples
-  - Demonstrates all supported operations
-  - Shows enhanced PostgreSQL type usage
-  - Provides curl examples for manual testing
+- **`docker-compose.benchmark.yml`**, **`benchmark-initdb.sql`** - a stack with a large dataset (`make benchmark`).
+- **`e2e-benchmark.sh`** - the queries run against that stack (`make benchmark-test-only`).
+- **`k6-benchmark.js`**, **`run-k6-benchmark.sh`** - k6 load test (`./scripts/run-k6-benchmark.sh quick` or `full`).
+- **`benchmark-sequential.sh`** - runs the benchmarks one after another and writes reports.
 
-### 🔧 Legacy Scripts (Now using Makefile)
-- **`start-e2e.sh`** - Full E2E orchestration script
-- **`start.sh`** - Simple start wrapper
+## Checks used in development and CI
 
-> **Note**: We've migrated from bash scripts to using a `Makefile` for better workflow management. The core testing logic remains in `e2e-test.sh` but is now orchestrated through make commands.
+- **`presonar.sh`**, **`presonar/`** - style and code-quality pre-check of the lines a branch changed.
+- **`sonar-local.sh`** - a local SonarQube that mirrors the SonarCloud setup.
+- **`image_digests.py`** - keeps the digests of pinned base images current (`--check`, `--write`).
+- **`unpinned_images.py`**, **`unpinned-images-baseline.txt`** - fail when an image reference is neither pinned by digest nor
+  an exact version.
+- **`quickstart-smoke.sh`** - runs the README quickstart as a new visitor would.
+- **`ci/`** - helpers CI calls: test sharding, Maven retries, release-tag guard and image pre-pulls.
+
+## Legacy
+
+- **`start.sh`**, **`start-e2e.sh`** - older wrappers around the end-to-end run. Use `make e2e` instead.
 
 ## Usage
 
-### Recommended (Make Commands)
 ```bash
-# Run complete E2E test suite
+# Build the image, start the stack, run the end-to-end suites, clean up
 make e2e
 
-# Start development environment
+# Start a development stack and keep it running
 make dev
 
-# See all available commands
+# Run the suites against a running stack
+make test-only
+
+# Stop the stack and remove its volumes
+make clean
+
+# All targets
 make help
 ```
 
-### Direct Script Usage (Not Recommended)
-```bash
-# Only if you need to bypass the Makefile
-./scripts/e2e-test.sh  # Requires services to be running
-```
+## How the pieces fit
 
-## Integration with Docker
-
-The scripts work seamlessly with the docker-compose setup:
-
-1. **`docker-compose.yml`** defines services (app + postgres + nats + excalibase-watcher + graphiql)
-2. **`initdb.sql`** initializes the database with sample data
-3. **`e2e-test.sh`** validates the complete API
-4. **`Makefile`** orchestrates the entire workflow (including observability stack)
-
-## Development Workflow
-
-```bash
-# Start development environment
-make dev
-
-# Run sample queries to test manually
-make query-customers
-make query-enhanced-types
-
-# Run full test suite
-make test-only
-
-# Cleanup when done
-make clean
-```
-
-This approach gives you full control over the E2E testing process while maintaining consistency and reliability. 
+1. `docker-compose.yml` defines the services: engine, PostgreSQL, NATS, the watcher, a mock control plane, the auth
+   service and GraphiQL.
+2. The `initdb*.sql` files initialize PostgreSQL with sample data.
+3. The Jest suites in `e2e/` call the engine over HTTP and WebSocket.
+4. The `Makefile` runs these steps in order and adds the observability stack (`make up`).

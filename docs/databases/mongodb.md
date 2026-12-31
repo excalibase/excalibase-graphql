@@ -286,7 +286,7 @@ semantics, the cases never delivered and the setup are in [Subscriptions](../fea
   from that role's schema and from its `where`, `orderBy` and types. A role with no collection at all sees one placeholder
   field, `_noReadableCollections`.
 - Realtime needs DocumentDB, the watcher's `documentdb` mode and the platform's setup ([realtime](#realtime)).
-- `/health` pings MongoDB: a wrong or unreachable URI reports the engine down. The start logs a warning instead of
+- `/actuator/health` pings MongoDB: a wrong or unreachable URI reports the engine down. The start logs a warning instead of
   refusing, so an engine can start before its database does.
 - The native-image build has not been tried with the MongoDB driver; use the JVM image.
 - Reloading the permission document builds a new engine; the old one closes after a grace period, so a request in flight finishes.

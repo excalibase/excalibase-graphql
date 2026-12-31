@@ -1,6 +1,6 @@
 # excalibase-graphql
 
-Automatic GraphQL API generation from PostgreSQL and MySQL databases.
+Automatic GraphQL and REST API generation from PostgreSQL and MySQL databases.
 
 ## TL;DR
 
@@ -20,8 +20,7 @@ For JWT verification with a JWKS endpoint (ES256 tokens, audience `excalibase:<p
 ```bash
 helm install my-release ./helm/excalibase-graphql \
   --set app.security.jwtEnabled=true \
-  --set app.security.auth.jwksUrl=https://auth.example.com/.well-known/jwks.json \
-  --set app.allowedSchema=public
+  --set app.security.auth.jwksUrl=https://auth.example.com/.well-known/jwks.json
 ```
 
 For full multi-tenant mode with per-tenant database routing:
@@ -31,9 +30,10 @@ helm install my-release ./helm/excalibase-graphql \
   --set app.security.jwtEnabled=true \
   --set app.security.auth.jwksUrl=https://auth.example.com/.well-known/jwks.json \
   --set app.security.multiTenant.provisioningUrl=https://vault.internal/api \
-  --set app.security.multiTenant.provisioningPat=my-vault-pat \
-  --set app.allowedSchema=public
+  --set app.security.multiTenant.provisioningPat=my-vault-pat
 ```
+
+Which schemas and tables a role is served is set by the permissions of the role; `app.allowedSchema` does not limit it at the moment. A `service` role, and an engine with authentication off, are served every schema the database login can read.
 
 In multi-tenant mode, `database.url` is optional and never serves a project: every `/{projectId}/` request is routed to that project's own database, and a project the provisioning vault does not know is a 404.
 
@@ -114,7 +114,7 @@ Bare metal has no cloud load balancer, so external traffic needs:
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `app.allowedSchema` | Comma-separated database schemas to expose via GraphQL | `public` |
+| `app.allowedSchema` | Written to `APP_SCHEMAS`. At the moment it does not limit what is served; the [permissions of the role](../../docs/features/permissions.md) do; a `service` role, or an engine with authentication off, gets every schema the database login can read | `public` |
 | `app.port` | Server port (must match `service.port`) | `10000` |
 | `app.cache.schemaTtlMinutes` | TTL for schema introspection cache and public key cache (minutes) | `30` |
 
@@ -125,8 +125,6 @@ Bare metal has no cloud load balancer, so external traffic needs:
 | `app.projectId` | Single-database mode: the one project served; required unless `multiTenant.provisioningUrl` is set. Other path projects → 404 | `""` |
 | `app.security.jwtEnabled` | JWT verification, on by default; needs `auth.jwksUrl` or `auth.hmacSecret` or the pod refuses to start. Invalid tokens → 401, missing tokens are anonymous | `true` |
 | `app.security.insecureDevMode` | Local development only: required to run with `jwtEnabled=false`; logged at ERROR | `false` |
-| `app.security.auth.publicKey` | Inline EC public key PEM (Mode 1a — local dev) | `""` |
-| `app.security.auth.publicKeyFile` | Path to PEM file (Mode 1b — K8s Secret volume mount) | `""` |
 | `app.security.auth.jwksUrl` | JWKS endpoint URL of excalibase-auth (ES256) (Mode 2/3) | `""` |
 | `app.security.auth.jwksTtlSeconds` | How long a signing key the auth service stopped publishing is still trusted, in seconds | `30` |
 | `app.security.multiTenant.provisioningUrl` | Provisioning API URL for per-tenant DB credentials (Mode 3 only) | `""` |
@@ -156,21 +154,23 @@ Pool size formula: `(target_db_CPU x 2 + 1) / replicas`. With multi-tenant routi
 | `hikari.idleTimeout` | Idle connection timeout (ms) | `300000` |
 | `hikari.maxLifetime` | Max connection lifetime (ms) | `900000` |
 
-### Tomcat
+### Request threads
+
+The parameter names come from the earlier build.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `tomcat.threadsMax` | Max Tomcat threads (carrier threads with Virtual Threads) | `200` |
+| `tomcat.threadsMax` | Max request threads (carrier threads with Virtual Threads) | `200` |
 | `tomcat.threadsMinSpare` | Min spare threads | `10` |
 | `tomcat.connectionTimeout` | Connection timeout (ms) | `20000` |
 
 ### Connection bound
 
-Tomcat's connection limit and accept queue are derived from the CPUs the container has, so one setting fits any pod size.
+The connection limit and accept queue are derived from the CPUs the container has, so one setting fits any pod size.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `overload.enabled` | Bound open connections by CPU count; `false` keeps Tomcat's own defaults | `true` |
+| `overload.enabled` | Bound open connections by CPU count; `false` keeps the HTTP server's own defaults | `true` |
 | `overload.maxConnectionsPerCpu` | Open connections (HTTP and websocket) per CPU | `256` |
 | `overload.acceptCountPerCpu` | Accept queue length per CPU | `256` |
 | `overload.admissionWaitMs` | How long a connection over the limit waits for a slot before a 503 | `250` |
@@ -263,8 +263,3 @@ With `app.tenantDb.sslmode: verify-full` (the default) the engine connects with 
 refused. Pools are rebuilt from a freshly fetched record at least hourly (sooner when
 `app.cache.schema-ttl-minutes` is lower), so renewed certificates need no restart. `disable` connects with
 the password only and is meant for tenants without TLS.
-
-Public key for JWT verification is fetched from:
-```
-GET {provisioningUrl}/vault/pki/public-key
-```

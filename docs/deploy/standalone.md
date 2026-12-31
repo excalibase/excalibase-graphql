@@ -15,8 +15,8 @@ This page covers what is the same for every setup.
 
 ## Which engine image?
 
-There is one image per database next to the all-in-one image: `-postgres`, `-mysql` and their `-native`
-variants. See [Which engine image?](engine-images.md) to pick, and what a one-database image refuses.
+There is one image per database next to the all-in-one image: `-postgres`, `-mysql` and `-sqlite`, with `-native`
+variants of the first two. See [Which engine image?](engine-images.md) to pick, and what a one-database image refuses.
 
 ## Which rule source to pick
 
@@ -200,9 +200,9 @@ Every save through the console or the admin API adds the text it replaces to `pe
   (red), rewrites a rule or changes the token settings (amber) always asks first, comments or not, and "Do not warn
   me about comments again in this tab" never hides that; a save that only removes access does not ask. Restore shows the same list. The text you replace stays in the history. To keep comments in the live file, edit it yourself
   and let the engine pick it up.
-- **The data browser, the API explorer and the row-rule builder are not built yet.** Their menu entries say so. The
-  console has the tables and their relationships, the permissions grid and YAML view, the history of
-  a file source, replicas and export. Rules with a row filter show as "Some rows" and are edited as YAML.
+- **What the console has.** A data browser, the schema with its relationships, the permissions grid and YAML view,
+  the row-rule builder, the history of a file source, an API explorer, replicas and settings. Rules with a row
+  filter show as "Some rows" in the grid and are edited as YAML or in the row-rule builder.
 - **Row rules (Permissions, Row rules) build a rule from tests.** Pick a table, a role and which rule (the rows a
   role reads, adds, changes or removes), then add tests such as "owner_id is the signed-in user", grouped as "all of"
   or "any of". Each column offers only the comparisons its type takes on your database. Apply puts the rule into the

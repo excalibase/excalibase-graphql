@@ -145,7 +145,7 @@ MySQL aggregate fields return flat scalars:
 
 ```graphql
 {
-  excalibaseOrdersAggregate {
+  hanaOrdersAggregate {
     count
     sum
     avg
@@ -165,8 +165,8 @@ For every table, the following mutations are generated:
 |----------|-------------|
 | `create{Schema}{Table}` | Insert one row |
 | `createMany{Schema}{Table}` | Bulk insert |
-| `update{Schema}{Table}` | Update one row |
-| `delete{Schema}{Table}` | Delete one row, returns the deleted row |
+| `update{Schema}{Table}` | Update the rows a `where` matches, returns them |
+| `delete{Schema}{Table}` | Delete the rows a `where` matches, returns the deleted rows |
 | `{schema}{FunctionName}` | Call a tracked `VOLATILE` function (see [Functions](../features/functions.md)) |
 
 ### Create
@@ -200,20 +200,12 @@ mutation {
 
 ### Update
 
-**PostgreSQL** — PK is part of the input object:
-```graphql
-mutation {
-  updateHanaCustomer(input: { customer_id: 1, email: "new@example.com" }) {
-    customer_id
-    email
-  }
-}
-```
+Update takes a `where` filter and an `input` with the new values, and returns the rows it changed (a list).
+It is the same on PostgreSQL, MySQL and SQLite:
 
-**MySQL** — PK is a separate `id` argument:
 ```graphql
 mutation {
-  updateExcalibaseCustomer(id: 1, input: { email: "new@example.com" }) {
+  updateHanaCustomer(where: { customer_id: { eq: 1 } }, input: { email: "new@example.com" }) {
     customer_id
     email
   }
@@ -301,8 +293,6 @@ Every query accepts a `where` argument with per-column filter inputs.
 | `hasKeys` | JSON object contains all these keys |
 | `contains` | JSON is a superset of this value |
 | `containedBy` | JSON is a subset of this value |
-| `path` | JSON path exists |
-| `pathText` | JSON path value equals text |
 
 ```graphql
 {
@@ -324,13 +314,14 @@ Every query accepts a `where` argument with per-column filter inputs.
 | Operator | Description |
 |----------|-------------|
 | `contains` | Array contains this element |
-| `hasAny` | Array overlaps with these values |
-| `hasAll` | Array contains all these values |
+| `overlaps` | Array overlaps with these values |
+| `arrayHasAny` | Array contains any of these values |
+| `arrayHasAll` | Array contains all these values |
 
 ```graphql
 {
   hanaEnhancedTypes(where: {
-    text_array: { hasAny: ["postgresql", "graphql"] }
+    text_array: { arrayHasAny: ["postgresql", "graphql"] }
   }) {
     id
     name
@@ -343,10 +334,10 @@ Every query accepts a `where` argument with per-column filter inputs.
 
 ```graphql
 {
-  hanaCustomer(or: [
+  hanaCustomer(where: { or: [
     { first_name: { eq: "MARY" } }
     { first_name: { eq: "JOHN" } }
-  ]) {
+  ] }) {
     customer_id
     first_name
     last_name
@@ -453,16 +444,16 @@ Views and materialized views appear as read-only query fields (no mutations gene
 { hanaEnhancedTypesSummary { id name json_name array_size } }
 
 # MySQL views
-{ excalibaseActiveCustomers { customer_id first_name last_name email } }
-{ excalibaseOrdersSummary { customer_id first_name order_count total_spent } }
-{ excalibaseHighValueOrders { order_id total status first_name last_name } }
+{ hanaActiveCustomers { customer_id first_name last_name email } }
+{ hanaOrdersSummary { customer_id first_name order_count total_spent } }
+{ hanaHighValueOrders { order_id total status first_name last_name } }
 ```
 
 ---
 
 ## Composite Primary Keys (PostgreSQL)
 
-Tables with composite PKs work with all CRUD operations. All PK columns are required for update/delete:
+Tables with composite PKs work with all CRUD operations. Name every PK column in the `where` to reach one row:
 
 ```graphql
 # Create
@@ -472,14 +463,14 @@ mutation {
   }
 }
 
-# Update — all PK columns required
+# Update — all PK columns in the where
 mutation {
-  updateHanaOrderItems(input: { order_id: 1, product_id: 2, quantity: 5 }) {
+  updateHanaOrderItems(where: { order_id: { eq: 1 }, product_id: { eq: 2 } }, input: { quantity: 5 }) {
     order_id product_id quantity
   }
 }
 
-# Delete — all PK columns required
+# Delete — all PK columns in the where
 mutation {
   deleteHanaOrderItems(where: { order_id: { eq: 1 }, product_id: { eq: 2 } }) {
     order_id product_id
@@ -494,7 +485,7 @@ mutation {
 Send a JWT in the `Authorization` header. Excalibase verifies the token and evaluates the caller's role permissions inside the engine; no PostgreSQL session variable is set for you.
 
 ```http
-POST /graphql HTTP/1.1
+POST /{projectId}/graphql HTTP/1.1
 Authorization: Bearer eyJhbGciOiJFUzI1NiJ9...
 Content-Type: application/json
 ```
@@ -580,8 +571,10 @@ an exact decimal does not fit a JavaScript number. Inputs take a string or a num
 
 | DB Type | GraphQL Type |
 |---------|-------------|
-| `INT`, `BIGINT`, `SMALLINT`, `TINYINT` | `Int` |
-| `FLOAT`, `DOUBLE`, `DECIMAL` | `Float` |
+| `INT`, `SMALLINT`, `TINYINT` | `Int` |
+| `BIGINT` | `BigInteger`, sent as a string |
+| `DECIMAL` | `BigDecimal`, sent as a string |
+| `FLOAT`, `DOUBLE` | `Float` |
 | `VARCHAR`, `TEXT`, `CHAR` | `String` |
 | `TINYINT(1)` | `Boolean` |
 | `DATE`, `DATETIME`, `TIMESTAMP` | `String` |

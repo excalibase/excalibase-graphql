@@ -1,13 +1,13 @@
 # Sample GraphQL Queries for E2E Testing
 
-This file contains sample GraphQL queries that demonstrate the capabilities of Excalibase GraphQL with enhanced PostgreSQL types. These queries work with the data created by `initdb.sql`.
+This file contains sample GraphQL queries that demonstrate the capabilities of Excalibase GraphQL with enhanced PostgreSQL types. These queries work with the data created by `initdb.sql`. Every field is prefixed with its schema (`hana`), and a relationship is named like the table it leads to (`hanaCustomer` on an order, `hanaOrders` on a customer).
 
 ## Basic Queries
 
 ### Get All Customers
 ```graphql
 {
-  customer {
+  hanaCustomer {
     customer_id
     first_name
     last_name
@@ -20,7 +20,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Customer with Filtering
 ```graphql
 {
-  customer(where: { first_name: { eq: "MARY" } }) {
+  hanaCustomer(where: { first_name: { eq: "MARY" } }) {
     customer_id
     first_name
     last_name
@@ -32,10 +32,10 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### OR Operations
 ```graphql
 {
-  customer(or: [
+  hanaCustomer(where: { or: [
     { first_name: { eq: "MARY" } }, 
     { first_name: { eq: "JOHN" } }
-  ]) {
+  ] }) {
     customer_id
     first_name
     last_name
@@ -48,7 +48,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### JSON/JSONB Queries
 ```graphql
 {
-  enhanced_types {
+  hanaEnhancedTypes {
     id
     name
     json_col
@@ -60,7 +60,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Array Types
 ```graphql
 {
-  enhanced_types {
+  hanaEnhancedTypes {
     id
     name
     int_array
@@ -72,7 +72,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Network Types
 ```graphql
 {
-  enhanced_types {
+  hanaEnhancedTypes {
     id
     name
     inet_col
@@ -85,7 +85,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### DateTime Types
 ```graphql
 {
-  enhanced_types {
+  hanaEnhancedTypes {
     id
     name
     timestamptz_col
@@ -98,7 +98,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### All Enhanced Types
 ```graphql
 {
-  enhanced_types {
+  hanaEnhancedTypes {
     id
     name
     json_col
@@ -124,12 +124,12 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Orders with Customer Information
 ```graphql
 {
-  orders {
+  hanaOrders {
     order_id
     order_date
     total_amount
     status
-    customer {
+    hanaCustomer {
       customer_id
       first_name
       last_name
@@ -142,11 +142,11 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Customer with Their Orders
 ```graphql
 {
-  customer(where: { customer_id: { eq: 1 } }) {
+  hanaCustomer(where: { customer_id: { eq: 1 } }) {
     customer_id
     first_name
     last_name
-    orders {
+    hanaOrders {
       order_id
       order_date
       total_amount
@@ -158,28 +158,30 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 
 ## Deep Relationship Queries (5-6 Levels)
 
+These use the large dataset of `benchmark-initdb.sql` (`make benchmark-dev`), not the sample stack.
+
 ### 6-Level Deep Query: Audit Trail to Time Entries
 ```graphql
 {
-  audit_logs(where: { action: { eq: "UPDATE" } }, limit: 20) {
+  hanaAuditLogs(where: { action: { eq: "UPDATE" } }, limit: 20) {
     id
     action
     table_name
     changed_by
-    employees {
+    hanaEmployees {
       first_name
       last_name
       department_id
-      departments {
+      hanaDepartments {
         name
         company_id
-        companies {
+        hanaCompanies {
           name
           industry
-          projects {
+          hanaProjects {
             name
             status
-            time_entries {
+            hanaTimeEntries {
               hours_worked
               entry_date
             }
@@ -194,24 +196,24 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### 6-Level Deep Query: Time Entries to Project Assignments
 ```graphql
 {
-  time_entries(where: { hours_worked: { gte: 8 } }, limit: 25) {
+  hanaTimeEntries(where: { hours_worked: { gte: 8 } }, limit: 25) {
     id
     hours_worked
     entry_date
-    projects {
+    hanaProjects {
       name
       budget
       company_id
-      companies {
+      hanaCompanies {
         name
         revenue
-        departments {
+        hanaDepartments {
           name
           budget
-          employees {
+          hanaEmployees {
             first_name
             salary
-            project_assignments {
+            hanaProjectAssignments {
               role
               allocation_percentage
               hourly_rate
@@ -227,20 +229,20 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### 5-Level Deep Query: Financial Chain
 ```graphql
 {
-  invoices(where: { status: { eq: "PENDING" } }, limit: 30) {
+  hanaInvoices(where: { status: { eq: "PENDING" } }, limit: 30) {
     id
     invoice_number
     total_amount
-    projects {
+    hanaProjects {
       name
       project_manager_id
-      employees {
+      hanaEmployees {
         first_name
         last_name
-        departments {
+        hanaDepartments {
           name
           budget
-          companies {
+          hanaCompanies {
             name
             industry
             revenue
@@ -255,20 +257,20 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Extreme Deep Traversal (5 Levels)
 ```graphql
 {
-  companies(where: { revenue: { gte: 1000000 } }, limit: 10) {
+  hanaCompanies(where: { revenue: { gte: 1000000 } }, limit: 10) {
     name
     industry
     revenue
-    departments {
+    hanaDepartments {
       name
       budget
-      employees {
+      hanaEmployees {
         first_name
         salary
-        projects {
+        hanaProjects {
           name
           budget
-          time_entries {
+          hanaTimeEntries {
             hours_worked
             entry_date
           }
@@ -284,7 +286,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Active Customers View
 ```graphql
 {
-  active_customers {
+  hanaActiveCustomers {
     customer_id
     first_name
     last_name
@@ -297,7 +299,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Enhanced Types Summary View
 ```graphql
 {
-  enhanced_types_summary {
+  hanaEnhancedTypesSummary {
     id
     name
     json_name
@@ -312,7 +314,7 @@ This file contains sample GraphQL queries that demonstrate the capabilities of E
 ### Create Customer
 ```graphql
 mutation {
-  create_customer(input: {
+  createHanaCustomer(input: {
     first_name: "NEW"
     last_name: "CUSTOMER"
     email: "new@example.com"
@@ -330,7 +332,7 @@ mutation {
 ### Update Customer
 ```graphql
 mutation {
-  update_customer(
+  updateHanaCustomer(
     where: { customer_id: { eq: 1 } }
     input: { email: "updated@example.com" }
   ) {
@@ -347,7 +349,7 @@ mutation {
 ### Date Range Filter
 ```graphql
 {
-  customer(where: {
+  hanaCustomer(where: {
     create_date: {
       gte: "2006-01-01"
       lt: "2008-01-01"
@@ -363,7 +365,7 @@ mutation {
 ### String Contains Filter
 ```graphql
 {
-  customer(where: {
+  hanaCustomer(where: {
     email: { contains: "@example.com" }
   }) {
     customer_id
@@ -376,7 +378,7 @@ mutation {
 ### IN Array Filter
 ```graphql
 {
-  customer(where: {
+  hanaCustomer(where: {
     customer_id: { in: [1, 2, 3] }
   }) {
     customer_id
@@ -391,7 +393,7 @@ mutation {
 ### Limit and Offset
 ```graphql
 {
-  customer(limit: 5, offset: 2) {
+  hanaCustomer(limit: 5, offset: 2) {
     customer_id
     first_name
     last_name
@@ -402,7 +404,7 @@ mutation {
 ### Ordering
 ```graphql
 {
-  customer(
+  hanaCustomer(
     orderBy: { customer_id: ASC }
     limit: 5
   ) {
@@ -416,7 +418,7 @@ mutation {
 ### Connection-based Pagination
 ```graphql
 {
-  customerConnection(first: 3) {
+  hanaCustomerConnection(first: 3) {
     edges {
       node {
         customer_id
@@ -476,20 +478,15 @@ You can test these queries using the Makefile after running the E2E setup:
 # Start the E2E environment (keeps it running)
 make dev
 
-# Test built-in queries
-make query-customers
-make query-enhanced-types
-make query-schema
-
-# Or test with curl directly
-curl -X POST http://localhost:10001/{projectId}/graphql \
+# Test with curl (the sample project is e2e-test; see the README for the permissions it serves)
+curl -X POST http://localhost:10000/e2e-test/graphql \
   -H "Content-Type: application/json" \
-  -d '{"query": "{ customer { customer_id first_name last_name } }"}'
+  -d '{"query": "{ hanaCustomer { customer_id first_name last_name } }"}'
 
 # Test enhanced types
-curl -X POST http://localhost:10001/{projectId}/graphql \
+curl -X POST http://localhost:10000/e2e-test/graphql \
   -H "Content-Type: application/json" \
-  -d '{"query": "{ enhanced_types { id name json_col int_array } }"}'
+  -d '{"query": "{ hanaEnhancedTypes { id name json_col int_array } }"}'
 
 # Cleanup when done
 make clean

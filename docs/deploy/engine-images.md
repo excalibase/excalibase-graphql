@@ -5,11 +5,11 @@ database's plugin and driver, so it is smaller and has less code to patch. Pick 
 
 | Image tag | Serves | Pick it when |
 |---|---|---|
-| `excalibase/excalibase-graphql:<tag>` | PostgreSQL, MySQL and SQLite | You run more than one, you switch databases often, or you use the `db` rule source on a MySQL project. The default. |
+| `excalibase/excalibase-graphql:<tag>` | PostgreSQL, MySQL, SQLite, and MongoDB or DocumentDB ([MongoDB](../databases/mongodb.md)) | You run more than one, you switch databases often, or you use the `db` rule source on a MySQL project. The default. |
 | `excalibase/excalibase-graphql:<tag>-postgres` | PostgreSQL | You run PostgreSQL only. |
 | `excalibase/excalibase-graphql:<tag>-mysql` | MySQL | You run MySQL only. |
 | `excalibase/excalibase-graphql:<tag>-sqlite` | SQLite | You run a SQLite file only. Mount its folder at `/data`, writable by user id 1000. |
-| `excalibase/excalibase-graphql:<tag>-native` | PostgreSQL, MySQL and SQLite | The all-in-one image, as a native binary: faster start, less memory. |
+| `excalibase/excalibase-graphql:<tag>-native` | PostgreSQL, MySQL and SQLite | The all-in-one image, as a native binary: faster start, less memory. Use the JVM image for SQLite, MongoDB or DocumentDB. |
 | `excalibase/excalibase-graphql:<tag>-postgres-native` | PostgreSQL | The PostgreSQL image, as a native binary. |
 | `excalibase/excalibase-graphql:<tag>-mysql-native` | MySQL | The MySQL image, as a native binary. |
 

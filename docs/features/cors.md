@@ -79,8 +79,8 @@ subdomain wildcard — exactly what the browser sends in `Origin`. The single
 entry `"*"` allows every origin and has to be confirmed with
 `"allowWildcard": true`. Provisioning exposes the list on
 `GET /api/projects/{id}/info` as `corsAllowedOrigins`; that is what the
-engine reads. See the provisioning docs (`docs/project-cors.md`) for the
-full grammar.
+engine reads. The grammar is the one described above: absolute origins, or
+the single confirmed `"*"`.
 
 ## How a request's origin is decided
 
@@ -104,11 +104,10 @@ request  /{projectId}/graphql | /{projectId}/api/v1/... | WS upgrade on either
                                              actual request: served, no CORS headers
 ```
 
-The check runs on the Spring Security chain, ahead of authentication, so a
-preflight never needs a token (`BrowserEnforcedCorsProcessor`). The WebSocket
-handshake (`/{projectId}/graphql`, `/{projectId}/api/v1/realtime`) is
-origin-checked by `WebSocketOriginInterceptor` against the same per-project
-list — browsers do not apply CORS to WebSockets, so this server-side check is
+The check runs in a filter ahead of authentication, so a preflight never
+needs a token (`CorsFilter`). The WebSocket handshake
+(`/{projectId}/graphql`, `/{projectId}/api/v1/realtime`) is origin-checked
+by `WsHandshakeFilter` against the same per-project list — browsers do not apply CORS to WebSockets, so this server-side check is
 what stops a foreign web page from opening a subscription.
 
 ### Fail-closed rules
@@ -132,9 +131,9 @@ the `Authorization` header, not a cookie. That is also what makes honouring
 
 | Property | Env | Default | Meaning |
 |---|---|---|---|
-| `app.cors.allowed-origins` | `APP_CORS_ALLOWED_ORIGINS` | `*` | Platform default for routes without a project |
+| `app.cors.allowed-origins` | `APP_CORS_ALLOWED_ORIGINS` | empty: `CORS_ORIGINS`, else `*` | Platform default for routes without a project |
 | `app.cors.provisioning-url` | `APP_CORS_PROVISIONING_URL` | `app.security.rls.policy-url` | Provisioning API base (`.../api`); empty = platform default everywhere |
-| `app.cors.provisioning-pat` | `APP_CORS_PROVISIONING_PAT` | RLS policy PAT, then multi-tenant PAT | Service token used for `/info` |
+| (token) | `APP_SECURITY_RLS_POLICY_PAT`, then `PROVISIONING_PAT` | none | Service token used for `/info`; there is no separate CORS token (a `…_PAT_FILE` variant of each is read too) |
 | `app.cors.ttl-ms` | — | `30000` | Per-project cache TTL |
 
 Changes made in provisioning reach the engine within one TTL; there is no

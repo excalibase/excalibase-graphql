@@ -6,9 +6,9 @@ Excalibase GraphQL supports MySQL 8.0 and 8.4 as a first-class database backend.
 
 ```bash
 # Start the MySQL stack
-docker-compose -f docker-compose.mysql.yml up -d
+docker compose -f docker-compose.mysql.yml up -d
 
-# GraphQL endpoint (project-scoped)
+# GraphQL endpoint (project-scoped; the sample project is e2e-test)
 http://localhost:10001/{projectId}/graphql
 ```
 
@@ -17,18 +17,23 @@ http://localhost:10001/{projectId}/graphql
 ```yaml
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/excalibase
-    username: excalibase
+    url: jdbc:mysql://localhost:3306/hana
+    username: app_user
     password: password123
     driver-class-name: com.mysql.cj.jdbc.Driver
 
 app:
-  schemas: excalibase
   database-type: mysql
+  project-id: e2e-test
 
-server:
-  port: 10001
+micronaut:
+  server:
+    port: 10001
 ```
+
+As environment variables: `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`,
+`SPRING_DATASOURCE_DRIVER_CLASS_NAME`, `APP_DATABASE_TYPE=mysql`, `APP_PROJECT_ID` and `SERVER_PORT`. The schema of a
+MySQL project is its database name, here `hana`, so the table `customer` is `hanaCustomer`.
 
 ## Supported Features
 
@@ -39,7 +44,7 @@ Full create, read, update, and delete on every table:
 ```graphql
 # Query with filtering and pagination
 {
-  excalibaseCustomer(
+  hanaCustomer(
     where: { active: { eq: 1 } }
     orderBy: { last_name: "ASC" }
     limit: 10
@@ -54,7 +59,7 @@ Full create, read, update, and delete on every table:
 
 # Create
 mutation {
-  createExcalibaseCustomer(input: {
+  createHanaCustomer(input: {
     first_name: "Alice"
     last_name: "Smith"
     email: "alice@example.com"
@@ -67,7 +72,7 @@ mutation {
 
 # Update
 mutation {
-  updateExcalibaseCustomer(id: 1, input: { email: "newemail@example.com" }) {
+  updateHanaCustomer(where: { customer_id: { eq: 1 } }, input: { email: "newemail@example.com" }) {
     customer_id
     email
   }
@@ -75,14 +80,14 @@ mutation {
 
 # Delete
 mutation {
-  deleteExcalibaseCustomer(id: 1) {
+  deleteHanaCustomer(where: { customer_id: { eq: 1 } }) {
     customer_id
   }
 }
 
 # Bulk create
 mutation {
-  createManyExcalibaseCustomer(inputs: [
+  createManyHanaCustomer(inputs: [
     { first_name: "Bob", last_name: "Jones", email: "bob@example.com" }
     { first_name: "Carol", last_name: "White", email: "carol@example.com" }
   ]) {
@@ -107,7 +112,7 @@ CREATE TABLE task (
 
 ```graphql
 {
-  excalibaseTask(where: { status: { eq: "in_progress" }, priority: { eq: "high" } }) {
+  hanaTask(where: { status: { eq: "in_progress" }, priority: { eq: "high" } }) {
     task_id
     title
     status
@@ -133,7 +138,7 @@ CREATE TABLE product_detail (
 
 ```graphql
 {
-  excalibaseProductDetail {
+  hanaProductDetail {
     detail_id
     attributes
     metadata
@@ -157,7 +162,7 @@ Read-only GraphQL types are generated for MySQL views:
 
 ```graphql
 {
-  excalibaseActiveCustomers {
+  hanaActiveCustomers {
     customer_id
     first_name
     last_name
@@ -166,7 +171,7 @@ Read-only GraphQL types are generated for MySQL views:
 }
 
 {
-  excalibaseOrdersSummary {
+  hanaOrdersSummary {
     customer_id
     first_name
     last_name
@@ -182,11 +187,11 @@ Forward and reverse FK fields are automatically added to the schema:
 
 ```graphql
 {
-  excalibaseOrders {
+  hanaOrders {
     order_id
     total
     status
-    excalibaseCustomer {          # forward FK: orders.customer_id -> customer
+    hanaCustomer {          # forward FK: orders.customer_id -> customer
       first_name
       last_name
     }
@@ -194,10 +199,10 @@ Forward and reverse FK fields are automatically added to the schema:
 }
 
 {
-  excalibaseCustomer {
+  hanaCustomer {
     customer_id
     first_name
-    excalibaseOrders {            # reverse FK: all orders for this customer
+    hanaOrders {            # reverse FK: all orders for this customer
       order_id
       total
       status
@@ -210,7 +215,7 @@ Forward and reverse FK fields are automatically added to the schema:
 
 ```graphql
 {
-  excalibaseOrdersAggregate {
+  hanaOrdersAggregate {
     count
     sum { total }
     avg { total }
@@ -224,7 +229,7 @@ Forward and reverse FK fields are automatically added to the schema:
 
 ```graphql
 {
-  excalibaseCustomerConnection(first: 10, after: "cursor123") {
+  hanaCustomerConnection(first: 10, after: "cursor123") {
     edges {
       node {
         customer_id
@@ -285,7 +290,7 @@ refused with an error if sent anyway.
 | Feature | PostgreSQL | MySQL |
 |---------|-----------|-------|
 | `orderBy` value | Enum (`ASC` / `DESC`) | String (`"ASC"` / `"DESC"`) |
-| Update mutation | `update{Table}(input: { pk, fields... })` | `update{Table}(id: X, input: { fields... })` |
+| Update mutation | `update{Table}(where: ..., input: { fields... })` | the same |
 | Upsert (`onConflict`) | `ON CONFLICT` | One-row insert-or-update; see [upsert](../databases/mysql.md#upsert) |
 | Nested inserts, `distinctOn`, vector search | Supported | Not available (refused) |
 | Subscriptions / CDC | Supported | Beta: one configured database; [not yet for multi-tenant projects](subscriptions.md#mysql) |

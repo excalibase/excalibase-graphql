@@ -38,15 +38,18 @@ export APP_NATS_ENABLED=true   # Enable
 export APP_NATS_ENABLED=false  # Disable
 ```
 
-### Profile-Specific Configuration
+### Environment-Specific Configuration
+
+The engine runs on Micronaut, so a file named for an environment is read when that environment is active
+(`MICRONAUT_ENVIRONMENTS=prod`):
 
 ```yaml
-# application-dev.yaml
+# application-dev.yml
 app:
   nats:
     enabled: false  # No watcher in local development
 
-# application-prod.yaml
+# application-prod.yml
 app:
   nats:
     enabled: true   # Subscriptions fed by excalibase-watcher
@@ -71,21 +74,11 @@ Feature flags may support runtime toggling in future versions through:
 
 When adding new feature flags:
 
-1. **Add to AppConfig:** Define the property in `AppConfig.SecurityConfig` or create new config classes
-2. **Implement Logic:** Add feature flag checks in relevant services
-3. **Update Configuration:** Add to `application.yaml` with sensible defaults
-4. **Document:** Create documentation explaining the feature flag behavior
-5. **Test:** Add tests for both enabled and disabled states
-
-Example pattern:
-```java
-// In service class
-if (appConfig.getSecurity().isNewFeature()) {
-    // New behavior
-} else {
-    // Legacy behavior  
-}
-```
+1. **Add the property** to `modules/excalibase-graphql-api/src/main/resources/application.yml` with a safe default, and
+   an environment variable if it should be set at deploy time (`${APP_NEW_FEATURE:false}`).
+2. **Read it** where it is used, with `@Value("${app.new-feature:false}")`.
+3. **Document** the flag and its default.
+4. **Test** both the enabled and the disabled state.
 
 ## Current Limitations
 

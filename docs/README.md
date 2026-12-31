@@ -15,6 +15,8 @@ Visit the documentation at: **https://excalibase.github.io/excalibase-graphql/**
 
 ### Setup
 
+Run these from the repository root: `mkdocs.yml` and `requirements.txt` are there, not in `docs/`.
+
 1. **Install dependencies:**
    ```bash
    pip install -r requirements.txt
@@ -38,23 +40,26 @@ To build the static site:
 mkdocs build
 ```
 
-The generated site will be in the `site/` directory.
+The generated site will be in the `site/` directory of the repository root.
 
 ## 📁 Structure
 
 ```
 docs/
 ├── index.md                 # Homepage
-├── quickstart/              # Getting started guides
-├── api/                     # API reference
+├── quick-start.md, quickstart/   # Getting started guides
+├── choose-your-protocol.md  # GraphQL or REST
+├── graphql/, rest/          # Protocol guides
 ├── features/                # Feature documentation
-├── examples/                # Usage examples
-├── testing/                 # Testing documentation
-├── deployment/              # Deployment guides
-├── stylesheets/            # Custom CSS
-├── javascripts/            # Custom JavaScript
-└── overrides/              # Theme overrides
+├── databases/               # PostgreSQL, MySQL, MongoDB and DocumentDB
+├── deploy/                  # Run the engine on your own
+├── database-compatibility.md, sdk.md, testing.md, CONTRIBUTING.md
+├── schemas/                 # JSON schema of the permission document
+├── stylesheets/             # Custom CSS
+└── javascripts/             # Custom JavaScript
 ```
+
+The navigation is the `nav:` list in `mkdocs.yml`; add a page there to show it in the menu.
 
 ## 🎨 Customization
 
@@ -64,18 +69,18 @@ Custom styles are in `stylesheets/extra.css` and include:
 
 - Enhanced code blocks with syntax highlighting
 - Feature cards and grids
-- Performance metrics styling
-- Test coverage badges
-- API endpoint styling
+- Admonition and table styling
+- Feature cards, quick start steps and status markers
+- Badge styles and API endpoint styling
 
 ### JavaScript
 
 Custom JavaScript is in `javascripts/extra.js` and includes:
 
-- Copy-to-clipboard functionality
-- Smooth scrolling
-- Performance metrics animations
-- Enhanced table responsiveness
+- Smooth scrolling for anchor links
+- Table responsiveness
+- Ctrl/Cmd + K to focus the search
+- External link indicators
 
 ## 📝 Contributing
 
@@ -100,9 +105,8 @@ The main configuration is in `mkdocs.yml` at the repository root. Key features e
 
 - **Material theme** with dark/light mode toggle
 - **Navigation tabs** for better organization
-- **Search functionality** with highlighting
-- **Code copying** with syntax highlighting
-- **Git revision dates** for page freshness
+- **Search** with highlighting and suggestions
+- **Code copy buttons** and syntax highlighting
 - **Social links** to GitHub and Docker Hub
 
 ## 📚 MkDocs Material Features
@@ -111,7 +115,7 @@ This documentation uses many advanced MkDocs Material features:
 
 - **Admonitions** for notes, warnings, and tips
 - **Code blocks** with syntax highlighting
-- **Tables** with sorting and filtering
+- **Tables** with the site's table styling
 - **Tabs** for organizing content
 - **Icons and emojis** for visual appeal
 - **Dark/light theme** toggle
@@ -135,15 +139,8 @@ This documentation uses many advanced MkDocs Material features:
   </div>
   ```
 
-- Add **performance metrics** with styling:
-  ```html
-  <span class="perf-metric">< 200ms</span>
-  ```
-
-- Use **test badges** for coverage:
-  ```html
-  <span class="test-badge security">13+ tests</span>
-  ```
+- Use the **status markers** the stylesheet defines (`status-available`, `status-development`, `status-planned`) for a
+  short label.
 
 ## 🆘 Troubleshooting
 

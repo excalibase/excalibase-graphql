@@ -256,8 +256,8 @@ GET /api/v1/issues?embedding=vector.%7B%22near%22%3A%5B0%2C0%2C1%5D%2C%22distanc
 distance is a separate choice, and the limit replaces the query's default
 limit. JSON keeps everything in one self-contained operator value.
 
-**Use `encodeURIComponent` in JavaScript** — Tomcat rejects raw `{`, `}`,
-`[`, `]` in URLs with a 400 before the request reaches the controller:
+**Use `encodeURIComponent` in JavaScript** — the engine rejects raw `{`, `}`,
+`[`, `]` in URLs with a 400 before the request is handled:
 
 ```javascript
 const vector = JSON.stringify({ near: [0.0, 0.0, 1.0], distance: "L2", limit: 3 });
@@ -278,7 +278,7 @@ GET /api/v1/issues?select=id,title&embedding=vector.{...}
 
 ## Multi-schema deployments
 
-In multi-tenant mode (`APP_SCHEMAS=shopify,kanban,clinic`), each tenant has
+When a database holds several schemas (the sample stack has `shopify`, `kanban` and `clinic`), each has
 its own schema and Excalibase flattens them into one GraphQL surface with
 `{schema}{Table}` naming. Extensions are **global to the database**, so if
 `CREATE EXTENSION vector` runs on the shared database, every tenant's vector
