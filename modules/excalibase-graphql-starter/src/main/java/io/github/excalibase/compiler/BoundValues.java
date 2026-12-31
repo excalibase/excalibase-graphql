@@ -70,7 +70,8 @@ final class BoundValues {
     /** Only what a client pays for with a value of its own; a list or an object around them is no value. */
     private static long leaves(Object value) {
         return switch (value) {
-            case Map<?, ?> map -> map.values().stream().mapToLong(BoundValues::leaves).sum();
+            case Map<?, ?> map ->
+                    map.values().stream().mapToLong(BoundValues::leaves).sum();
             case Collection<?> items -> items.stream().mapToLong(BoundValues::leaves).sum();
             case null, default -> sent(value);
         };

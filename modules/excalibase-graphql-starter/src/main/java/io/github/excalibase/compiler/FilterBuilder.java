@@ -970,7 +970,7 @@ public class FilterBuilder {
                 yield object.build();
             }
             // A list without filters is built in one go.
-            case Collection<?> items when BoundValues.counting() && items.stream().noneMatch(item -> item instanceof Map) ->
+            case Collection<?> items when BoundValues.counting() && items.stream().noneMatch(Map.class::isInstance) ->
                     ArrayValue.newArrayValue().values(items.stream().<Value>map(FilterBuilder::literal).toList()).build();
             case Collection<?> items -> {
                 ArrayValue.Builder array = ArrayValue.newArrayValue();

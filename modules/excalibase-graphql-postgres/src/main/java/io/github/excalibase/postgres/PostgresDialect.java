@@ -330,13 +330,16 @@ public class PostgresDialect implements SqlDialect {
             cast = column.itemCast().isEmpty() ? "::varchar" : column.itemCast();
         } else if (!column.itemCast().isEmpty() || !sent.stream().allMatch(Number.class::isInstance)) {
             return null;
-        } else if (SINGLE.contains(column.type())) {
-            cast = "::real";
         } else {
-            cast = sent.stream().allMatch(Integer.class::isInstance) && !BIG.contains(column.type()) ? "::integer"
-                    : sent.stream().allMatch(item -> item instanceof Integer || item instanceof Long) ? "::bigint" : "::numeric";
+            cast = numberCast(column.type(), sent);
         }
         return array(items, cast);
+    }
+
+    private static String numberCast(String type, List<Object> numbers) {
+        if (SINGLE.contains(type)) return "::real";
+        if (numbers.stream().allMatch(Integer.class::isInstance) && !BIG.contains(type)) return "::integer";
+        return numbers.stream().allMatch(item -> item instanceof Integer || item instanceof Long) ? "::bigint" : "::numeric";
     }
 
     /** A whole number list on these is bound as {@code bigint[]}, the column's own type, which Postgres can hash. */
