@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.ArrayColumns;
 import io.github.excalibase.SqlDialect;
 import io.github.excalibase.compiler.NumericInput;
+import io.github.excalibase.compiler.StructuredInput;
 import io.github.excalibase.errors.ColumnValueCheck;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
@@ -36,6 +37,7 @@ final class ParamValues {
     }
 
     Object coerceParam(String table, String column, Object value) {
+        StructuredInput.require(schemaInfo, column, schemaInfo.getColumnType(table, column), value);
         return bound(table, column, typedParam(table, column, value));
     }
 
