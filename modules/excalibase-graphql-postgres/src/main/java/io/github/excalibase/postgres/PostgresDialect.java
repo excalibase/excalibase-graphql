@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static io.github.excalibase.compiler.SqlKeywords.*;
@@ -213,6 +214,10 @@ public class PostgresDialect implements SqlDialect {
         return new SqlParameterValue(Types.OTHER, String.valueOf(ArrayColumns.literal(value)));
     }
 
+    /** The exact names Postgres gives a time column (table columns, and view columns with a precision). */
+    private static final Pattern TIME_TYPE = Pattern.compile(
+            "time(tz)?|time with(out)? time zone|time\\(\\d+\\) with(out)? time zone");
+
     @Override
     public String paramCast(String columnType) {
         if (columnType == null) return "";
@@ -220,7 +225,8 @@ public class PostgresDialect implements SqlDialect {
         // Types that need explicit cast when binding via JDBC
         if (type.equals("uuid") || type.equals("inet") || type.equals("cidr") || type.equals("macaddr") || type.equals("macaddr8")
                 || type.equals("jsonb") || type.equals("json") || type.equals("xml") || type.equals("bytea") || type.equals("interval")
-                || type.startsWith("bit") || type.contains("timestamp") || type.equals("date") || type.equals("time")
+                || type.startsWith("bit") || type.contains("timestamp") || type.equals("date") || TIME_TYPE.matcher(type).matches()
+                || type.equals("money")
                 || type.contains("range") || type.equals("point") || type.equals("line") || type.equals("box") || type.equals("circle")
                 || type.equals("path") || type.equals("polygon") || type.equals("tsvector")) {
             return "::" + type;
