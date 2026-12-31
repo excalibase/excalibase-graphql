@@ -91,7 +91,6 @@ public class RestApiController {
 
     /** The logic parameters: each is one group of filters, AND- or OR-joined, possibly negated. */
     private static final List<String> LOGIC_PARAMS = List.of("or", "and", "not.or", "not.and");
-    private static final String MAX_AFFECTED = "max-affected";
     private static final Set<String> RESERVED_PARAMS = Set.of("select", "order", "limit", "offset", "or", "and",
             "not.or", "not.and", "on_conflict", "first", "after");
     private static final MediaType SINGULAR_TYPE = MediaType.of("application/vnd.pgrst.object+json");
@@ -268,6 +267,8 @@ public class RestApiController {
         if (body instanceof List<?> items && !items.stream().allMatch(Map.class::isInstance)) {
             throw new IllegalArgumentException("Body must be a JSON object or an array of objects");
         }
+        HttpResponse<Object> overCap = insertOverCap(body, preferences);
+        if (overCap != null) return overCap;
         RestQueryCompiler.CompiledResult compiled = switch (body) {
             case List<?> list -> resolution == null
                 ? ctx.compiler().compileBulkInsert(ctx.tableKey(), (List<Map<String, Object>>) list)
@@ -283,6 +284,18 @@ public class RestApiController {
         if (compiled == null) return Reply.badRequest().body(errorBody(BAD_REQUEST, "Body must be JSON object or array"));
 
         return executeDml(compiled, ctx.scope(List.of()), preferences, null, HttpStatus.CREATED, table);
+    }
+
+    /**
+     * An insert or upsert changes at most the rows it sends, so a cap is judged on them before anything is written.
+     * Rows a duplicate would skip count too. Null when the cap holds or none was asked.
+     */
+    private static HttpResponse<Object> insertOverCap(Object body, Preferences preferences) {
+        Integer cap = cap(preferences);
+        int sent = body instanceof List<?> rows ? rows.size() : 1;
+        if (cap == null || !(body instanceof List<?> || body instanceof Map<?, ?>) || sent <= cap) return null;
+        return Reply.badRequest().body(errorBody(BAD_REQUEST, "The request sends more rows than max-affected allows, "
+                + "so nothing was written. Send fewer rows per request, or raise max-affected"));
     }
 
     /** The columns an upsert merges on: {@code on_conflict}'s, each a column of the table, else the primary key. */
@@ -492,27 +505,13 @@ public class RestApiController {
         Preferences preferences = preferences(request);
         DocumentRestResponse answer = documents.handle(project.get(),
                 new DocumentRestRequest(method, collection, params, body, preferences.representation(),
-                        unkeptPreference(preferences)),
+                        preferences.holdsBack().orElse(null)),
                 getPrincipal(request));
         var response = Reply.status(answer.status());
         if (answer.retryAfterSeconds() != null) {
             response.header("Retry-After", Integer.toString(answer.retryAfterSeconds()));
         }
         return Optional.of(answer.body() == null ? response : response.body(answer.body()));
-    }
-
-    /**
-     * A trial or capped write, which SQL keeps with a transaction and a document write cannot; one whose preference
-     * cannot be read may be either. Null when there is none.
-     */
-    private static String unkeptPreference(Preferences preferences) {
-        if (preferences.rollback()) {
-            return PREFER_TX_ROLLBACK;
-        }
-        if (preferences.problem().isPresent()) {
-            return "tx or max-affected written so that it cannot be read";
-        }
-        return preferences.capped() ? MAX_AFFECTED : null;
     }
 
     /**

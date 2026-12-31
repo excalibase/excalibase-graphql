@@ -141,7 +141,7 @@ The cleanest apps use GraphQL and REST side by side, each for what it's good at:
 | Insert / Update / Delete | ✅ (typed mutations) | ✅ (POST / PATCH / DELETE) | |
 | Bulk upsert | ✅ (`createMany<Table>`) | ✅ (`Prefer: resolution=merge-duplicates`) | |
 | Returning rows from writes | ✅ (mutation return type) | ✅ (`Prefer: return=representation`) | |
-| Transaction rollback (dry run) | ❌ | ✅ (`Prefer: tx=rollback`) | |
+| Transaction rollback (dry run) | ❌ (a mutation that asks for it is refused) | ✅ (`Prefer: tx=rollback`) | |
 | Tracked functions | ✅ (query or mutation fields) | ✅ (`/rpc/<fn>`) | Procedures are never exposed; see [Functions](features/functions.md) |
 | Aggregate (count / sum / avg / min / max in one call) | ✅ (`<Table>Aggregate`) | ❌ (only `count=exact`) | |
 | Relay cursor pagination | ✅ (`<Table>Connection`) | ❌ (simulate with `id=gt.N`) | |

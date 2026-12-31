@@ -22,4 +22,9 @@ class MysqlPreferTrialIntegrationTest extends PreferTrialContract {
         return "jdbc:mysql://" + mysql.getHost() + ":" + port + "/" + mysql.getDatabaseName()
                 + "?sslMode=DISABLED&allowPublicKeyRetrieval=true";
     }
+
+    @Override
+    String graphqlName() {
+        return "TestPreferTrial";
+    }
 }
