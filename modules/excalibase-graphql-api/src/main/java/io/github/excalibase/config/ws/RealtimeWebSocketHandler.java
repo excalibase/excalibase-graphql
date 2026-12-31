@@ -231,7 +231,12 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
             return opening.delivery();
         }
         boolean named = opening.unavailable() || opening.refusal().startsWith(RealtimeGate.REALTIME_UNAVAILABLE);
-        sendError(session, id, named ? opening.refusal() : "Unknown collection: " + collection);
+        if (opening.refusal() != null && opening.refusal().startsWith(RealtimeGate.NOT_FOLLOWED)) {
+            // Given only once the role may read the table, so it tells nothing the role could not see.
+            sendError(session, id, RealtimeGate.NOT_FOLLOWED + collection);
+        } else {
+            sendError(session, id, named ? opening.refusal() : "Unknown collection: " + collection);
+        }
         if (opening.unavailable()) {
             closeUnavailable(session);
         }

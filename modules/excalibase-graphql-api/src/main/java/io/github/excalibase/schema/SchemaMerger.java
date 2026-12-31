@@ -76,6 +76,9 @@ final class SchemaMerger {
         if (!source.locksBeforeDelete(table)) {
             target.deleteWithoutLock(key);
         }
+        if (source.isForeignTable(table)) {
+            target.addForeignTable(key);
+        }
     }
 
     private void mergeComputedFields(SchemaInfo target, SchemaInfo source, String table, String key) {

@@ -300,18 +300,24 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
         postProcessForeignKeys(fkColumns, fkTables, perSchema);
         removeExcludedViews(perSchema);
-        perSchema.forEach((schema, info) -> loadUnlockedDeletes(jdbc, schema, info));
+        perSchema.forEach((schema, info) -> loadTableTraits(jdbc, schema, info));
     }
 
-    /** A row lock needs the UPDATE right, and row security hides from it every row no update policy allows. */
-    private static void loadUnlockedDeletes(JdbcTemplate jdbc, String schema, SchemaInfo info) {
+    /**
+     * Which tables are foreign, and which are deleted from without a row lock: a row lock needs the UPDATE right,
+     * and row security hides from it every row no update policy allows.
+     */
+    private static void loadTableTraits(JdbcTemplate jdbc, String schema, SchemaInfo info) {
         jdbc.query(PlatformSql.SELECT + """
-            c.relname AS table_name
+            c.relname AS table_name, c.relkind = 'f' AS is_foreign,
+              (NOT has_any_column_privilege(c.oid, 'UPDATE') OR row_security_active(c.oid)) AS unlocked
             FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace = n.oid
-            WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'f')
-              AND (NOT has_any_column_privilege(c.oid, 'UPDATE') OR row_security_active(c.oid))""",
-                (RowCallbackHandler) rs -> info.deleteWithoutLock(rs.getString(COL_TABLE_NAME)), schema);
+            WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'f')""", (RowCallbackHandler) rs -> {
+                String table = rs.getString(COL_TABLE_NAME);
+                if (rs.getBoolean("is_foreign")) info.addForeignTable(table);
+                if (rs.getBoolean("unlocked")) info.deleteWithoutLock(table);
+            }, schema);
     }
 
     /**
@@ -571,7 +577,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
             ORDER BY tc.table_name, kcu.ordinal_position
             """, (RowCallbackHandler) rs -> info.addPrimaryKey(rs.getString(COL_TABLE_NAME), rs.getString(COL_COLUMN_NAME)), schema);
-        loadUnlockedDeletes(jdbc, schema, info);
+        loadTableTraits(jdbc, schema, info);
     }
 
     @Override
