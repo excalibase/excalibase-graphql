@@ -564,6 +564,7 @@ class NatsCDCServiceTest {
         org.mockito.Mockito.lenient().when(stream.getStreamState().getLastSequence()).thenReturn(last);
         org.mockito.Mockito.lenient().when(stream.getStreamState().getFirstSequence()).thenReturn(1L);
         org.mockito.Mockito.lenient().when(stream.getConfiguration().getReplicas()).thenReturn(1);
+        org.mockito.Mockito.lenient().doReturn(null).when(connection).request(any(String.class), any(byte[].class), any(Duration.class));
         subscribedOn = connection;
         Fields.set(service, "natsConnection", connection);
         Fields.set(service, "dispatcher", mock(Dispatcher.class));
@@ -614,7 +615,7 @@ class NatsCDCServiceTest {
     void newConsumer_startsAtAnExactPosition() throws Exception {
         subscribedToAStreamThatHolds(5);
         io.nats.client.JetStream jetStream = mock(io.nats.client.JetStream.class);
-        org.mockito.Mockito.doReturn(jetStream).when(subscribedOn).jetStream();
+        org.mockito.Mockito.lenient().doReturn(jetStream).when(subscribedOn).jetStream();
         Fields.set(service, "subscription", null);
 
         check();
@@ -681,15 +682,26 @@ class NatsCDCServiceTest {
     private io.nats.client.JetStream lookedUpStream() throws Exception {
         subscribedToAStreamThatHolds(200);
         io.nats.client.JetStream jetStream = mock(io.nats.client.JetStream.class, org.mockito.Mockito.RETURNS_DEEP_STUBS);
-        org.mockito.Mockito.doReturn(jetStream).when(subscribedOn).jetStream();
-        org.mockito.Mockito.lenient().doAnswer(asked -> {
-            io.nats.client.PushSubscribeOptions options = asked.getArgument(1);
-            JetStreamSubscription lookup = mock(JetStreamSubscription.class);
-            org.mockito.Mockito.doReturn(stored.get(options.getConsumerConfiguration().getStartSequence()))
-                    .when(lookup).nextMessage(any(Duration.class));
-            return lookup;
-        }).when(jetStream).subscribe(eq("cdc.>"), any(io.nats.client.PushSubscribeOptions.class));
+        org.mockito.Mockito.lenient().doReturn(jetStream).when(subscribedOn).jetStream();
+        org.mockito.Mockito.lenient().doAnswer(asked -> answerOfTheLeader(asked.getArgument(1)))
+                .when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
         return jetStream;
+    }
+
+    private static final String ASK_LEADER = "$JS.API.STREAM.MSG.GET.CDC";
+
+    /** The leader's own answer: the change under exactly this number, or "no message found". */
+    private Message answerOfTheLeader(byte[] question) {
+        long number = Long.parseLong(new String(question).replaceAll("\\D", ""));
+        Message held = stored.get(number);
+        if (held == null) return null;
+        String json = held.metaData().streamSequence() == number
+                ? "{\"message\":{\"subject\":\"cdc.a\",\"seq\":" + number + ",\"data\":\"\",\"time\":\""
+                        + held.metaData().timestamp().toInstant() + "\"}}"
+                : "{\"error\":{\"code\":404,\"err_code\":10037,\"description\":\"no message found\"}}";
+        Message answer = mock(Message.class);
+        org.mockito.Mockito.lenient().when(answer.getData()).thenReturn(json.getBytes());
+        return answer;
     }
 
     private void drop() {
@@ -713,7 +725,7 @@ class NatsCDCServiceTest {
     }
 
     private void verifyLookups(io.nats.client.JetStream jetStream, int count) throws Exception {
-        verify(jetStream, times(count)).subscribe(eq("cdc.>"), any(io.nats.client.PushSubscribeOptions.class));
+        verify(subscribedOn, times(count)).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
     }
 
     @Test
@@ -738,7 +750,7 @@ class NatsCDCServiceTest {
         check();
 
         assertThat(told).isEmpty();
-        verifyLookups(jetStream, 1);
+        verifyLookups(jetStream, 3);
     }
 
     @Test
@@ -885,6 +897,7 @@ class NatsCDCServiceTest {
     void silentConsumer_sameStore_goesOnWhereItStoppedAndTellsNothing() throws Exception {
         List<String> told = told();
         io.nats.client.JetStream jetStream = behindOnAStreamThatHolds200();
+        stored.put(9L, storedUnder(9, storedAt));
         stored.put(200L, storedUnder(200, storedAt));
 
         check();
@@ -1221,5 +1234,184 @@ class NatsCDCServiceTest {
         org.mockito.Mockito.lenient().when(state.getLastSequence()).thenReturn(held);
         org.mockito.Mockito.lenient().when(state.getLastTime()).thenReturn(held == 0 ? null : storedAt);
         return storedAt;
+    }
+
+    @Test
+    void outageWithChanges_theNextCheckDoesNotRepeatOldLookups() throws Exception {
+        List<String> told = told();
+        lookedUpStream();
+        lastChangeOfTheStream(10);
+        handle(positioned(9, 1));
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(10L, storedUnder(10, storedAt));
+        check();
+        handle(positioned(10, 2));
+        AtomicInteger asked = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean down = new java.util.concurrent.atomic.AtomicBoolean(true);
+        org.mockito.Mockito.doAnswer(q -> {
+            asked.incrementAndGet();
+            return down.get() ? null : answerOfTheLeader(q.getArgument(1));
+        }).when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        for (int i = 0; i < 720; i++) check(); // one hour
+        down.set(false);
+        asked.set(0);
+        check();
+        assertThat(asked.get()).as("the one newer change, looked up once").isEqualTo(1);
+        assertThat(told).isEmpty();
+    }
+
+    @Test
+    void changeLostAfterTheLastCheckDuringAnOutage_isToldOnce() throws Exception {
+        List<String> told = told();
+        lookedUpStream();
+        lastChangeOfTheStream(10);
+        handle(positioned(9, 1));
+        check();
+        handle(positioned(10, 2)); // younger than the last check
+        org.mockito.Mockito.doReturn(null).when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        check();
+        org.mockito.Mockito.doAnswer(q -> answerOfTheLeader(q.getArgument(1)))
+                .when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        // the store came back without 10; another change stands there now, and 11 arrives
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(10L, storedUnder(10, storedAt.plusSeconds(7)));
+        lastChangeOfTheStream(11);
+        handle(positioned(11, 3));
+        for (int i = 0; i < 5; i++) check();
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    void leaderAnswersBusy_isAskedAgainAndToldOnce() throws Exception {
+        List<String> told = told();
+        reconnectedToAStreamWith(storedUnder(9, storedAt.plusSeconds(7)));
+        Message busy = mock(Message.class);
+        when(busy.getData()).thenReturn("{\"error\":{\"code\":503,\"err_code\":10008,\"description\":\"busy\"}}".getBytes());
+        org.mockito.Mockito.doReturn(busy).when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        check();
+        assertThat(told).isEmpty();
+        org.mockito.Mockito.doAnswer(q -> answerOfTheLeader(q.getArgument(1)))
+                .when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        for (int i = 0; i < 5; i++) check();
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    void lookupsNeverReadThroughAConsumer() throws Exception {
+        io.nats.client.JetStream jetStream = reconnectedToAStreamWith(storedUnder(9, storedAt));
+        check();
+        verify(jetStream, times(0)).subscribe(eq("cdc.>"), any(io.nats.client.PushSubscribeOptions.class));
+        verifyLookups(jetStream, 1);
+    }
+
+    /** For one check the answer still holds the old tenth change. */
+    private List<String> answeredLate(boolean newerSeen) throws Exception {
+        List<String> told = told();
+        lookedUpStream();
+        handle(positioned(9, 1));
+        handle(positioned(10, 2));
+        lastChangeOfTheStream(10);
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(10L, storedUnder(10, storedAt));
+        check();
+        drop();
+        if (newerSeen) {
+            handle(positioned(11, 3));
+            lastChangeOfTheStream(11);
+        }
+        check(); // crossed off: the answer says "the same"
+        stored.put(10L, storedUnder(10, storedAt.plusSeconds(7)));
+        int next = 0;
+        boolean replaced = false;
+        for (int i = newerSeen ? 12 : 11; i < 18; i++) {
+            if (!replaced && !told.isEmpty()) {
+                replaced = true; // a new reader counts from one again
+                next = i - 1;
+            }
+            handle(positioned(i, replaced ? i - next : i - 8));
+            lastChangeOfTheStream(i);
+            stored.put((long) i, storedUnder(i, storedAt));
+            check();
+        }
+        return told;
+    }
+
+    @Test
+    void answeredByAServerBehind_nothingNewerSeen_isToldOnce() throws Exception {
+        assertThat(answeredLate(false)).containsExactly("null");
+    }
+
+    @Test
+    void answeredByAServerBehind_newerChangeSeen_isToldOnce() throws Exception {
+        assertThat(answeredLate(true)).containsExactly("null");
+    }
+
+    @Test
+    void unansweredLookups_doNotHoldBackTheNewReader() throws Exception {
+        told();
+        lookedUpStream();
+        AtomicInteger asked = new AtomicInteger();
+        org.mockito.Mockito.doAnswer(q -> {
+            asked.incrementAndGet();
+            return null;
+        }).when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        for (int i = 1; i <= 720; i++) { // one hour of changes
+            handle(positioned(i, i));
+            lastChangeOfTheStream(i);
+            check();
+        }
+        JetStreamSubscription gone = mock(JetStreamSubscription.class);
+        when(gone.getConsumerInfo()).thenReturn(null);
+        Fields.set(service, "subscription", gone);
+        asked.set(0);
+        check();
+        assertThat(asked.get()).isLessThanOrEqualTo(3);
+    }
+
+    /** Nobody answers for a while, and the first answer still holds the old change. */
+    @Test
+    void lookupAnsweredAfterASilence_isAskedOnceMore() throws Exception {
+        List<String> told = told();
+        lookedUpStream();
+        lastChangeOfTheStream(9);
+        handle(positioned(9, 1));
+        check();
+        handle(positioned(10, 2));
+        lastChangeOfTheStream(10);
+        org.mockito.Mockito.doReturn(null).when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        for (int i = 0; i < 4; i++) check();
+        org.mockito.Mockito.doAnswer(q -> answerOfTheLeader(q.getArgument(1)))
+                .when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
+        handle(positioned(11, 3)); // of the other store
+        lastChangeOfTheStream(11);
+        stored.put(9L, storedUnder(9, storedAt));
+        stored.put(10L, storedUnder(10, storedAt));
+        stored.put(11L, storedUnder(11, storedAt));
+        check();
+        stored.put(10L, storedUnder(10, storedAt.plusSeconds(7)));
+        for (int i = 0; i < 5; i++) check();
+        assertThat(told).containsExactly("null");
+    }
+
+    @Test
+    @DisplayName("an engine that started on an empty stream has nothing to look up, and notices a later loss")
+    void startedOnAnEmptyStream_laterLossIsStillTold() throws Exception {
+        List<String> told = told();
+        lookedUpStream();
+        var state = subscribedOn.jetStreamManagement().getStreamInfo("CDC").getStreamState();
+        org.mockito.Mockito.lenient().when(state.getLastSequence()).thenReturn(0L);
+        org.mockito.Mockito.lenient().when(state.getLastTime()).thenReturn(storedAt);
+        check(); // nothing was ever stored
+        check(); // and at the next check still nothing
+
+        handle(positioned(9, 1));
+        lastChangeOfTheStream(9);
+        stored.put(9L, storedUnder(9, storedAt));
+        check();
+        drop();
+        stored.put(9L, storedUnder(9, storedAt.plusSeconds(7)));
+        for (int i = 0; i < 3; i++) check();
+
+        assertThat(told).containsExactly("null");
     }
 }
