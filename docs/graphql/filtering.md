@@ -1078,9 +1078,9 @@ For detailed testing documentation, see [Testing Documentation](../testing.md).
 | **JSONB** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy` |
 | **INTEGER[]** | `[Int]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` |
 | **TEXT[]** | `[String]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` |
-| **TIMESTAMPTZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |
-| **TIMETZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |
-| **INTERVAL** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |
+| **TIMESTAMPTZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `isNull`, `isNotNull` |
+| **TIMETZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `isNull`, `isNotNull` |
+| **INTERVAL** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `isNull`, `isNotNull` |
 | **INET** | `String` | `eq`, `neq`, `like`, `startsWith` |
 | **CIDR** | `String` | `eq`, `neq`, `like`, `startsWith` |
 | **MACADDR** | `String` | `eq`, `neq`, `like`, `startsWith` |
