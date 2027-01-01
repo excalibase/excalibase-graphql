@@ -106,7 +106,7 @@ final class ConfigText {
         List<String> found = new ArrayList<>();
         try {
             collectNumbers(yaml.compose(new StringReader(text)), yaml, found);
-        } catch (YAMLException e) {
+        } catch (YAMLException _) {
             // read() has refused or will refuse this text; nothing more to name.
         }
         return found;
