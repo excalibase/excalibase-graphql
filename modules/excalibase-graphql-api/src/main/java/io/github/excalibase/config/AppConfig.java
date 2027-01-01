@@ -71,6 +71,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.OptionalLong;
 
 /** Wires the engine's beans. Property names are the engine's long-standing ones, read as before. */
 @Factory
@@ -390,7 +391,7 @@ public class AppConfig {
         return new NoPermissionSource();
     }
 
-    /** How often the projects with open sockets are asked after: twice per status TTL, so a lost suspension closes them within about a minute. */
+    /** How often each project with open sockets is asked after: twice per status TTL, so a lost suspension closes them within about a minute, and once per permission TTL, so a lost permission change does too. */
     private static final Duration SOCKET_SWEEP_PERIOD = Duration.ofSeconds(30);
 
     /**
@@ -416,8 +417,10 @@ public class AppConfig {
             @Value("${app.nats.password:}") String natsPassword,
             @Value("${app.nats.inbox-prefix:}") String natsInboxPrefix) {
         permissionProvider.onChange(webSockets::permissionsAre);
+        PermissionVersions permissionVersions = new PermissionVersions(permissionProvider);
         OpenSocketStatusSweeper sweeper = dataSourceManager == null ? null
-                : new OpenSocketStatusSweeper(webSockets, projectId -> dataSourceManager.getDatabase(null, projectId))
+                : new OpenSocketStatusSweeper(webSockets, projectId -> dataSourceManager.getDatabase(null, projectId),
+                        permissionProvider.configured() ? permissionVersions::current : projectId -> OptionalLong.empty())
                         .start(SOCKET_SWEEP_PERIOD);
         if (dataSourceManager != null) {
             dataSourceManager.onProjectUnavailable(webSockets::closeProjectUnavailable);
@@ -433,7 +436,7 @@ public class AppConfig {
         // Every change reads the allowed web addresses again: a removed one is announced as a routine "project" one.
         PolicyChangeSubscriber subscriber = new PolicyChangeSubscriber(
                 List.of(permissionProvider, schemaManager::evict, corsSource::markStale),
-                List.copyOf(standing), List.copyOf(closeAtOnce), new PermissionVersions(permissionProvider), webSockets,
+                List.copyOf(standing), List.copyOf(closeAtOnce), permissionVersions, webSockets,
                 new PolicyChangeSubscriber.NatsSettings(natsEnabled, natsUrl, natsUsername, natsPassword, natsInboxPrefix),
                 () -> {
                     permissionProvider.evictAll();
