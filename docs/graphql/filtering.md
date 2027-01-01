@@ -133,8 +133,8 @@ where: { timestamptz_col: {
 # INTERVAL operations
 where: { interval_col: { gt: "2 hours" } }
 
-# TIMETZ columns can be checked for null only
-where: { timetz_col: { isNotNull: true } }
+# TIMETZ filtering
+where: { timetz_col: { gte: "09:00:00+00", lt: "17:00:00+00" } }
 ```
 
 **DateTime Range Queries:**
@@ -1157,7 +1157,7 @@ For detailed testing documentation, see [Testing Documentation](../testing.md).
 | **INTEGER[]** | `[Int]` list | `eq`, `neq`, `contains`, `containedBy`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` | ✅ Complete |
 | **TEXT[]** | `[String]` list | `eq`, `neq`, `contains`, `containedBy`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` | ✅ Complete |
 | **TIMESTAMPTZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
-| **TIMETZ** | `String` | `isNull`, `isNotNull` | Null checks only |
+| **TIMETZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `isNull`, `isNotNull` | ✅ Complete |
 | **INTERVAL** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
 | **INET** | `String` | `eq`, `neq`, `in`, `notIn`, `isNull`, `isNotNull` | ✅ Complete |
 | **CIDR** | `String` | `eq`, `neq`, `in`, `notIn`, `isNull`, `isNotNull` | ✅ Complete |
