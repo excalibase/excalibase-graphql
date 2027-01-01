@@ -18,6 +18,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Asks the vault about every project that has open sockets, and closes them when the answer is that the project is
@@ -53,9 +54,8 @@ public class OpenSocketStatusSweeper {
     private final Map<String, Long> dueAt = new ConcurrentHashMap<>();
     /** Projects whose permission read is queued or running: at most one each, so an outage cannot pile them up. */
     private final Set<String> reading = ConcurrentHashMap.newKeySet();
-    /** Where the permission reads run: here until {@link #start}, then on their own thread. */
-    private volatile Executor reads = Runnable::run;
-    private ExecutorService reader;
+    /** Where the permission reads run: here until {@link #start}, then on their own thread, set once by it. */
+    private final AtomicReference<Executor> reads = new AtomicReference<>(Runnable::run);
     private final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "socket-status-sweeper");
         thread.setDaemon(true);
@@ -75,12 +75,11 @@ public class OpenSocketStatusSweeper {
     /** Asks about each project once every {@code period}, each at its own moment within it. */
     public OpenSocketStatusSweeper start(Duration period) {
         // A slow control plane must not hold the status checks of every project behind its reads.
-        reader = Executors.newSingleThreadExecutor(task -> {
+        reads.set(Executors.newSingleThreadExecutor(task -> {
             Thread thread = new Thread(task, "socket-permission-reader");
             thread.setDaemon(true);
             return thread;
-        });
-        reads = reader;
+        }));
         long periodMs = Math.max(1, period.toMillis());
         long tick = Math.min(periodMs, LONGEST_TICK_MS);
         executor.scheduleWithFixedDelay(() -> sweepDueQuietly(periodMs), tick, tick, TimeUnit.MILLISECONDS);
@@ -99,7 +98,7 @@ public class OpenSocketStatusSweeper {
     /** Ends the schedule and drops any sweep not yet started. */
     public void stop() {
         executor.shutdownNow();
-        if (reader != null) {
+        if (reads.get() instanceof ExecutorService reader) {
             reader.shutdownNow();
         }
     }
@@ -162,7 +161,7 @@ public class OpenSocketStatusSweeper {
             return; // its last read has not ended yet
         }
         try {
-            reads.execute(() -> readPermissions(projectId));
+            reads.get().execute(() -> readPermissions(projectId));
         } catch (RejectedExecutionException _) {
             reading.remove(projectId);
         }

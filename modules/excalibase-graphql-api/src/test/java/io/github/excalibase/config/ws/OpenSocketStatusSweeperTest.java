@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -289,9 +290,9 @@ class OpenSocketStatusSweeperTest {
 
     @Test
     @DisplayName("a permission read that hangs holds neither the status checks nor a second read of the same project")
-    void aHangingPermissionReadHoldsNeitherTheStatusChecksNorASecondRead() throws Exception {
+    void aHangingPermissionReadHoldsNeitherTheStatusChecksNorASecondRead() {
         runtime = WsRuntime.inline();
-        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         AtomicInteger reads = new AtomicInteger();
         AtomicInteger statusChecks = new AtomicInteger();
         openSocket(PROJECT);
@@ -312,5 +313,46 @@ class OpenSocketStatusSweeperTest {
             release.countDown();
             sweeper.stop();
         }
+    }
+
+    @Test
+    @DisplayName("a sweep that comes after stop reads no permissions and closes no socket, even when the document changed")
+    void aSweepAfterStopReadsNoPermissionsAndClosesNothing() throws Exception {
+        AtomicInteger reads = new AtomicInteger();
+        OpenSocketStatusSweeper sweeper = readingPermissions(projectId -> {
+            reads.incrementAndGet();
+            return OptionalLong.of(2);
+        });
+        WsSession subscribed = subscribedUnder(1);
+
+        sweeper.start(Duration.ofHours(1)).stop();
+        sweeper.sweep();
+        sweeper.sweep();
+
+        await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            assertThat(reads.get()).isZero();
+            verify(subscribed, never()).close(any(CloseStatus.class));
+        });
+    }
+
+    @Test
+    @DisplayName("a sweeper that was never started reads permissions on the caller's thread, and stops without error")
+    void aSweeperNeverStartedReadsInlineAndStops() throws Exception {
+        AtomicReference<String> readOn = new AtomicReference<>();
+        OpenSocketStatusSweeper sweeper = readingPermissions(projectId -> {
+            readOn.set(Thread.currentThread().getName());
+            return OptionalLong.of(2);
+        });
+        WsSession subscribed = subscribedUnder(1);
+
+        sweeper.sweep();
+        assertThat(readOn.get()).isEqualTo(Thread.currentThread().getName());
+        verify(subscribed).close(WsClose.PERMISSIONS_CHANGED);
+
+        sweeper.stop();
+        readOn.set(null);
+        sweeper.sweepAsync();
+        await().during(Duration.ofMillis(200)).atMost(Duration.ofSeconds(5))
+                .untilAsserted(() -> assertThat(readOn.get()).isNull());
     }
 }
