@@ -69,6 +69,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
     private static final String NOT_SERVED_SUFFIX = " databases yet";
     private static final String MYSQL = "mysql";
+    private static final String PUBLIC_SCHEMA = "public";
     private static final String DOCUMENTDB = "documentdb";
     private static final String NO_MYSQL_CHANGES = ChangeStreamUnavailableException.CODE
             + ": live updates are not available for MySQL yet; ask the REST API regularly instead.";
@@ -269,7 +270,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         } catch (Exception e) {
             log.warn("Failed to load database schema — starting with empty schema", e);
             // No fingerprint, so the next poll tries again.
-            publish(new Reflection(new SchemaInfo(), "public", databaseType, engine,
+            publish(new Reflection(new SchemaInfo(), PUBLIC_SCHEMA, databaseType, engine,
                     SqlEngineFactory.createMutationExecutor(databaseType), probesOn(jdbcTemplate)), null);
         }
     }
@@ -280,7 +281,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         JdbcTemplate reading = bounded(RELOAD_TIMEOUT_SECONDS);
         List<String> schemaList = discoverSchemas(reading, databaseType);
         loadMultiSchema(schemaInfo, schemaList, engine.schemaLoader(), reading);
-        return new Reflection(schemaInfo, resolveDefaultSchema(schemaList, schemaInfo), databaseType, engine,
+        return new Reflection(schemaInfo, defaultSchemaOf(databaseType, schemaList, schemaInfo), databaseType, engine,
                 SqlEngineFactory.createMutationExecutor(databaseType), probesOn(jdbcTemplate));
     }
 
@@ -645,7 +646,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     }
 
     /** {@code schema_table}, {@code schema.table}, or a bare table of the default schema, among the served tables. */
-    private static Optional<String> tableFor(EngineState state, String subscriptionKey) {
+    static Optional<String> tableFor(EngineState state, String subscriptionKey) {
         SchemaInfo view = state.plan().view();
         String qualified = state.defaultSchema() + "." + subscriptionKey;
         if (view.hasTable(subscriptionKey) || view.hasTable(qualified)) {
@@ -811,9 +812,14 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     }
 
     /**
-     * Pick the default schema: first schema that has tables, falling back to "public".
+     * Pick the default schema: on Postgres "public" when it has tables, else the first schema that has tables,
+     * falling back to "public". Other engines keep the first schema that has tables.
      */
-    private String resolveDefaultSchema(List<String> schemas, SchemaInfo schemaInfo) {
+    static String defaultSchemaOf(String databaseType, List<String> schemas, SchemaInfo schemaInfo) {
+        if (("postgres".equalsIgnoreCase(databaseType) || "postgresql".equalsIgnoreCase(databaseType))
+                && hasTables(PUBLIC_SCHEMA, schemas, schemaInfo)) {
+            return PUBLIC_SCHEMA;
+        }
         for (String schema : schemas) {
             for (String tableKey : schemaInfo.getTableNames()) {
                 if (tableKey.startsWith(schema + ".")) {
@@ -821,7 +827,11 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
                 }
             }
         }
-        return schemas.isEmpty() ? "public" : schemas.getFirst();
+        return schemas.isEmpty() ? PUBLIC_SCHEMA : schemas.getFirst();
+    }
+
+    private static boolean hasTables(String schema, List<String> schemas, SchemaInfo schemaInfo) {
+        return schemas.contains(schema) && schemaInfo.getTableNames().stream().anyMatch(t -> t.startsWith(schema + "."));
     }
 
     /**
@@ -875,7 +885,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
 
         log.info("reflected_tenant tenant={}/{} engine={} tables={}", orgSlug, projectId, type,
                 schemaInfo.getTableNames().size());
-        return new Reflection(schemaInfo, resolveDefaultSchema(tenantSchemas, schemaInfo), type, engine,
+        return new Reflection(schemaInfo, defaultSchemaOf(type, tenantSchemas, schemaInfo), type, engine,
                 SqlEngineFactory.createMutationExecutor(type), tenantProbes(orgSlug, projectId));
     }
 
