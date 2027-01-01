@@ -175,4 +175,20 @@ class ColumnValueCheckTest {
         assertThatCode(() -> ColumnValueCheck.require("t", "c", null, "x")).doesNotThrowAnyException();
         assertThatCode(() -> ColumnValueCheck.require("t", "c", "uuid", null)).doesNotThrowAnyException();
     }
+
+    @Test
+    void jsonTextMustParse() {
+        for (String json : new String[] {"{\"a\":1}", "[1,2]", "\"quoted\"", "5", "true"}) {
+            assertThatCode(() -> ColumnValueCheck.requireJson("t", "meta", json)).as(json).doesNotThrowAnyException();
+        }
+        assertThatThrownBy(() -> ColumnValueCheck.requireJson("t", "meta", "not json"))
+                .isInstanceOfSatisfying(DataErrorException.class, e -> assertThat(e.error().column()).isEqualTo("meta"));
+        assertThatThrownBy(() -> ColumnValueCheck.requireJson("t", "meta", ""))
+                .isInstanceOf(DataErrorException.class);
+        assertThatThrownBy(() -> ColumnValueCheck.requireJson("t", "meta", "1 2"))
+                .isInstanceOf(DataErrorException.class);
+        // Only the syntax is judged here; a large value is counted where the request's values are.
+        String longKey = "{\"" + "k".repeat(300_000) + "\":1}";
+        assertThatCode(() -> ColumnValueCheck.requireJson("t", "meta", longKey)).doesNotThrowAnyException();
+    }
 }

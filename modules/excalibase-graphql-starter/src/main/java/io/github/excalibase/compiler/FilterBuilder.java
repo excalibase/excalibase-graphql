@@ -1,5 +1,7 @@
 package io.github.excalibase.compiler;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import graphql.language.*;
 import io.github.excalibase.ArrayColumns;
 import io.github.excalibase.FilterCapabilities;
@@ -26,6 +28,8 @@ import static io.github.excalibase.compiler.SqlKeywords.*;
  * field arguments. Works with SqlDialect for database-specific syntax.
  */
 public class FilterBuilder {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     /** Operators the compiler accepts beyond the schema's names: {@code nin} for notIn, {@code is} for isNull. */
     private static final String FILTER_NIN = "nin";
@@ -474,7 +478,7 @@ public class FilterBuilder {
             case FILTER_REGEX, FILTER_IREGEX ->
                     applyRegex(opName, op, col, colRef, params, conditions);
             case FILTER_CONTAINED_BY, FILTER_HAS_KEY, FILTER_HAS_KEYS, FILTER_HAS_ANY_KEYS ->
-                    applyJsonPredicate(opName, op, col, colRef, params, conditions);
+                    applyJsonPredicate(opName, op, new ColumnRef(tableName, col, colRef, ""), params, conditions);
             case FILTER_IS, FILTER_IS_NULL, FILTER_IS_NOT_NULL ->
                     applyNullPredicate(opName, op, new ColumnRef(tableName, col, colRef, paramCast), conditions);
             default -> throw unknownOperator(col, opName);
@@ -554,10 +558,27 @@ public class FilterBuilder {
         if (schemaInfo == null || tableName == null) return value;
         String type = schemaInfo.getColumnType(tableName, col);
         try {
-            return dialect.bindValue(type, NumericInput.coerce(type, ColumnValueCheck.comparable(type, value)));
+            // Text is left as it is: a SQLite json column may hold any text, and a keyset cursor carries it back.
+            Object typed = isJsonType(type) && !(value instanceof String) ? jsonText(tableName, col, value)
+                    : NumericInput.coerce(type, ColumnValueCheck.comparable(type, value));
+            return dialect.bindValue(type, typed);
         } catch (DataErrorException e) {
             DataError named = e.error().withColumn(col);
             throw named == e.error() ? e : new DataErrorException(named, e);
+        }
+    }
+
+    /** A JSON column's operand as JSON text: text must already be JSON; a number, boolean, map or list is written as JSON. */
+    private static Object jsonText(String tableName, String col, Object value) {
+        if (value == null) return null;
+        if (value instanceof String text) {
+            ColumnValueCheck.requireJson(tableName, col, text);
+            return text;
+        }
+        try {
+            return JSON.writeValueAsString(value);
+        } catch (JsonProcessingException e) {
+            throw new DataErrorException(DataError.invalidValue(col, "Invalid value for column '" + col + "': not JSON"), e);
         }
     }
 
@@ -731,7 +752,7 @@ public class FilterBuilder {
             String paramName = nextParam("p_" + col + "_jc", params);
             conditions.add(dialect.jsonPredicateSql(SqlDialect.JsonPredicate.CONTAINS, colRef, ":" + paramName)
                     .orElseThrow(() -> unsupported(col, FILTER_CONTAINS)));
-            params.put(paramName, extractValue(op.getValue()));
+            params.put(paramName, jsonText(tableName, col, extractValue(op.getValue())));
         } else {
             String paramName = nextParam("p_" + col + "_ct", params);
             conditions.add(colRef + LIKE + PARAM_PREFIX + paramName + LikePatterns.ESCAPE);
@@ -775,9 +796,9 @@ public class FilterBuilder {
     }
 
     /** Handles CONTAINED_BY, HAS_KEY, HAS_KEYS, HAS_ANY_KEYS jsonb predicates. */
-    private void applyJsonPredicate(String opName, ObjectField op, String col, String colRef,
+    private void applyJsonPredicate(String opName, ObjectField op, ColumnRef target,
                                     Map<String, Object> params, List<String> conditions) {
-        ColumnRef target = new ColumnRef(null, col, colRef, "");
+        String col = target.column();
         switch (opName) {
             case FILTER_CONTAINED_BY -> applyJsonScalar("p_" + col + "_jcb",
                     SqlDialect.JsonPredicate.CONTAINED_BY, op, target, params, conditions);
@@ -796,7 +817,10 @@ public class FilterBuilder {
         String paramName = nextParam(paramPrefix, params);
         conditions.add(dialect.jsonPredicateSql(predicate, target.ref(), ":" + paramName)
                 .orElseThrow(() -> unsupported(target.column(), op.getName())));
-        params.put(paramName, extractValue(op.getValue()));
+        Object value = extractValue(op.getValue());
+        boolean typed = schemaInfo != null && target.table() != null;
+        params.put(paramName, typed && predicate == SqlDialect.JsonPredicate.CONTAINED_BY
+                ? jsonText(target.table(), target.column(), value) : value);
     }
 
     private void applyJsonKeysArray(String paramPrefix, SqlDialect.JsonPredicate predicate, ObjectField op,

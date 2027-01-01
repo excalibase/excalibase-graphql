@@ -114,6 +114,13 @@ abstract class MysqlFilterCapabilitiesContract extends EngineIntegrationTest {
     }
 
     @Test
+    void notJsonTextNamesTheColumn() throws Exception {
+        graphql("{ testArticle(where: { meta: { contains: \"not json\" } }) { id } }")
+                .expect(jsonPath("$.data").doesNotExist())
+                .expect(jsonPath("$.errors[0].message", containsString("'meta'")));
+    }
+
+    @Test
     void aWholeWhereVariableIsApplied() throws Exception {
         graphql("query($w: TestArticleWhereInput) { testArticle(where: $w) { id } }",
                 Map.of("w", Map.of("title", Map.of("eq", "beta"))))

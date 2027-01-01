@@ -372,6 +372,42 @@ class FilterBuilderTest {
                 });
     }
 
+    @Test
+    @DisplayName("on a JSON column an operand that is not text is bound as its JSON text")
+    void bindsNonStringJsonOperandsAsJsonText() throws Exception {
+        SchemaInfo schema = new SchemaInfo();
+        schema.addColumn("docs", "meta", "jsonb");
+        lenient().when(dialect.bindValue(any(), any())).thenAnswer(inv -> inv.getArgument(1));
+        lenient().when(dialect.jsonPredicateSql(any(), anyString(), anyString())).thenReturn(Optional.of("json_predicate"));
+        FilterBuilder fb = new FilterBuilder(dialect, 100, schema, "public");
+        Field field = parseField("query($v: JSON) { docs(where: { meta: { eq: 5, contains: $v, containedBy: true } }) { id } }");
+        Map<String, Object> params = new HashMap<>();
+        List<String> conditions = new ArrayList<>();
+
+        ScopedValue.where(FilterBuilder.CURRENT_VARIABLES, Map.<String, Object>of("v", Map.of("a", 1)))
+                .call(() -> {
+                    fb.buildWhereConditions(field, "t", params, conditions, "docs");
+                    return null;
+                });
+
+        assertThat(params.values()).containsExactlyInAnyOrder("5", "{\"a\":1}", "true");
+    }
+
+    @Test
+    @DisplayName("on a JSON column, text that is not JSON is refused naming the column")
+    void notJsonTextIsRefusedNamingTheColumn() {
+        SchemaInfo schema = new SchemaInfo();
+        schema.addColumn("docs", "meta", "jsonb");
+        lenient().when(dialect.jsonPredicateSql(any(), anyString(), anyString())).thenReturn(Optional.of("json_predicate"));
+        FilterBuilder fb = new FilterBuilder(dialect, 100, schema, "public");
+        Field field = parseField("{ docs(where: { meta: { contains: \"not json\" } }) { id } }");
+        Map<String, Object> params = new HashMap<>();
+        List<String> conditions = new ArrayList<>();
+
+        assertThatThrownBy(() -> fb.buildWhereConditions(field, "t", params, conditions, "docs"))
+                .isInstanceOfSatisfying(DataErrorException.class, e -> assertThat(e.error().column()).isEqualTo("meta"));
+    }
+
     @Nested
     @DisplayName("contains operator dispatches on column type")
     class ContainsDispatch {
@@ -383,7 +419,7 @@ class FilterBuilderTest {
             when(dialect.jsonPredicateSql(eq(SqlDialect.JsonPredicate.CONTAINS), anyString(), anyString()))
                     .thenReturn(Optional.of("jsonb_contains"));
             FilterBuilder fb = new FilterBuilder(dialect, 100, schema, "public");
-            Field field = parseField("{ docs(where: { meta: { contains: \"x\" } }) { id } }");
+            Field field = parseField("{ docs(where: { meta: { contains: \"\\\"x\\\"\" } }) { id } }");
             Map<String, Object> params = new HashMap<>();
             List<String> conditions = new ArrayList<>();
 
@@ -401,7 +437,7 @@ class FilterBuilderTest {
             when(dialect.jsonPredicateSql(eq(SqlDialect.JsonPredicate.CONTAINS), anyString(), anyString()))
                     .thenReturn(Optional.of("json_contains"));
             FilterBuilder fb = new FilterBuilder(dialect, 100, schema, "public");
-            Field field = parseField("{ docs(where: { meta: { contains: \"x\" } }) { id } }");
+            Field field = parseField("{ docs(where: { meta: { contains: \"\\\"x\\\"\" } }) { id } }");
             Map<String, Object> params = new HashMap<>();
             List<String> conditions = new ArrayList<>();
 

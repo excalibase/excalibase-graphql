@@ -51,6 +51,8 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
             INSERT INTO forms VALUES (1, '2024-01-02T03:04:05.000000Z'), (2, '2024-01-02T03:04:05'), (3, '2024-01-02T03:04:05Z'),
                 (4, '2024-01-02T05:04:05+02:00'), (5, '2024-01-02 03:04:05'), (6, '2024-01-02T03:04:05.000+00:00'),
                 (7, '2024-01-02T03:04:04Z'), (8, '2024-01-02T05:04:05Z'), (9, NULL), (10, '2024-01-02T04:04:05+02:00');
+            CREATE TABLE jottings (id INTEGER PRIMARY KEY, body JSON);
+            INSERT INTO jottings VALUES (1, 'plain words'), (2, '{"a":1}'), (3, 'more words'), (4, '[1,2]'), (5, 'zz top');
 """);
 
     @Override
@@ -293,6 +295,24 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
     void nonBase64BytesNamesTheColumn() {
         assertThat(error("{ mainEveryType(where: { c_blob: { eq: \"%%%\" } }) { id } }"))
                 .startsWith("Invalid value for column 'c_blob': ");
+    }
+
+    @Test
+    @Order(23)
+    void aJsonColumnHoldingText_pagesByItsCursor_everyRowOnce() {
+        List<Integer> seen = new ArrayList<>();
+        String after = null;
+        for (int page = 0; page < 6; page++) {
+            JsonNode connection = data("{ mainJottingsConnection(first: 2" + (after == null ? "" : ", after: \"" + after + "\"")
+                    + ", orderBy: { body: ASC }) { edges { node { id } } pageInfo { hasNextPage endCursor } } }")
+                    .path("mainJottingsConnection");
+            connection.path("edges").forEach(edge -> seen.add(edge.path("node").path("id").asInt()));
+            if (!connection.path("pageInfo").path("hasNextPage").asBoolean()) {
+                break;
+            }
+            after = connection.path("pageInfo").path("endCursor").asText();
+        }
+        assertThat(seen).containsExactly(4, 3, 1, 5, 2);
     }
 
     /** The values of 300 rows as the API answers them, repeated to make a list of {@code count}. */

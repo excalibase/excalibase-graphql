@@ -1,7 +1,11 @@
 package io.github.excalibase.errors;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.JsonParser;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import io.github.excalibase.rls.BooleanWords;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Collection;
@@ -29,6 +33,9 @@ public final class ColumnValueCheck {
     private static final String TRUE_OR_FALSE = "true or false";
     private static final Set<String> SPECIAL_FLOATS = Set.of("nan", "infinity", "+infinity", "-infinity", "inf",
             "+inf", "-inf");
+    private static final JsonFactory JSON_SYNTAX = JsonFactory.builder().streamReadConstraints(StreamReadConstraints
+            .builder().maxNameLength(Integer.MAX_VALUE).maxStringLength(Integer.MAX_VALUE)
+            .maxNumberLength(Integer.MAX_VALUE).maxNestingDepth(Integer.MAX_VALUE).build()).build();
     private static final Pattern UUID_HEX = Pattern.compile("[0-9a-fA-F]{32}");
 
     private ColumnValueCheck() {
@@ -89,6 +96,25 @@ public final class ColumnValueCheck {
     private static boolean isOneValueType(String type) {
         return BOOLEANS.contains(type) || TINYINT.equals(type) || PLAIN_DECIMALS.contains(type) || INTEGERS.contains(type)
                 || DECIMALS.contains(type) || "uuid".equals(type);
+    }
+
+    /**
+     * @throws DataErrorException {@code invalid_value} naming {@code column} when {@code text} is not one JSON value.
+     * Only the syntax is read, token by token, so the size and depth of a value are judged where values are counted.
+     */
+    public static void requireJson(String table, String column, String text) {
+        try (JsonParser parser = JSON_SYNTAX.createParser(text)) {
+            if (parser.nextToken() != null) {
+                parser.skipChildren();
+                if (parser.nextToken() == null) {
+                    return;
+                }
+            }
+        } catch (IOException _) {
+            // refused below
+        }
+        throw new DataErrorException(DataError.invalidValue(column, "Invalid value for column '" + column + "' of "
+                + table + ": the text is not JSON"));
     }
 
     /** The kind of value {@code type} needs when {@code text} is not one, else null. */
