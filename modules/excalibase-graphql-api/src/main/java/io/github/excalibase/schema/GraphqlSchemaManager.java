@@ -109,6 +109,9 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     /** The role is part of the key because the schema is: each role is served its own. */
     record EngineKey(String projectId, String role) {}
 
+    /** An engine and the reflection it was built from: it is served only while that reflection is the current one. */
+    private record Built(Reflection from, EngineState state) {}
+
     static final long NO_DOCUMENT = -1;
 
     /** A document change is judged in memory: nothing is ever asked of a database. */
@@ -122,7 +125,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
     /** Odd while the default reflection is being replaced, and higher after each replacement; see {@link #publish}. */
     private final AtomicLong generation = new AtomicLong();
     private final TTLCache<String, Reflection> reflections;
-    private final TTLCache<EngineKey, EngineState> tenantEngineStates;
+    private final TTLCache<EngineKey, Built> tenantEngineStates;
 
     @Inject
     public GraphqlSchemaManager(
@@ -419,19 +422,22 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
         String role = engineRole(principal);
         Reflection reflection = reflections.computeIfAbsent(projectId, key -> reflect(orgSlug, projectId));
         EngineKey key = new EngineKey(projectId, role);
-        if (!permissionsSourced()) {
-            return tenantEngineStates.computeIfAbsent(key, ignored -> build(reflection, projectId, role, null));
-        }
-        PermissionSet permissions = Principal.SERVICE.equals(role)
-                ? servicePermissions(projectId) : permissionProvider.permissionsFor(projectId);
+        PermissionSet permissions = permissionsOf(projectId, role);
         long version = permissions == null ? NO_DOCUMENT : permissions.version();
-        EngineState cached = tenantEngineStates.get(key);
-        if (cached != null && cached.permissionsVersion() == version) {
-            return cached;
+        Built cached = tenantEngineStates.get(key);
+        if (cached != null && cached.from() == reflection && cached.state().permissionsVersion() == version) {
+            return cached.state();
         }
         EngineState built = build(reflection, projectId, role, permissions);
-        tenantEngineStates.put(key, built);
+        tenantEngineStates.put(key, new Built(reflection, built));
         return built;
+    }
+
+    private PermissionSet permissionsOf(String projectId, String role) {
+        if (!permissionsSourced()) {
+            return null;
+        }
+        return Principal.SERVICE.equals(role) ? servicePermissions(projectId) : permissionProvider.permissionsFor(projectId);
     }
 
     /**
