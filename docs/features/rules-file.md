@@ -109,6 +109,11 @@ posts.user.select.where: "a"._in takes an array or a session variable (line 2, c
 An unknown key, action, operator or variable, a misspelling, a `where` that is missing, or a role
 the engine cannot govern are all errors. A typo cannot grant access.
 
+YAML reads some unquoted values as numbers other than the digits written: `01234` as 668, `0x1F` as 31,
+`1:20` as 80 and `1_000` as 1000. Such a value keeps that reading, and the file still loads, with a
+`yaml_number` warning naming the line and the number it is read as. Quote the value (`"01234"`) to keep
+the text as written.
+
 ## Checking a file
 
 `excalibase validate <file>` reads it exactly as the engine does. Functions and function

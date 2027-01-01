@@ -13,12 +13,15 @@ import org.yaml.snakeyaml.nodes.MappingNode;
 import org.yaml.snakeyaml.nodes.Node;
 import org.yaml.snakeyaml.nodes.NodeId;
 import org.yaml.snakeyaml.nodes.NodeTuple;
+import org.yaml.snakeyaml.nodes.ScalarNode;
 import org.yaml.snakeyaml.nodes.SequenceNode;
 import org.yaml.snakeyaml.nodes.Tag;
 import org.yaml.snakeyaml.representer.Representer;
 import org.yaml.snakeyaml.resolver.Resolver;
 
 import java.io.StringReader;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -31,6 +34,9 @@ final class ConfigText {
     /** What the JSON reader adds for its own programmer: where in its source it was, and which setting of it decides. */
     private static final Pattern READER_DETAIL =
             Pattern.compile("\\s*\\([^()]*\\[Source: [^\\]]*\\]\\)|(?:, from |: enable )`[^`]*`(?: to allow)?");
+
+    /** A whole number written as plain decimal digits: the one form that reads the same in YAML 1.1 and 1.2. */
+    private static final Pattern PLAIN_WHOLE_NUMBER = Pattern.compile("[-+]?(0|[1-9][0-9]*)");
 
     private ConfigText() {
     }
@@ -83,6 +89,47 @@ final class ConfigText {
         } catch (YAMLException e) {
             throw new MetadataDocumentException("yaml: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * The unquoted values that YAML 1.1 reads as a number other than the digits written: a leading 0 (octal), 0x,
+     * 0b, a colon (base 60) or an underscore. They keep today's reading; each is named, with the number it is read
+     * as, so the author can quote it or write the number.
+     */
+    static List<String> numbersReadOtherThanWritten(String text) {
+        if (isJson(text) || text.isBlank()) {
+            return List.of();
+        }
+        LoaderOptions options = yamlOptions();
+        Yaml yaml = new Yaml(new TextDates(options), new Representer(new DumperOptions()), new DumperOptions(),
+                options, new TrueFalseOnly());
+        List<String> found = new ArrayList<>();
+        try {
+            collectNumbers(yaml.compose(new StringReader(text)), yaml, found);
+        } catch (YAMLException e) {
+            // read() has refused or will refuse this text; nothing more to name.
+        }
+        return found;
+    }
+
+    private static void collectNumbers(Node node, Yaml yaml, List<String> found) {
+        if (node instanceof MappingNode mapping) {
+            mapping.getValue().forEach(entry -> collectNumbers(entry.getValueNode(), yaml, found));
+        } else if (node instanceof SequenceNode sequence) {
+            sequence.getValue().forEach(item -> collectNumbers(item, yaml, found));
+        } else if (node instanceof ScalarNode scalar && scalar.isPlain() && readOtherThanWritten(scalar)) {
+            found.add("line " + (scalar.getStartMark().getLine() + 1) + ": " + scalar.getValue()
+                    + " is read as the number " + yaml.load(scalar.getValue())
+                    + "; quote it to keep the text as written, or write the number");
+        }
+    }
+
+    private static boolean readOtherThanWritten(ScalarNode scalar) {
+        String value = scalar.getValue();
+        if (Tag.INT.equals(scalar.getTag())) {
+            return !PLAIN_WHOLE_NUMBER.matcher(value).matches();
+        }
+        return Tag.FLOAT.equals(scalar.getTag()) && (value.indexOf(':') >= 0 || value.indexOf('_') >= 0);
     }
 
     /** The format has no use for anchors or merges, and each is a way for part of a rule to vanish unseen. */

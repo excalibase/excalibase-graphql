@@ -54,6 +54,8 @@ public final class MetadataDocumentParser {
             + "secret reference, or the JWKS and discovery URLs";
 
     private static final String NO_VERIFIER_NOTE = "no_token_verifier";
+    /** An unquoted value that YAML 1.1 reads as another number than the digits written; today's reading is kept. */
+    private static final String YAML_NUMBER_NOTE = "yaml_number";
     private static final String DIFFERS = "jwt: the engine already has token settings of its own (app.auth.*) and this "
             + "section differs; keep them in one place, there or in the document, or make them identical to move them";
 
@@ -140,7 +142,8 @@ public final class MetadataDocumentParser {
     public synchronized MetadataDocument load(String text, long version) {
         Parsed parsed = validated(text, version, System::getenv);
         parsed.notes().stream().filter(note -> !NO_VERIFIER_NOTE.equals(note.code()))
-                .forEach(note -> log.warn("{} version={}", logName(note), version));
+                .forEach(note -> log.warn("{} version={}{}", logName(note), version,
+                        YAML_NUMBER_NOTE.equals(note.code()) ? " " + note.message() : ""));
         return new MetadataDocument(parsed.permissions(), verifierFor(parsed.jwt()));
     }
 
@@ -182,6 +185,8 @@ public final class MetadataDocumentParser {
             throw new MetadataDocumentException("document is larger than 1 MiB");
         }
         JsonNode root = ConfigText.read(text, JSON);
+        List<Note> textNotes = ConfigText.numbersReadOtherThanWritten(text).stream()
+                .map(found -> new Note(YAML_NUMBER_NOTE, found)).toList();
         if (root == null || !root.isObject()) {
             throw new MetadataDocumentException("document: must be an object");
         }
@@ -198,7 +203,7 @@ public final class MetadataDocumentParser {
         try {
             PermissionSet permissions = rules(document, projectId(document), version);
             refuseReserved(permissions);
-            return withJwt(document, permissions, environment);
+            return withJwt(document, permissions, environment, textNotes);
         } catch (MetadataDocumentException e) {
             if (rulesFile == null) {
                 throw e;
@@ -208,8 +213,9 @@ public final class MetadataDocumentParser {
     }
 
     /** The section decides the verifier, or is refused, or is identical to the engine's and adds nothing. */
-    private Parsed withJwt(ObjectNode document, PermissionSet permissions, UnaryOperator<String> environment) {
-        List<Note> notes = new ArrayList<>();
+    private Parsed withJwt(ObjectNode document, PermissionSet permissions, UnaryOperator<String> environment,
+                           List<Note> textNotes) {
+        List<Note> notes = new ArrayList<>(textNotes);
         JwtSettings jwt = null;
         if (document.has(JWT)) {
             if (engineAuth.legacy()) {
