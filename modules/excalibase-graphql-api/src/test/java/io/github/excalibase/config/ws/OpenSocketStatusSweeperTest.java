@@ -16,7 +16,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -40,6 +43,7 @@ class OpenSocketStatusSweeperTest {
     private static final String PROJECT = "p1";
     private static final VaultCredentials CREDS = new VaultCredentials("localhost", "5432", "app_db", "excalibase_app", "secret");
     private static final CloseStatus UNAVAILABLE = new CloseStatus(4503, "project_unavailable");
+    private static final Duration PERIOD = Duration.ofSeconds(30);
 
     private final VaultCredentialService vault = mock(VaultCredentialService.class);
     private final MovableClock clock = new MovableClock();
@@ -173,5 +177,113 @@ class OpenSocketStatusSweeperTest {
         sweeper.sweep();
 
         verify(vault, times(1)).fetchCredentials(null, PROJECT);
+    }
+
+    /** A socket holding a subscription opened under permission document {@code version}. */
+    private WsSession subscribedUnder(long version) throws Exception {
+        WsSession session = openSocket(PROJECT);
+        assertThat(runtime.openedUnder(session, version, runtime.permissionGeneration(session))).isTrue();
+        return session;
+    }
+
+    private OpenSocketStatusSweeper readingPermissions(OpenSocketStatusSweeper.PermissionsVersion permissions) {
+        runtime = WsRuntime.inline();
+        return new OpenSocketStatusSweeper(runtime, projectId -> { }, permissions);
+    }
+
+    @Test
+    @DisplayName("a permission change whose event was lost closes the sockets opened under the older document at the next sweep")
+    void aLostPermissionChangeClosesTheOlderSocketsAtTheNextSweep() throws Exception {
+        AtomicReference<OptionalLong> current = new AtomicReference<>(OptionalLong.of(1));
+        OpenSocketStatusSweeper sweeper = readingPermissions(projectId -> current.get());
+        WsSession subscribed = subscribedUnder(1);
+
+        current.set(OptionalLong.of(2)); // changed, and nobody was told
+        sweeper.sweep();
+
+        verify(subscribed).close(WsClose.PERMISSIONS_CHANGED);
+    }
+
+    @Test
+    @DisplayName("an unchanged document closes nothing, also at the first sweep of a project")
+    void anUnchangedDocumentClosesNothing() throws Exception {
+        OpenSocketStatusSweeper sweeper = readingPermissions(projectId -> OptionalLong.of(1));
+        WsSession subscribed = subscribedUnder(1);
+
+        sweeper.sweep();
+        sweeper.sweep();
+
+        verify(subscribed, never()).close(any(CloseStatus.class));
+        WsSession later = subscribedUnder(1);
+        verify(later, never()).close(any(CloseStatus.class));
+    }
+
+    @Test
+    @DisplayName("a document that cannot be read closes nothing: that is an outage, not a change")
+    void anUnreadableDocumentClosesNothing() throws Exception {
+        OpenSocketStatusSweeper sweeper = readingPermissions(projectId -> OptionalLong.empty());
+        WsSession subscribed = subscribedUnder(1);
+
+        sweeper.sweep();
+
+        verify(subscribed, never()).close(any(CloseStatus.class));
+    }
+
+    @Test
+    @DisplayName("a change taken back before the sweep closes nothing")
+    void aChangeTakenBackBeforeTheSweepClosesNothing() throws Exception {
+        AtomicReference<OptionalLong> current = new AtomicReference<>(OptionalLong.of(1));
+        OpenSocketStatusSweeper sweeper = readingPermissions(projectId -> current.get());
+        WsSession subscribed = subscribedUnder(1);
+
+        current.set(OptionalLong.of(2));
+        current.set(OptionalLong.of(1)); // back before anybody looked
+        sweeper.sweep();
+
+        verify(subscribed, never()).close(any(CloseStatus.class));
+    }
+
+    @Test
+    @DisplayName("each project is asked once per period, at its own moment, so the asks are spread over the period")
+    void eachProjectIsAskedOncePerPeriodAndTheAsksAreSpread() {
+        runtime = WsRuntime.inline();
+        Map<String, Integer> asked = new ConcurrentHashMap<>();
+        Map<Long, Integer> perSecond = new HashMap<>();
+        AtomicReference<Long> now = new AtomicReference<>(0L);
+        OpenSocketStatusSweeper sweeper = new OpenSocketStatusSweeper(runtime, projectId -> {
+            asked.merge(projectId, 1, Integer::sum);
+            perSecond.merge(now.get() / 1000, 1, Integer::sum);
+        });
+        List<String> projects = java.util.stream.IntStream.range(0, 100).mapToObj(i -> "project-" + i).toList();
+        projects.forEach(this::openSocket);
+
+        for (long t = 0; t < PERIOD.toMillis() * 2; t += 1000) {
+            now.set(t);
+            sweeper.sweepDue(t, PERIOD.toMillis());
+        }
+
+        assertThat(asked).hasSize(projects.size());
+        assertThat(asked.values()).as("asks per project in two periods").containsOnly(2);
+        assertThat(perSecond.values().stream().mapToInt(Integer::intValue).max().orElseThrow())
+                .as("most asks in one second, of %d projects", projects.size()).isLessThanOrEqualTo(10);
+    }
+
+    @Test
+    @DisplayName("a project whose sockets are gone is no longer asked about")
+    void aProjectWithoutSocketsIsNoLongerAsked() {
+        runtime = WsRuntime.inline();
+        AtomicInteger checks = new AtomicInteger();
+        OpenSocketStatusSweeper sweeper = new OpenSocketStatusSweeper(runtime, projectId -> checks.incrementAndGet());
+        WsSession subscribed = openSocket(PROJECT);
+        for (long t = 0; t < PERIOD.toMillis(); t += 1000) {
+            sweeper.sweepDue(t, PERIOD.toMillis());
+        }
+        assertThat(checks.get()).isEqualTo(1);
+
+        runtime.release(subscribed);
+        for (long t = PERIOD.toMillis(); t < PERIOD.toMillis() * 3; t += 1000) {
+            sweeper.sweepDue(t, PERIOD.toMillis());
+        }
+        assertThat(checks.get()).isEqualTo(1);
     }
 }
