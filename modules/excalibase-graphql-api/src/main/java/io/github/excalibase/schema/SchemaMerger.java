@@ -76,6 +76,9 @@ final class SchemaMerger {
         if (!source.locksBeforeDelete(table)) {
             target.deleteWithoutLock(key);
         }
+        if (source.isLiveOff(table)) {
+            target.addLiveOffTable(key);
+        }
         if (source.isForeignTable(table)) {
             target.addForeignTable(key);
         }

@@ -309,15 +309,20 @@ public class PostgresSchemaLoader implements SchemaLoader {
      */
     private static void loadTableTraits(JdbcTemplate jdbc, String schema, SchemaInfo info) {
         jdbc.query(PlatformSql.SELECT + """
-            c.relname AS table_name, c.relkind = 'f' AS is_foreign,
+            c.relname AS table_name, c.relkind AS kind, EXISTS (SELECT 1 FROM pg_catalog.pg_publication) AND c.relname NOT IN (
+                SELECT t.tablename FROM pg_catalog.pg_publication_tables t WHERE t.schemaname = ? AND (t.pubname = 'cdc_watcher_pub'
+                    OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_publication WHERE pubname = 'cdc_watcher_pub'))) AS live_off,
               (NOT has_any_column_privilege(c.oid, 'UPDATE') OR row_security_active(c.oid)) AS unlocked
             FROM pg_class c
             JOIN pg_namespace n ON c.relnamespace = n.oid
             WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'f')""", (RowCallbackHandler) rs -> {
                 String table = rs.getString(COL_TABLE_NAME);
-                if (rs.getBoolean("is_foreign")) info.addForeignTable(table);
+                String kind = rs.getString("kind");
+                boolean off = rs.getBoolean("live_off");
+                if ("f".equals(kind) || "p".equals(kind) && off) info.addForeignTable(table);
+                if ("r".equals(kind) && off) info.addLiveOffTable(table);
                 if (rs.getBoolean("unlocked")) info.deleteWithoutLock(table);
-            }, schema);
+            }, schema, schema);
     }
 
     /**

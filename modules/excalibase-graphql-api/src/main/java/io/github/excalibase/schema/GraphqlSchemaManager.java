@@ -577,6 +577,18 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
                                 state.permissionsVersion(), false)));
         // Asked only once the caller has a table they may follow, so a guess at a name costs the database nothing.
         access.ifPresent(granted -> changeStreamChecks.require(projectId, dialect, state.probes()));
+        // The catalog can be minutes old and turning live updates on announces nothing: ask again before refusing.
+        access.filter(granted -> granted.view().isLiveOff(granted.table())).ifPresent(granted -> {
+            boolean sends;
+            try {
+                sends = dialect.sendsChanges(granted.tableRef().schema(), granted.tableRef().table(), state.probes());
+            } catch (DataAccessException e) {
+                throw new SchemaUnavailableException("could not ask whether the table sends changes", e);
+            }
+            if (!sends) {
+                throw new SubscriptionsUnsupportedException(SubscriptionsUnsupportedException.LIVE_OFF + subscriptionKey);
+            }
+        });
         return access;
     }
 

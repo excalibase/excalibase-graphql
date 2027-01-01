@@ -344,6 +344,23 @@ class RealtimeWebSocketHandlerTest {
                 new WebSocketHeartbeat(0), plans, (RequestMetrics) null);
     }
 
+    @Test
+    @DisplayName("a table with live updates off is refused with the name the client asked for")
+    void liveUpdatesOff_isRefusedWithTheClientsName() throws Exception {
+        SchemaInfo schema = new SchemaInfo();
+        schema.setTableSchema("public.orders", "public");
+        schema.addColumn("public.orders", "id", "integer");
+        schema.addPrimaryKey("public.orders", "id");
+        schema.addLiveOffTable("public.orders");
+        String document = StubbedSchemaManager.document("p1",
+                "{\"table\":\"public.orders\",\"role\":\"" + ROLE + "\",\"select\":" + THING_IDS + "}");
+        AccessPlans plans = StubbedSchemaManager.withDocument(schema, document, (sql, params) -> false);
+        var planned = new RealtimeWebSocketHandler(subscriptionService, mapper, (JwtService) null,
+                new WebSocketHeartbeat(0), plans, (RequestMetrics) null);
+
+        assertThat(refusalFor(planned, "orders")).isEqualTo("Live updates are not turned on for this table: orders");
+    }
+
     private static final String THING_IDS = "{\"filter\":{},\"columns\":[\"id\"]}";
 
     private String refusalFor(RealtimeWebSocketHandler planned, String collection) throws Exception {
