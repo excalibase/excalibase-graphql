@@ -1,6 +1,7 @@
 package io.github.excalibase.compiler;
 
 import graphql.language.*;
+import io.github.excalibase.ArrayColumns;
 import io.github.excalibase.FilterCapabilities;
 import io.github.excalibase.FilterColumnKind;
 import io.github.excalibase.errors.ColumnValueCheck;
@@ -28,6 +29,17 @@ public class FilterBuilder {
     private static final String FILTER_NIN = "nin";
     private static final String FILTER_IS = "is";
     private static final Set<String> KNOWN_OPERATORS = knownOperators();
+    /**
+     * Conditions that hold for every row ({@code notIn: []}) and for none ({@code in: []}). They are folded while a
+     * filter is built: an {@code or} holding a true one is true, a {@code not} turns one into the other, and a
+     * finished filter that comes down to true is no filter.
+     */
+    private static final String ALWAYS_TRUE = "1 = 1";
+    private static final String ALWAYS_FALSE = "1 = 0";
+    private static final String NARROWS_NOTHING = "The filter of an update or delete needs a condition that narrows the rows";
+    /** In an update or delete, containment of nothing narrows nothing. */
+    private static final Set<String> CONTAINMENT = Set.of(FILTER_CONTAINS, FILTER_CONTAINED_BY,
+            FILTER_ARRAY_CONTAINS, FILTER_ARRAY_HAS_ALL);
 
     private final SqlDialect dialect;
     private final int maxRows;
@@ -89,7 +101,7 @@ public class FilterBuilder {
                 .findFirst().orElse(null);
         ObjectValue where = whereArg == null ? null : whereObject(whereArg, op);
         if (where != null) {
-            buildFilterConditions(where, alias, params, conditions, tableName);
+            buildFilterConditions(where, alias, params, conditions, tableName, op);
         }
         // RLS predicate is appended AFTER (and independently of) any user filter,
         // so a query that omits `where`/`filter` is still restricted. This funnel
@@ -154,51 +166,104 @@ public class FilterBuilder {
      * Returns true if the field was a logical operator and has been consumed.
      */
     private boolean applyLogicalOperator(ObjectField of, String alias, Map<String, Object> params,
-                                         List<String> conditions, String tableName) {
+                                         List<String> conditions, String tableName, boolean write) {
         String fieldName = of.getName();
         return switch (fieldName) {
-            case "or"  -> applyOrOperator(of, alias, params, conditions, tableName);
-            case "and" -> applyAndOperator(of, alias, params, conditions, tableName);
-            case "not" -> applyNotOperator(of, alias, params, conditions, tableName);
+            case "or"  -> applyOrOperator(of, alias, params, conditions, tableName, write);
+            case "and" -> applyAndOperator(of, alias, params, conditions, tableName, write);
+            case "not" -> applyNotOperator(of, alias, params, conditions, tableName, write);
             default    -> false;
         };
     }
 
     private boolean applyOrOperator(ObjectField of, String alias, Map<String, Object> params,
-                                    List<String> conditions, String tableName) {
+                                    List<String> conditions, String tableName, boolean write) {
         List<String> orParts = new ArrayList<>();
+        boolean anyTrue = false;
+        boolean anyFalse = false;
         for (ObjectValue subOv : filterObjects(of)) {
-            List<String> subConds = new ArrayList<>();
-            buildFilterConditions(subOv, alias, params, subConds, tableName);
-            if (!subConds.isEmpty()) {
+            List<String> subConds = group(of.getName(), subOv, alias, params, tableName, write);
+            if (subConds.equals(List.of(ALWAYS_TRUE))) {
+                anyTrue = true;
+            } else if (subConds.equals(List.of(ALWAYS_FALSE))) {
+                anyFalse = true;
+            } else if (!subConds.isEmpty()) {
                 orParts.add("(" + String.join(AND, subConds) + ")");
             }
         }
-        if (!orParts.isEmpty()) {
+        if (anyTrue) {
+            if (write) throw everyRowPasses(of.getName());
+            conditions.add(ALWAYS_TRUE);
+        } else if (!orParts.isEmpty()) {
             conditions.add("(" + String.join(OR, orParts) + ")");
+        } else if (anyFalse) {
+            conditions.add(ALWAYS_FALSE);
+        } else if (write) {
+            throw emptyGroup(of.getName());
         }
         return true;
     }
 
     private boolean applyAndOperator(ObjectField of, String alias, Map<String, Object> params,
-                                     List<String> conditions, String tableName) {
-        for (ObjectValue subOv : filterObjects(of)) {
-            buildFilterConditions(subOv, alias, params, conditions, tableName);
+                                     List<String> conditions, String tableName, boolean write) {
+        List<ObjectValue> members = filterObjects(of);
+        if (write && members.isEmpty()) throw emptyGroup(of.getName());
+        List<String> all = new ArrayList<>();
+        for (ObjectValue subOv : members) {
+            all.addAll(group(of.getName(), subOv, alias, params, tableName, write));
         }
+        if (write && folded(all).equals(List.of(ALWAYS_TRUE))) throw everyRowPasses(of.getName());
+        conditions.addAll(all);
         return true;
     }
 
     private boolean applyNotOperator(ObjectField of, String alias, Map<String, Object> params,
-                                     List<String> conditions, String tableName) {
+                                     List<String> conditions, String tableName, boolean write) {
         if (!(requireValue(of.getValue()) instanceof ObjectValue notOv)) {
             throw new IllegalArgumentException("'not' takes an object of filters");
         }
-        List<String> subConds = new ArrayList<>();
-        buildFilterConditions(notOv, alias, params, subConds, tableName);
-        if (!subConds.isEmpty()) {
+        List<String> subConds = group(of.getName(), notOv, alias, params, tableName, write);
+        if (subConds.equals(List.of(ALWAYS_TRUE))) {
+            conditions.add(ALWAYS_FALSE);
+        } else if (subConds.equals(List.of(ALWAYS_FALSE))) {
+            if (write) throw everyRowPasses(of.getName());
+            conditions.add(ALWAYS_TRUE);
+        } else if (!subConds.isEmpty()) {
             conditions.add(NOT + "(" + String.join(AND, subConds) + ")");
         }
         return true;
+    }
+
+    /**
+     * The folded conditions of one member of {@code or}, {@code and} or {@code not}. In an update or delete a member
+     * that adds no condition is refused: it narrows nothing.
+     */
+    private List<String> group(String operator, ObjectValue member, String alias, Map<String, Object> params,
+                               String tableName, boolean write) {
+        List<String> conditions = new ArrayList<>();
+        collectConditions(member, alias, params, conditions, tableName, write);
+        List<String> folded = folded(conditions);
+        if (write && folded.isEmpty()) throw emptyGroup(operator);
+        return folded;
+    }
+
+    /**
+     * {@code conditions}, joined by AND, with the constant ones folded: only the false one when one is false, the
+     * true ones left out, and only the true one when nothing else is left. Empty when there was no condition.
+     */
+    private static List<String> folded(List<String> conditions) {
+        if (conditions.contains(ALWAYS_FALSE)) return List.of(ALWAYS_FALSE);
+        List<String> rest = conditions.stream().filter(c -> !ALWAYS_TRUE.equals(c)).toList();
+        return rest.isEmpty() && !conditions.isEmpty() ? List.of(ALWAYS_TRUE) : rest;
+    }
+
+    /** In an update or delete, a group every row passes narrows nothing, also beside other conditions. */
+    private static IllegalArgumentException everyRowPasses(String operator) {
+        return new IllegalArgumentException("'" + operator + "' in an update or delete needs a condition that narrows the rows");
+    }
+
+    private static IllegalArgumentException emptyGroup(String operator) {
+        return new IllegalArgumentException("'" + operator + "' in an update or delete needs at least one filter");
     }
 
     /** The filter objects of an {@code or}/{@code and}: a list of objects, or one object as a list of one. */
@@ -221,15 +286,42 @@ public class FilterBuilder {
     }
 
     public void buildFilterConditions(ObjectValue ov, String alias, Map<String, Object> params, List<String> conditions, String tableName) {
+        buildFilterConditions(ov, alias, params, conditions, tableName, RlsOp.SELECT);
+    }
+
+    /**
+     * As above, for {@code op}. In an update or delete each group and column in the filter must add a condition,
+     * and a containment of nothing or an {@code isNull} without a value is refused, as is a filter that comes down
+     * to one every row passes. In a read, such a filter adds no condition.
+     */
+    public void buildFilterConditions(ObjectValue ov, String alias, Map<String, Object> params, List<String> conditions,
+                                      String tableName, RlsOp op) {
+        boolean write = op == RlsOp.UPDATE || op == RlsOp.DELETE;
+        List<String> own = new ArrayList<>();
+        collectConditions(ov, alias, params, own, tableName, write);
+        List<String> folded = folded(own);
+        if (folded.equals(List.of(ALWAYS_TRUE))) {
+            if (write) throw new IllegalArgumentException(NARROWS_NOTHING);
+            return;
+        }
+        conditions.addAll(folded);
+    }
+
+    private void collectConditions(ObjectValue ov, String alias, Map<String, Object> params, List<String> conditions,
+                                   String tableName, boolean write) {
         long left = BoundValues.left();
         for (ObjectField of : ov.getObjectFields()) {
-            if (applyLogicalOperator(of, alias, params, conditions, tableName)) continue;
+            if (applyLogicalOperator(of, alias, params, conditions, tableName, write)) continue;
             requireColumn(tableName, of.getName());
             if (!(requireValue(of.getValue()) instanceof ObjectValue filterObj)) {
                 throw new IllegalArgumentException("The filter on column '" + of.getName()
                         + "' must be an object of operators");
             }
-            applyColumnFilter(of.getName(), filterObj, alias, params, conditions, tableName);
+            if (write && filterObj.getObjectFields().isEmpty()) {
+                throw new IllegalArgumentException("The filter on column '" + of.getName()
+                        + "' of an update or delete needs at least one operator");
+            }
+            applyColumnFilter(of.getName(), filterObj, alias, params, conditions, tableName, write);
         }
         // An object that binds nothing is still read, and written into the SQL, once for every field using it.
         if (BoundValues.left() == left) BoundValues.spend(1);
@@ -250,7 +342,7 @@ public class FilterBuilder {
      * e.g. {@code first_name: { eq: "MARY", neq: "JOHN" }}
      */
     private void applyColumnFilter(String col, ObjectValue filterObj, String alias,
-                                   Map<String, Object> params, List<String> conditions, String tableName) {
+                                   Map<String, Object> params, List<String> conditions, String tableName, boolean write) {
         String paramCast = resolveParamCast(col, tableName);
         String colRef = alias + "." + dialect.quoteIdentifier(col);
         if (schemaInfo != null && tableName != null) {
@@ -259,8 +351,41 @@ public class FilterBuilder {
         }
 
         for (ObjectField op : filterObj.getObjectFields()) {
+            if (write) requireNarrowing(op, col, tableName);
             dispatchOperator(op, col, colRef, paramCast, params, conditions, tableName);
         }
+    }
+
+    /**
+     * In an update or delete, an operator that would hold for every row is refused: containment of an empty list or
+     * object (also as text on a JSON or array column), and {@code isNull}/{@code isNotNull} without a value.
+     */
+    private void requireNarrowing(ObjectField op, String col, String tableName) {
+        Value<?> operand = resolveVariable(op.getValue());
+        if (CONTAINMENT.contains(op.getName()) && isEmptyOperand(operand, col, tableName)) {
+            throw new IllegalArgumentException("'" + op.getName() + "' on column '" + col
+                    + "' of an update or delete needs a list or object that is not empty");
+        }
+        if ((FILTER_IS_NULL.equals(op.getName()) || FILTER_IS_NOT_NULL.equals(op.getName()))
+                && (operand == null || operand instanceof NullValue)) {
+            throw new IllegalArgumentException("'" + op.getName() + "' on column '" + col
+                    + "' of an update or delete needs true or false");
+        }
+    }
+
+    private boolean isEmptyOperand(Value<?> operand, String col, String tableName) {
+        FilterColumnKind kind = schemaInfo == null || tableName == null ? null
+                : FilterColumns.kindOf(schemaInfo, tableName, col);
+        return switch (operand) {
+            // Judged as it binds, with every variable inside the list resolved: [$x] with $x = [] is {{}}.
+            case ArrayValue list when kind == FilterColumnKind.ARRAY -> ArrayColumns.holdsNoElement(jsonString(list));
+            case StringValue text when kind == FilterColumnKind.ARRAY -> ArrayColumns.holdsNoElement(text.getValue());
+            case ArrayValue list -> list.getValues().isEmpty();
+            case ObjectValue object -> object.getObjectFields().isEmpty();
+            case StringValue text when kind == FilterColumnKind.JSON ->
+                    Set.of("{}", "[]").contains(text.getValue().replaceAll("\\s", ""));
+            case null, default -> false;
+        };
     }
 
     /**
@@ -288,12 +413,33 @@ public class FilterBuilder {
         return colType != null ? dialect.paramCast(colType) : "";
     }
 
+    /** Operators that compare a column with one value. */
+    private static final Set<String> ONE_VALUE_OPERATORS = Set.of(FILTER_EQ, FILTER_NEQ, FILTER_GT, FILTER_GTE,
+            FILTER_LT, FILTER_LTE, FILTER_LIKE, FILTER_ILIKE, FILTER_STARTS_WITH, FILTER_ENDS_WITH, FILTER_CONTAINS,
+            FILTER_REGEX, FILTER_IREGEX);
+
+    /**
+     * A list or object given where one value is meant is refused, inline or through a variable, on every column but
+     * a JSON or array one, whose operators take such values.
+     */
+    private void requireOneValue(String tableName, String col, ObjectField op) {
+        if (!ONE_VALUE_OPERATORS.contains(op.getName()) || schemaInfo == null || tableName == null) return;
+        FilterColumnKind kind = FilterColumns.kindOf(schemaInfo, tableName, col);
+        if (kind == FilterColumnKind.JSON || kind == FilterColumnKind.ARRAY) return;
+        Value<?> operand = resolveVariable(op.getValue());
+        if (operand instanceof ArrayValue || operand instanceof ObjectValue) {
+            throw new IllegalArgumentException("Filter operator '" + op.getName() + "' on column '" + col
+                    + "' takes one value, not a list or object");
+        }
+    }
+
     /** Dispatches a single operator to its matching handler group. */
     private void dispatchOperator(ObjectField field, String col, String colRef, String paramCast,
                                   Map<String, Object> params, List<String> conditions, String tableName) {
         String opName = field.getName();
         requireSupported(tableName, col, opName);
         ObjectField op = new ObjectField(opName, operand(field.getValue()));
+        requireOneValue(tableName, col, op);
         if ((IN_OPERATORS.contains(opName) || KEY_OPERATORS.contains(opName)) && op.getValue() instanceof ArrayValue list) {
             BoundValues.spendItems(list);
         }
@@ -520,7 +666,7 @@ public class FilterBuilder {
         boolean negate = FILTER_NOT_IN.equals(opName) || FILTER_NIN.equals(opName);
         if (av.getValues().isEmpty()) {
             // Nothing is in an empty list; everything is outside it.
-            if (!negate) conditions.add("1 = 0");
+            conditions.add(negate ? ALWAYS_TRUE : ALWAYS_FALSE);
             return;
         }
         String suffix = negate ? "_notin" : "_in";

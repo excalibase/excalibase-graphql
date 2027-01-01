@@ -117,7 +117,7 @@ final class PostgresCollectionWrites {
         Argument filterArg = shared.findArg(field, ARG_FILTER);
         ObjectValue filter = filterArg == null ? null : shared.filterBuilder().whereObject(filterArg, op);
         if (filter != null) {
-            shared.filterBuilder().buildFilterConditions(filter, inner, params, conditions, table);
+            shared.filterBuilder().buildFilterConditions(filter, inner, params, conditions, table, op);
         }
         // The permission filter applies to bulk-by-filter mutations too, on the inner alias.
         shared.filterBuilder().appendRlsConditions(conditions, table, inner, params, op);
