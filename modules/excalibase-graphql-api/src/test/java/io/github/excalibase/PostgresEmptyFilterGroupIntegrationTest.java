@@ -65,6 +65,7 @@ class PostgresEmptyFilterGroupIntegrationTest extends EmptyFilterGroupContract {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
+            {}                                  | needs a condition that narrows the rows
             { id: { notIn: [] } }               | needs a condition that narrows the rows
             { or: [] }                          | 'or' in an update or delete
             { not: {} }                         | 'not' in an update or delete

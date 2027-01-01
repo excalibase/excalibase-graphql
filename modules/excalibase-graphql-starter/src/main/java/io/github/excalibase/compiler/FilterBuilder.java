@@ -291,8 +291,8 @@ public class FilterBuilder {
 
     /**
      * As above, for {@code op}. In an update or delete each group and column in the filter must add a condition,
-     * and a containment of nothing or an {@code isNull} without a value is refused, as is a filter that comes down
-     * to one every row passes. In a read, such a filter adds no condition.
+     * and a containment of nothing or an {@code isNull} without a value is refused, as is a filter that is empty or
+     * comes down to one every row passes. In a read, such a filter adds no condition.
      */
     public void buildFilterConditions(ObjectValue ov, String alias, Map<String, Object> params, List<String> conditions,
                                       String tableName, RlsOp op) {
@@ -300,6 +300,7 @@ public class FilterBuilder {
         List<String> own = new ArrayList<>();
         collectConditions(ov, alias, params, own, tableName, write);
         List<String> folded = folded(own);
+        if (write && folded.isEmpty()) throw new IllegalArgumentException(NARROWS_NOTHING);
         if (folded.equals(List.of(ALWAYS_TRUE))) {
             if (write) throw new IllegalArgumentException(NARROWS_NOTHING);
             return;

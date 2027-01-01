@@ -169,6 +169,18 @@ abstract class EmptyFilterGroupContract extends EngineIntegrationTest {
         assertThat(rows()).isEqualTo(SEEDED);
     }
 
+    /** An empty where, inline or as a variable, is refused like one every row passes. */
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            {}      |       |
+            $g      | WHERE | {}
+            """)
+    void updateAndDelete_withAnEmptyWhere_areRefused_andLeaveEveryRow(String where, String type, String value) {
+        assertRefused(write("update", where, type, value), NARROWS);
+        assertRefused(write("delete", where, type, value), NARROWS);
+        assertThat(rows()).isEqualTo(SEEDED);
+    }
+
     /** REST: filters that every row passes are refused. */
     @ParameterizedTest
     @ValueSource(strings = {"id=notin.()", "id=not.in.()", "id=notin.()&name=not.in.()"})

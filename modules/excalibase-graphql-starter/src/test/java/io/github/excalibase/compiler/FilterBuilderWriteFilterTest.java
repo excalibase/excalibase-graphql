@@ -167,10 +167,11 @@ class FilterBuilderWriteFilterTest {
         assertThat(build(where, RlsOp.SELECT)).isEmpty();
     }
 
-    /** {@code where: {}} is taken as before. */
+    /** {@code where: {}} is refused in a write and adds no condition to a read. */
     @Test
-    void anEmptyWhere_addsNoCondition() {
-        assertThat(build("{}", RlsOp.DELETE)).isEmpty();
+    void anEmptyWhere_isRefusedInAWrite() {
+        assertThatThrownBy(() -> build("{}", RlsOp.DELETE)).isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("The filter of an update or delete needs a condition that narrows the rows");
         assertThat(build("{}", RlsOp.SELECT)).isEmpty();
     }
 }
