@@ -150,6 +150,17 @@ public final class ProvisioningPermissionProvider implements PermissionProvider 
         }
     }
 
+    /** A held copy older than {@code maxAgeMs} counts as expired, so this read asks the control plane again. */
+    @Override
+    public PermissionSet permissionsReadWithin(String projectId, long maxAgeMs) {
+        long nowMs = clock.getAsLong();
+        Cached current = cache.get(projectId);
+        if (current != null && isFresh(current, nowMs) && nowMs - current.fetchedAt() > maxAgeMs) {
+            cache.replace(projectId, current, new Cached(current.permissions(), nowMs - policy.ttlMillis()));
+        }
+        return permissionsFor(projectId);
+    }
+
     /** The read of the project under way, or one started now. */
     private ControlPlaneRead<Outcome> joinRead(String projectId) {
         ControlPlaneRead<Outcome> mine = new ControlPlaneRead<>();

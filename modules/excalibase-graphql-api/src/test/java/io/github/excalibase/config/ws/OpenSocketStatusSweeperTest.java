@@ -286,4 +286,31 @@ class OpenSocketStatusSweeperTest {
         }
         assertThat(checks.get()).isEqualTo(1);
     }
+
+    @Test
+    @DisplayName("a permission read that hangs holds neither the status checks nor a second read of the same project")
+    void aHangingPermissionReadHoldsNeitherTheStatusChecksNorASecondRead() throws Exception {
+        runtime = WsRuntime.inline();
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger reads = new AtomicInteger();
+        AtomicInteger statusChecks = new AtomicInteger();
+        openSocket(PROJECT);
+        OpenSocketStatusSweeper sweeper = new OpenSocketStatusSweeper(runtime, projectId -> statusChecks.incrementAndGet(),
+                projectId -> {
+                    reads.incrementAndGet();
+                    try {
+                        release.await();
+                    } catch (InterruptedException _) {
+                        Thread.currentThread().interrupt();
+                    }
+                    return OptionalLong.empty();
+                }).start(Duration.ofMillis(20));
+        try {
+            await().atMost(Duration.ofSeconds(5)).until(() -> statusChecks.get() >= 5);
+            assertThat(reads.get()).as("reads started while the first one hangs").isEqualTo(1);
+        } finally {
+            release.countDown();
+            sweeper.stop();
+        }
+    }
 }
