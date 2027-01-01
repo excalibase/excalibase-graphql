@@ -1,6 +1,8 @@
 package io.github.excalibase.mongodb;
 
+import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.rls.Assignment;
+import io.github.excalibase.rls.BooleanWords;
 import io.github.excalibase.rls.LogicOperator;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.Policy;
@@ -10,10 +12,16 @@ import io.github.excalibase.rls.Rule;
 import io.github.excalibase.rls.RuleOperator;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.rls.VariableResolver;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.time.DateTimeException;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Supplier;
 import io.github.excalibase.rls.FieldType;
 
 /**
@@ -28,18 +36,28 @@ import io.github.excalibase.rls.FieldType;
  */
 final class RowSecurity {
 
+    private static final Logger log = LoggerFactory.getLogger(RowSecurity.class);
+
     private final Catalog catalog;
     private final List<Policy> policies;
+    /** Policies with a true/false value that is not a true/false word: what they guard reaches nothing. */
+    private final Set<Policy> unreadable;
 
     RowSecurity(Catalog catalog, List<Policy> policies) {
         this.catalog = catalog;
         this.policies = List.copyOf(policies);
-        validateAll(catalog, this.policies);
+        this.unreadable = validateAll(catalog, this.policies);
     }
 
-    /** Refuses a policy the engine cannot enforce exactly; the write checks go through the same rules as the filters. */
-    static void validateAll(Catalog catalog, List<Policy> policies) {
-        policies.forEach(policy -> validate(catalog, policy));
+    /**
+     * Refuses a policy the engine cannot enforce exactly; the write checks go through the same rules as the filters.
+     *
+     * @return the policies kept with a warning because a true/false value in them is not a true/false word
+     */
+    static Set<Policy> validateAll(Catalog catalog, List<Policy> policies) {
+        Set<Policy> unreadable = Collections.newSetFromMap(new IdentityHashMap<>());
+        policies.forEach(policy -> validate(catalog, policy, unreadable));
+        return unreadable;
     }
 
     /** A policy that names no declared collection would never apply, and a mistyped DENY would fail open. */
@@ -82,9 +100,13 @@ final class RowSecurity {
     }
 
     private Cond filterFor(CollectionDef def, UserContext caller, Operation operation, VariableResolver resolver) {
+        List<Policy> scope = inScope(def.name(), caller, operation);
+        if (scope.stream().anyMatch(unreadable::contains)) {
+            return Cond.NEVER;
+        }
         List<Tri> allows = new ArrayList<>();
         List<Tri> denies = new ArrayList<>();
-        for (Policy policy : inScope(def.name(), caller, operation)) {
+        for (Policy policy : scope) {
             Tri compiled = policy(def, policy, resolver);
             if (compiled == null) {
                 continue;
@@ -137,28 +159,49 @@ final class RowSecurity {
     }
 
     private static Object value(FieldKind kind, String field, Rule rule, VariableResolver resolver) {
-        return policyValue(kind, field, resolver.resolve(rule.value(), rule.fieldType()));
+        Object resolved = claimed(rule.value(), () -> resolver.resolve(rule.value(), rule.fieldType()));
+        return policyValue(kind, field, rule.value(), resolved);
     }
 
     private static List<Object> values(FieldKind kind, String field, Rule rule, VariableResolver resolver) {
         List<Object> converted = new ArrayList<>();
-        for (Object item : resolver.resolveList(rule.value(), rule.fieldType())) {
-            converted.add(policyValue(kind, field, item));
+        for (Object item : claimed(rule.value(), () -> resolver.resolveList(rule.value(), rule.fieldType()))) {
+            converted.add(policyValue(kind, field, rule.value(), item));
         }
         return converted;
     }
 
     /**
-     * A caller's claim that cannot be the declared type is the server's problem, not a request the caller can
-     * fix: it must not surface a {@link RequestException}, whose message names the policy's field to the caller.
+     * A caller's claim that cannot be the declared type is answered as the SQL path answers it; the answer names the
+     * variable, never its value or the policy's field.
      */
-    private static Object policyValue(FieldKind kind, String field, Object resolved) {
+    private static Object policyValue(FieldKind kind, String field, String text, Object resolved) {
         try {
             return ValueCodec.toBson(kind, resolved, field);
         } catch (RequestException e) {
-            throw new IllegalStateException("A claim cannot be applied to the permission on \"" + field + "\": "
-                    + e.getMessage(), e);
+            if (!isClaim(text)) {
+                throw new IllegalStateException("A claim cannot be applied to the permission on \"" + field + "\": "
+                        + e.getMessage(), e);
+            }
+            throw invalidClaim(text);
         }
+    }
+
+    /** {@code resolve}'s value; a claim it cannot read as the rule's type is refused as the SQL path refuses it. */
+    static <T> T claimed(String text, Supplier<T> resolve) {
+        try {
+            return resolve.get();
+        } catch (IllegalArgumentException | DateTimeException e) {
+            if (text == null || !isClaim(text) || String.valueOf(e.getMessage()).startsWith("Unknown variable")) {
+                throw e;
+            }
+            throw invalidClaim(text);
+        }
+    }
+
+    static PermissionEvaluationException invalidClaim(String text) {
+        return new PermissionEvaluationException(PermissionEvaluationException.INVALID_SESSION_VARIABLE,
+                "Session variable " + text.substring(2, text.length() - 2).trim() + " does not fit the field's type");
     }
 
     /** {@code _id} and {@code id} are the same field; anything else is taken as written. */
@@ -199,7 +242,7 @@ final class RowSecurity {
 
     // ---- startup validation ----
 
-    private static void validate(Catalog catalog, Policy policy) {
+    private static void validate(Catalog catalog, Policy policy, Set<Policy> unreadable) {
         requireDeclared(catalog, "Policy", policy.name(), policy.resource());
         for (CollectionDef def : catalog.all()) {
             if (!ResourceMatcher.matches(policy.resource(), def.name())) {
@@ -208,11 +251,11 @@ final class RowSecurity {
             if (!policy.relations().isEmpty()) {
                 throw refuse(policy, "uses relationship predicates, which cannot be enforced on MongoDB yet");
             }
-            policy.rules().forEach(rule -> validate(policy, def, rule));
+            policy.rules().forEach(rule -> validate(policy, def, rule, unreadable));
         }
     }
 
-    private static void validate(Policy policy, CollectionDef def, Rule rule) {
+    private static void validate(Policy policy, CollectionDef def, Rule rule, Set<Policy> unreadable) {
         String field = fieldName(rule.field());
         if (!def.declares(field)) {
             throw refuse(policy, "rule on \"" + rule.field() + "\", which " + def.name()
@@ -237,13 +280,34 @@ final class RowSecurity {
             throw refuse(policy, operator + " pattern on \"" + field + "\" ends in an escape or is over the size limits");
         }
         if (rule.value() != null && !isClaim(rule.value()) && !text && !isNullTest(operator)) {
+            checkValue(policy, kind, field, rule, unreadable);
+        }
+    }
+
+    /** A true/false value that is not a true/false word keeps the engine up, and what the policy guards closed. */
+    private static void checkValue(Policy policy, FieldKind kind, String field, Rule rule, Set<Policy> unreadable) {
+        if (kind == FieldKind.BOOLEAN && !trueFalseWords(rule)) {
+            log.warn("Policy \"{}\" has a value on the true/false field \"{}\" that is not a true/false word: "
+                    + "the policy grants no access until it is fixed", policy.name(), field);
+            unreadable.add(policy);
+        } else {
             checkLiteral(policy, kind, field, rule);
         }
     }
 
     /** Same test as rls-core's resolver: only {@code {{name}}} is a claim, anything else is a literal. */
-    private static boolean isClaim(String value) {
+    static boolean isClaim(String value) {
         return value.startsWith("{{") && value.endsWith("}}");
+    }
+
+    private static boolean trueFalseWords(Rule rule) {
+        boolean list = rule.operator() == RuleOperator.IN || rule.operator() == RuleOperator.NOT_IN;
+        for (String word : list ? rule.value().split(",") : new String[] {rule.value()}) {
+            if (BooleanWords.read(word).isEmpty()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isNullTest(RuleOperator operator) {

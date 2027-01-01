@@ -61,16 +61,20 @@ final class WriteSecurity {
         Map<String, Object> values = new LinkedHashMap<>();
         grant.presets().forEach((field, text) -> {
             FieldKind kind = def.kindOf(field);
-            values.put(field, preset(kind, field, resolver.resolve(text, kind.ruleType())));
+            Object resolved = RowSecurity.claimed(text, () -> resolver.resolve(text, kind.ruleType()));
+            values.put(field, preset(kind, field, text, resolved));
         });
         return values;
     }
 
     /** A claim that cannot be the declared type is the server's problem: the caller cannot fix it. */
-    private static Object preset(FieldKind kind, String field, Object resolved) {
+    private static Object preset(FieldKind kind, String field, String text, Object resolved) {
         try {
             return ValueCodec.toBson(kind, resolved, field);
         } catch (RequestException e) {
+            if (RowSecurity.isClaim(text)) {
+                throw RowSecurity.invalidClaim(text);
+            }
             throw new IllegalStateException("A claim cannot be applied to the preset on \"" + field + "\": " + e.getMessage(), e);
         }
     }

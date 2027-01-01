@@ -1,6 +1,7 @@
 package io.github.excalibase.mongodb;
 
 import io.github.excalibase.errors.DataError;
+import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.security.PermissionErrors;
 import io.github.excalibase.spi.DocumentRestRequest;
@@ -96,6 +97,8 @@ final class MongoRest {
             };
         } catch (PermissionCheckException e) {
             return failure(403, PermissionCheckException.CODE, e.getMessage());
+        } catch (PermissionEvaluationException e) {
+            return failure(400, e.code(), e.getMessage());
         } catch (RequestException e) {
             return failure(400, BAD_REQUEST, e.getMessage());
         } catch (AnswerTooLargeException e) {
@@ -316,6 +319,9 @@ final class MongoRest {
         }
         if (extensions instanceof Map<?, ?> map && DataError.RESULT_TOO_LARGE.equals(map.get("code"))) {
             return tooLarge(message, map);
+        }
+        if (extensions instanceof Map<?, ?> map && PermissionEvaluationException.INVALID_SESSION_VARIABLE.equals(map.get("code"))) {
+            return failure(400, PermissionEvaluationException.INVALID_SESSION_VARIABLE, message);
         }
         if (INTERNAL_MESSAGE.equals(message)) {
             return failure(500, INTERNAL, message);
