@@ -5,6 +5,8 @@ import io.github.excalibase.ArrayColumns;
 import io.github.excalibase.FilterCapabilities;
 import io.github.excalibase.FilterColumnKind;
 import io.github.excalibase.errors.ColumnValueCheck;
+import io.github.excalibase.errors.DataError;
+import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.schema.TableAccess;
 import io.github.excalibase.schema.introspection.FilterColumns;
@@ -544,11 +546,19 @@ public class FilterBuilder {
     /** A filtered column: its table and name, its qualified reference and the cast its parameters take. */
     private record ColumnRef(String table, String column, String ref, String paramCast) {}
 
-    /** {@code value} bound as the column's type holds it, e.g. a bigint sent as the string reads return. */
+    /**
+     * {@code value} bound as the column's type holds it, e.g. a bigint sent as the string reads return. A value the
+     * type cannot hold is refused naming the column.
+     */
     private Object typedValue(String tableName, String col, Object value) {
         if (schemaInfo == null || tableName == null) return value;
         String type = schemaInfo.getColumnType(tableName, col);
-        return dialect.bindValue(type, NumericInput.coerce(type, ColumnValueCheck.comparable(type, value)));
+        try {
+            return dialect.bindValue(type, NumericInput.coerce(type, ColumnValueCheck.comparable(type, value)));
+        } catch (DataErrorException e) {
+            DataError named = e.error().withColumn(col);
+            throw named == e.error() ? e : new DataErrorException(named, e);
+        }
     }
 
     /** Refuses a value the column's type cannot hold, naming the column, before the query runs. */

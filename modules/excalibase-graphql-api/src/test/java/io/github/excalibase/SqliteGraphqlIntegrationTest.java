@@ -281,6 +281,20 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
         assertThat(error("{ mainCustomers(where: { meta: { contains: \"a\" } }) { id } }")).contains("contains");
     }
 
+    @Test
+    @Order(21)
+    void invalidTimestampNamesTheColumn() {
+        assertThat(error("{ mainEvents(where: { at: { eq: \"not a time\" } }) { id } }"))
+                .startsWith("Invalid value for column 'at': ");
+    }
+
+    @Test
+    @Order(22)
+    void nonBase64BytesNamesTheColumn() {
+        assertThat(error("{ mainEveryType(where: { c_blob: { eq: \"%%%\" } }) { id } }"))
+                .startsWith("Invalid value for column 'c_blob': ");
+    }
+
     /** The values of 300 rows as the API answers them, repeated to make a list of {@code count}. */
     private List<JsonNode> valuesOf(String column, int count) {
         List<JsonNode> values = new ArrayList<>();

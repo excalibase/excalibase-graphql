@@ -7,6 +7,7 @@ import graphql.language.Selection;
 import graphql.parser.Parser;
 import io.github.excalibase.FilterCapabilities;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.schema.SchemaInfo;
 import org.junit.jupiter.api.BeforeEach;
@@ -349,6 +350,26 @@ class FilterBuilderTest {
 
             assertThat(pairs).isEmpty();
         }
+    }
+
+    @Test
+    @DisplayName("a value the dialect refuses before SQL names its column")
+    void dialectRefusalNamesTheColumn() {
+        SchemaInfo schema = new SchemaInfo();
+        schema.addColumn("events", "at", "some_type");
+        when(dialect.bindValue(anyString(), any()))
+                .thenThrow(new DataErrorException(DataError.invalidValue(null, "Invalid timestamp: x")));
+        FilterBuilder fb = new FilterBuilder(dialect, 100, schema, "public");
+        Field field = parseField("{ events(where: { at: { eq: \"x\" } }) { id } }");
+
+        Map<String, Object> params = new HashMap<>();
+        List<String> conditions = new ArrayList<>();
+
+        assertThatThrownBy(() -> fb.buildWhereConditions(field, "t", params, conditions, "events"))
+                .isInstanceOfSatisfying(DataErrorException.class, e -> {
+                    assertThat(e.error().column()).isEqualTo("at");
+                    assertThat(e.getMessage()).isEqualTo("Invalid value for column 'at': Invalid timestamp: x");
+                });
     }
 
     @Nested
