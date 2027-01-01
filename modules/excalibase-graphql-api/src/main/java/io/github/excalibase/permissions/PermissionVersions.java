@@ -25,4 +25,14 @@ public final class PermissionVersions {
             return OptionalLong.empty();
         }
     }
+
+    /** As {@link #current}, with a held copy older than {@code maxAgeMs} read again first. */
+    public OptionalLong readWithin(String projectId, long maxAgeMs) {
+        try {
+            return OptionalLong.of(permissions.permissionsReadWithin(projectId, maxAgeMs).version());
+        } catch (RuntimeException e) {
+            log.warn("Permissions of project {} cannot be read: {}", projectId, e.toString());
+            return OptionalLong.empty();
+        }
+    }
 }

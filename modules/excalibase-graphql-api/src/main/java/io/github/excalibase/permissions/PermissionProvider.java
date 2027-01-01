@@ -18,6 +18,14 @@ public interface PermissionProvider extends ProjectCacheEvictor {
     PermissionSet permissionsFor(String projectId);
 
     /**
+     * As {@link #permissionsFor}, but a held copy fetched more than {@code maxAgeMs} ago is read again first, so a
+     * change made after that fetch is seen. By default every read is current.
+     */
+    default PermissionSet permissionsReadWithin(String projectId, long maxAgeMs) {
+        return permissionsFor(projectId);
+    }
+
+    /**
      * Asks to be told when a refresh replaces a held document with a different one: the project and the new
      * version. A refresh that follows an eviction is not reported, the eviction is the signal there.
      */

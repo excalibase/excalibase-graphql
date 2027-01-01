@@ -391,7 +391,7 @@ public class AppConfig {
         return new NoPermissionSource();
     }
 
-    /** How often each project with open sockets is asked after: twice per status TTL, so a lost suspension closes them within about a minute, and once per permission TTL, so a lost permission change does too. */
+    /** How often each project with open sockets is asked after: twice per status TTL, so a lost suspension closes them within about a minute, and its permissions with a copy at most half a period old, so a lost permission change closes them within about 50 s. */
     private static final Duration SOCKET_SWEEP_PERIOD = Duration.ofSeconds(30);
 
     /**
@@ -420,7 +420,9 @@ public class AppConfig {
         PermissionVersions permissionVersions = new PermissionVersions(permissionProvider);
         OpenSocketStatusSweeper sweeper = dataSourceManager == null ? null
                 : new OpenSocketStatusSweeper(webSockets, projectId -> dataSourceManager.getDatabase(null, projectId),
-                        permissionProvider.configured() ? permissionVersions::current : projectId -> OptionalLong.empty())
+                        permissionProvider.configured()
+                                ? projectId -> permissionVersions.readWithin(projectId, SOCKET_SWEEP_PERIOD.toMillis() / 2)
+                                : projectId -> OptionalLong.empty())
                         .start(SOCKET_SWEEP_PERIOD);
         if (dataSourceManager != null) {
             dataSourceManager.onProjectUnavailable(webSockets::closeProjectUnavailable);
