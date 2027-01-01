@@ -37,6 +37,10 @@ public final class ColumnValueCheck {
             .builder().maxNameLength(Integer.MAX_VALUE).maxStringLength(Integer.MAX_VALUE)
             .maxNumberLength(Integer.MAX_VALUE).maxNestingDepth(Integer.MAX_VALUE).build()).build();
     private static final Pattern UUID_HEX = Pattern.compile("[0-9a-fA-F]{32}");
+    /** Binary types in every database's names: a value that starts with {@code \x} is hex there. */
+    private static final Set<String> BINARIES = Set.of("bytea", "binary", "varbinary", "tinyblob", "blob",
+            "mediumblob", "longblob");
+    private static final Pattern HEX_PAIRS = Pattern.compile("\\\\x(?:[0-9a-fA-F]{2})*");
 
     private ColumnValueCheck() {
     }
@@ -119,6 +123,11 @@ public final class ColumnValueCheck {
 
     /** The kind of value {@code type} needs when {@code text} is not one, else null. */
     private static String expectedType(String type, String text) {
+        if (BINARIES.contains(type)) {
+            // Other text is taken as each database takes it today; only the hex form is read here, so it must be whole.
+            return text.startsWith("\\x") && !HEX_PAIRS.matcher(text).matches() ? "\\x followed by pairs of hex digits"
+                    : null;
+        }
         if ("uuid".equals(type)) {
             return isUuid(text) ? null : "a uuid";
         }

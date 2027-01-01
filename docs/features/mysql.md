@@ -156,6 +156,9 @@ CREATE TABLE product_detail (
 | `TIME` | `"838:59:59"`, as stored (past 24 hours, negative) | the same form |
 | `BINARY`, `VARBINARY`, `BLOB`, `BIT` | `\x00ff10` (`\x` and lowercase hex), as Postgres `bytea` | the same form |
 
+A binary filter value that starts with `\x` but is not followed by pairs of hex digits is refused, naming the column;
+other text is compared as the bytes of the text.
+
 ### Views
 
 Read-only GraphQL types are generated for MySQL views:

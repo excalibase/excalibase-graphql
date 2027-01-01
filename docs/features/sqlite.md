@@ -70,6 +70,9 @@ enum-like column is text and orders as text.
 | `BLOB` | `\x` hex |
 | `UUID` | string |
 
+A `BLOB` value is written and filtered as `\x` hex or as base64; a filter value that starts with `\x` but is not
+followed by pairs of hex digits is refused, naming the column.
+
 ## Filters
 
 `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `notIn`, `like`, `ilike`, `startsWith`, `endsWith`, `contains`

@@ -191,4 +191,18 @@ class ColumnValueCheckTest {
         String longKey = "{\"" + "k".repeat(300_000) + "\":1}";
         assertThatCode(() -> ColumnValueCheck.requireJson("t", "meta", longKey)).doesNotThrowAnyException();
     }
+
+    @Test
+    void aBinaryValueWithBadHexIsRefusedNamingTheColumn() {
+        for (String type : new String[] {"bytea", "blob", "varbinary", "binary"}) {
+            assertThatThrownBy(() -> ColumnValueCheck.require("t", "data", type, "\\xzz")).as(type)
+                    .isInstanceOfSatisfying(DataErrorException.class, e -> assertThat(e.error().column()).isEqualTo("data"));
+            assertThatThrownBy(() -> ColumnValueCheck.require("t", "data", type, "\\x623")).as(type)
+                    .hasMessage("Invalid value for column 'data' of t: \"\\x623\" is not \\x followed by pairs of hex digits");
+            assertThatCode(() -> ColumnValueCheck.require("t", "data", type, "\\x6231")).as(type)
+                    .doesNotThrowAnyException();
+            assertThatCode(() -> ColumnValueCheck.require("t", "data", type, "raw text")).as(type)
+                    .doesNotThrowAnyException();
+        }
+    }
 }
