@@ -126,15 +126,26 @@ public final class SqliteSql implements DialectSql {
     }
 
     /**
-     * A timestamp column in the one text form the engine writes, {@code yyyy-MM-ddTHH:mm:ss.SSSSSS[Z]}. SQLite's
-     * own {@code CURRENT_TIMESTAMP} default writes {@code yyyy-MM-dd HH:mm:ss}, and text of the two forms
-     * compares by its separator, not by the instant, so a row written by a default would be filtered wrongly.
+     * A timestamp column as the one text form the engine writes, {@code yyyy-MM-ddTHH:mm:ss.SSSSSS[Z]}, so that
+     * comparing the text compares the instants. Text already in that form passes as it is. Other ISO text ({@code T}
+     * or a space, a fraction of any length, a zone of {@code Z}, {@code +HH:MM}, {@code +HHMM} or {@code +HH}, or
+     * none) is read as the engine reads it: shifted to UTC with a zone, its offset dropped without one. Text that is
+     * not such a time, and NULL, stay as they are.
      */
     public static String storedTimestamp(String reference, boolean withZone) {
-        String zone = withZone ? " || 'Z'" : "";
-        return "(CASE WHEN substr(" + reference + ", 11, 1) = ' ' THEN replace(substr(" + reference
-                + " || CASE WHEN length(" + reference + ") = 19 THEN '.' ELSE '' END || '000000', 1, 26), ' ', 'T')"
-                + zone + " ELSE " + reference + " END)";
+        String engineForm = withZone ? "????-??-??T??:??:??.[0-9][0-9][0-9][0-9][0-9][0-9]Z"
+                : "????-??-??T??:??:??.[0-9][0-9][0-9][0-9][0-9][0-9]";
+        String utc = "strftime('%Y-%m-%dT%H:%M:%S', substr(t, 1, 10) || ' ' || substr(t, 12, 8) || CASE length(z)"
+                + " WHEN 3 THEN z || ':00' WHEN 5 THEN substr(z, 1, 3) || ':' || substr(z, 4) ELSE z END)";
+        String local = "strftime('%Y-%m-%dT%H:%M:%S', substr(t, 1, 10) || ' ' || substr(t, 12, 8))";
+        String seconds = withZone ? utc : "CASE WHEN " + utc + " IS NOT NULL THEN " + local + " END";
+        return "(CASE WHEN " + reference + " GLOB '" + engineForm + "' THEN " + reference + " ELSE coalesce((SELECT "
+                + seconds + " || '.' || substr(substr(f, 2) || '000000', 1, 6)" + (withZone ? " || 'Z'" : "")
+                + " FROM (SELECT t, substr(r, 1, p - 1) AS f, substr(r, p) AS z FROM (SELECT t, r,"
+                + " min(instr(r || 'Z', 'Z'), instr(r || '+', '+'), instr(r || '-', '-')) AS p"
+                + " FROM (SELECT t, substr(t, 20) AS r FROM (SELECT " + reference + " AS t))))"
+                + " WHERE length(t) > 15 AND substr(t, 11, 1) IN ('T', ' ')"
+                + " AND (f = '' OR (f GLOB '.[0-9]*' AND f NOT GLOB '.*[^0-9]*'))), " + reference + ") END)";
     }
 
     /** SQLite names a derived table's columns inside it, not after it. */

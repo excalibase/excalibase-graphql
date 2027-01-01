@@ -77,4 +77,74 @@ class SqliteSqlTest {
             }
         }
     }
+
+    private static final String[] ZONES = {"", "Z", "+00:00", "+02:00", "-05:30", "+0200", "+02"};
+    private static final int[] DIGITS = {0, 1, 2, 3, 4, 5, 6, 9};
+
+    private static List<String> everyForm() {
+        List<String> forms = new java.util.ArrayList<>();
+        for (String separator : new String[] {"T", " "}) {
+            for (int digits : DIGITS) {
+                String fraction = digits == 0 ? "" : "." + "123456789".substring(0, digits);
+                for (String zone : ZONES) {
+                    forms.add("2024-01-02" + separator + "03:04:05" + fraction + zone);
+                }
+            }
+        }
+        return forms;
+    }
+
+    private static List<String> read(String expression, List<String> forms) throws Exception {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite::memory:");
+             Statement statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, at TEXT)");
+            try (java.sql.PreparedStatement insert = connection.prepareStatement("INSERT INTO t (at) VALUES (?)")) {
+                for (String form : forms) {
+                    insert.setString(1, form);
+                    insert.executeUpdate();
+                }
+                insert.setString(1, null);
+                insert.executeUpdate();
+            }
+            List<String> read = new java.util.ArrayList<>();
+            try (ResultSet rows = statement.executeQuery("SELECT " + expression + " FROM t ORDER BY id")) {
+                while (rows.next()) {
+                    read.add(rows.getString(1));
+                }
+            }
+            return read;
+        }
+    }
+
+    @Test
+    void storedTimestamp_readsEveryIsoFormAsTheInstantItNames() throws Exception {
+        io.github.excalibase.sqlite.SqliteDialect engine = new io.github.excalibase.sqlite.SqliteDialect();
+        List<String> forms = everyForm();
+        assertThat(forms).hasSize(112);
+        List<String> withZone = read(SqliteSql.storedTimestamp("at", true), forms);
+        List<String> withoutZone = read(SqliteSql.storedTimestamp("at", false), forms);
+        for (int i = 0; i < forms.size(); i++) {
+            // The engine takes a zone as +HH:MM; +HHMM and +HH, which other writers store, name the same offset.
+            String asTheEngineTakesIt = forms.get(i).replaceAll("\\+02(00)?$", "+02:00");
+            assertThat(withZone.get(i)).as("TIMESTAMPTZ " + forms.get(i))
+                    .isEqualTo(engine.bindValue("timestamptz", asTheEngineTakesIt));
+            assertThat(withoutZone.get(i)).as("TIMESTAMP " + forms.get(i))
+                    .isEqualTo(engine.bindValue("timestamp", asTheEngineTakesIt));
+        }
+        assertThat(withZone.get(forms.size())).isNull();
+        assertThat(withoutZone.get(forms.size())).isNull();
+    }
+
+    @Test
+    void storedTimestamp_keepsTheEngineFormAndUnreadableTextAsTheyAre() throws Exception {
+        List<String> kept = List.of("2024-01-02T03:04:05.123456Z", "garbage", "2024-01-02T03:04:05.12ab",
+                "2024-01-02T03:04:05+15:00", "2024-01-02", "");
+        List<String> withZone = read(SqliteSql.storedTimestamp("at", true), kept);
+        for (int i = 0; i < kept.size(); i++) {
+            assertThat(withZone.get(i)).isEqualTo(kept.get(i));
+        }
+        List<String> local = List.of("2024-01-02T03:04:05.123456", "2024-01-02T03:04:05.123+02");
+        assertThat(read(SqliteSql.storedTimestamp("at", false), local))
+                .containsExactly("2024-01-02T03:04:05.123456", "2024-01-02T03:04:05.123000", null);
+    }
 }

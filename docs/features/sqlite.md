@@ -50,7 +50,9 @@ The compiled filters are tested against native Postgres row security: the same r
 Declared types decide how a rule compares values. Timestamps and dates are ISO text (the engine writes
 `yyyy-MM-ddTHH:mm:ss.SSSSSSZ`, in UTC, and compares that text; a value SQLite wrote itself, such as
 `DEFAULT CURRENT_TIMESTAMP`'s `yyyy-MM-dd HH:mm:ss`, is read in that form too, in rules and in filters, at the cost of
-an index on the column); a column declared with no type, or a type the
+an index on the column). Other ISO text is read by the instant it names: `T` or a space, a fraction of any length, and
+a zone of `Z`, `+HH:MM`, `+HHMM` or `+HH` or none (a timestamp without time zone ignores the zone); text that is not
+such a time is compared as it is; a column declared with no type, or a type the
 engine does not know (BLOB, for one), can only be tested for NULL in a rule. SQLite has no enum type, so an
 enum-like column is text and orders as text.
 

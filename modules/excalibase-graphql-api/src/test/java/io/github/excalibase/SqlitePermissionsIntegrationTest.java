@@ -62,6 +62,8 @@ class SqlitePermissionsIntegrationTest extends EngineIntegrationTest {
                 pinned BOOLEAN NOT NULL DEFAULT 0);
             CREATE TABLE feedback (id INTEGER PRIMARY KEY, body TEXT);
             CREATE TABLE secrets (id INTEGER PRIMARY KEY, body TEXT);
+            CREATE TABLE tzstamps (id INTEGER PRIMARY KEY, at TIMESTAMPTZ, label TEXT);
+            CREATE TABLE localstamps (id INTEGER PRIMARY KEY, at TIMESTAMP, label TEXT);
             INSERT INTO notes VALUES (1, '11111111-1111-1111-1111-111111111111', 'alice-1', 'open', 0),
                 (2, '22222222-2222-2222-2222-222222222222', 'bob-1', 'open', 0),
                 (3, '11111111-1111-1111-1111-111111111111', 'alice-hidden', 'hidden', 0);
@@ -108,6 +110,8 @@ class SqlitePermissionsIntegrationTest extends EngineIntegrationTest {
         properties.put("app.security.rls.policy-url", control + "/api");
         properties.put("app.security.rls.policy-pat", "test-pat");
         properties.put("app.security.rls.policy-ttl-ms", "0");
+        // The stamp tables hold 42 allowed rows in every form; one page reads them all.
+        properties.put("app.max-rows", "100");
         return properties;
     }
 
@@ -119,11 +123,97 @@ class SqlitePermissionsIntegrationTest extends EngineIntegrationTest {
                                 "{\"owner_id\":\"X-Excalibase-User-Id\"}"),
                         PermissionDocs.update(OWNED, NOT_LOCKED, "[\"id\",\"title\",\"status\"]", "{}"),
                         PermissionDocs.delete(OWNED)),
+                stampEntry("main.tzstamps", RULE_AT + "Z"), stampEntry("main.localstamps", RULE_AT),
                 PermissionDocs.entry("main.feedback", ROLE,
                         PermissionDocs.insert("{\"body\":{\"_neq\":\"spam\"}}", "[\"body\"]", "{}")));
     }
 
+    private static final String RULE_AT = "2024-01-02T03:04:05";
+
+    /** A rule that allows the rows at or after {@code at}: on a column with a zone, {@code at} names its zone. */
+    private static String stampEntry(String table, String at) {
+        String rule = "{\"at\":{\"_gte\":\"" + at + "\"}}";
+        return PermissionDocs.entry(table, ROLE, PermissionDocs.select(rule, "\"*\""),
+                PermissionDocs.update(rule, rule, "[\"label\",\"at\"]", "{}"));
+    }
+
     private final ObjectMapper mapper = new ObjectMapper();
+
+    private static final String[] ZONES = {"", "Z", "+00:00", "+02:00", "-05:30", "+0200", "+02"};
+    private static final int[] ZONE_SECONDS = {0, 0, 0, 7200, -19800, 7200, 7200};
+
+    /** The text of the instant (or local time) {@code at}, in a form: separator, fraction digits and zone. */
+    private static String formOf(java.time.LocalDateTime at, String separator, int digits, int zone, boolean shifted) {
+        java.time.LocalDateTime shown = shifted ? at.plusSeconds(ZONE_SECONDS[zone]) : at;
+        String pattern = "yyyy-MM-dd'" + separator + "'HH:mm:ss" + (digits == 0 ? "" : "." + "S".repeat(digits));
+        return java.time.format.DateTimeFormatter.ofPattern(pattern).format(shown) + ZONES[zone];
+    }
+
+    /**
+     * Rows at the rule's time in every form (ids 1000 up) and rows one unit of their own form's precision before it
+     * (ids 2000 up), then a NULL row (id 3000). Returns the ids of the allowed rows.
+     */
+    private List<Integer> stampRows(String table, boolean shifted) {
+        java.time.LocalDateTime at = java.time.LocalDateTime.parse(RULE_AT);
+        List<Integer> allowed = new ArrayList<>();
+        int n = 0;
+        for (String separator : new String[] {"T", " "}) {
+            for (int digits : new int[] {0, 3, 6}) {
+                java.time.temporal.TemporalUnit unit = digits == 0 ? java.time.temporal.ChronoUnit.SECONDS
+                        : digits == 3 ? java.time.temporal.ChronoUnit.MILLIS : java.time.temporal.ChronoUnit.MICROS;
+                for (int zone = 0; zone < ZONES.length; zone++, n++) {
+                    database().update("INSERT INTO " + table + " (id, at, label) VALUES (?, ?, 'at')", 1000 + n,
+                            formOf(at, separator, digits, zone, shifted));
+                    database().update("INSERT INTO " + table + " (id, at, label) VALUES (?, ?, 'before')", 2000 + n,
+                            formOf(at.minus(1, unit), separator, digits, zone, shifted));
+                    allowed.add(1000 + n);
+                }
+            }
+        }
+        database().update("INSERT INTO " + table + " (id, at, label) VALUES (3000, NULL, 'none')");
+        return allowed;
+    }
+
+    private void everyStoredFormIsJudgedByItsInstant(String graphqlName, String table, String path, boolean shifted)
+            throws Exception {
+        List<Integer> allowed = stampRows(table, shifted);
+        assertThat(allowed).hasSize(42);
+        String all = "[" + String.join(",", java.util.stream.IntStream.range(0, 42).boxed()
+                .map(i -> String.valueOf(1000 + i)).toList()) + "]";
+        String before = "[" + String.join(",", java.util.stream.IntStream.range(0, 42).boxed()
+                .map(i -> String.valueOf(2000 + i)).toList()) + "]";
+
+        var read = as(ALICE, "{ main" + graphqlName + "(limit: 200, orderBy: { id: ASC }) { id } }").json()
+                .path("data").path("main" + graphqlName);
+        assertThat(read.findValuesAsText("id")).containsExactlyElementsOf(allowed.stream().map(String::valueOf).toList());
+
+        rest(ALICE, "GET", "/" + PROJECT + "/api/v1/" + path + "?order=id&limit=200", "")
+                .expect(jsonPath("$.data", hasSize(42)));
+        rest(ALICE, "PATCH", "/" + PROJECT + "/api/v1/" + path + "?id=in.(" + before.substring(1, before.length() - 1) + ")",
+                "{\"label\":\"changed\"}").expect(jsonPath("$.data", hasSize(0)));
+        as(ALICE, "mutation { updateMain" + graphqlName + "(where: { id: { in: " + before
+                + " } }, input: { label: \"changed\" }) { id } }").expect(jsonPath("$.data.updateMain" + graphqlName, hasSize(0)));
+        assertThat(database().queryForObject("SELECT count(*) FROM " + table + " WHERE label = 'changed'", Integer.class)).isZero();
+
+        as(ALICE, "mutation { updateMain" + graphqlName + "(where: { id: { in: " + all
+                + " } }, input: { label: \"changed\" }) { id } }").expect(jsonPath("$.data.updateMain" + graphqlName, hasSize(42)));
+        assertThat(database().queryForObject("SELECT count(*) FROM " + table + " WHERE label = 'changed'", Integer.class)).isEqualTo(42);
+
+        as(ALICE, "mutation { updateMain" + graphqlName + "(where: { id: { in: " + all
+                + " } }, input: { at: \"2000-01-01T00:00:00Z\" }) { id } }")
+                .expect(jsonPath("$.errors[0].extensions.code").value("permission_check_failed"));
+        assertThat(database().queryForObject("SELECT count(*) FROM " + table + " WHERE at LIKE '2000%'", Integer.class)).isZero();
+    }
+
+    @Test
+    void ruleOnATimestampWithZone_allowsAndRefusesEachStoredForm() throws Exception {
+        everyStoredFormIsJudgedByItsInstant("Tzstamps", "tzstamps", "tzstamps", true);
+    }
+
+    @Test
+    void ruleOnATimestamp_allowsAndRefusesEachStoredForm() throws Exception {
+        everyStoredFormIsJudgedByItsInstant("Localstamps", "localstamps", "localstamps", false);
+    }
 
     private JdbcTemplate database() {
         return new JdbcTemplate(new DriverManagerDataSource(DATABASE.url()));

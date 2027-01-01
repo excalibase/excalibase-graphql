@@ -46,7 +46,12 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
     }
 
     /** After the types it is made of. */
-    private static final SqliteFile DATABASE = SqliteFile.create(SqliteFile.SHOP + everyType());
+    private static final SqliteFile DATABASE = SqliteFile.create(SqliteFile.SHOP + everyType() + """
+            CREATE TABLE forms (id INTEGER PRIMARY KEY, at TIMESTAMPTZ);
+            INSERT INTO forms VALUES (1, '2024-01-02T03:04:05.000000Z'), (2, '2024-01-02T03:04:05'), (3, '2024-01-02T03:04:05Z'),
+                (4, '2024-01-02T05:04:05+02:00'), (5, '2024-01-02 03:04:05'), (6, '2024-01-02T03:04:05.000+00:00'),
+                (7, '2024-01-02T03:04:04Z'), (8, '2024-01-02T05:04:05Z'), (9, NULL), (10, '2024-01-02T04:04:05+02:00');
+""");
 
     @Override
     public Map<String, String> getProperties() {
@@ -305,5 +310,26 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
                 assertThat(answer(column, operator, valuesOf(column, 5000))).as(type + " " + operator).isEqualTo(small);
             }
         }
+    }
+
+    private List<String> formIds(String operator, String operand) {
+        return data("{ mainForms(where: { at: { " + operator + ": " + operand + " } }, orderBy: { id: ASC }, limit: 30) { id } }")
+                .path("mainForms").findValuesAsText("id");
+    }
+
+    @Test
+    @Order(40)
+    void timestampWrittenInIsoForm_isFoundByEveryOperator() {
+        String at = "\"2024-01-02T03:04:05Z\"";
+
+        assertThat(formIds("eq", at)).containsExactly("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("in", "[" + at + "]")).containsExactly("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("neq", at)).contains("7", "8", "10").doesNotContain("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("notIn", "[" + at + "]")).contains("7", "8", "10").doesNotContain("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("gt", at)).containsExactly("8");
+        assertThat(formIds("gte", at)).containsExactly("1", "2", "3", "4", "5", "6", "8");
+        assertThat(formIds("lt", at)).containsExactly("7", "10");
+        assertThat(formIds("lte", at)).containsExactly("1", "2", "3", "4", "5", "6", "7", "10");
+        assertThat(formIds("gte", "\"2000-01-01T00:00:00Z\"")).doesNotContain("9");
     }
 }
