@@ -311,11 +311,11 @@ public class FilterBuilder {
         }
         switch (opName) {
             case FILTER_EQ, FILTER_NEQ, FILTER_GT, FILTER_GTE, FILTER_LT, FILTER_LTE -> {
-                requireTypedValues(tableName, col, op.getValue());
+                requireTypedValues(tableName, col, op.getValue(), false);
                 applyComparison(opName, op, new ColumnRef(tableName, col, colRef, paramCast), params, conditions);
             }
             case FILTER_IN, FILTER_NOT_IN, FILTER_NIN -> {
-                requireTypedValues(tableName, col, op.getValue());
+                requireTypedValues(tableName, col, op.getValue(), true);
                 applyInList(opName, op, new ColumnRef(tableName, col, colRef, paramCast), params, conditions);
             }
             case FILTER_LIKE, FILTER_ILIKE, FILTER_STARTS_WITH, FILTER_ENDS_WITH, FILTER_CONTAINS ->
@@ -327,7 +327,7 @@ public class FilterBuilder {
             case FILTER_CONTAINED_BY, FILTER_HAS_KEY, FILTER_HAS_KEYS, FILTER_HAS_ANY_KEYS ->
                     applyJsonPredicate(opName, op, col, colRef, params, conditions);
             case FILTER_IS, FILTER_IS_NULL, FILTER_IS_NOT_NULL ->
-                    applyNullPredicate(opName, op, colRef, conditions);
+                    applyNullPredicate(opName, op, new ColumnRef(tableName, col, colRef, paramCast), conditions);
             default -> throw unknownOperator(col, opName);
         }
     }
@@ -401,13 +401,18 @@ public class FilterBuilder {
     private Object typedValue(String tableName, String col, Object value) {
         if (schemaInfo == null || tableName == null) return value;
         String type = schemaInfo.getColumnType(tableName, col);
-        return dialect.bindValue(type, NumericInput.coerce(type, value));
+        return dialect.bindValue(type, NumericInput.coerce(type, ColumnValueCheck.comparable(type, value)));
     }
 
     /** Refuses a value the column's type cannot hold, naming the column, before the query runs. */
-    private void requireTypedValues(String tableName, String col, Value<?> value) {
+    private void requireTypedValues(String tableName, String col, Value<?> value, boolean list) {
         if (schemaInfo == null || tableName == null) return;
         String type = schemaInfo.getColumnType(tableName, col);
+        if (!list) {
+            // One value is meant: a list or an object in its place is judged whole, not item by item.
+            ColumnValueCheck.require(tableName, col, type, extractValue(value));
+            return;
+        }
         List<Object> values = new ArrayList<>();
         if (value instanceof ArrayValue array) {
             array.getValues().forEach(item -> values.add(extractValue(item)));
@@ -471,7 +476,7 @@ public class FilterBuilder {
         boolean negate = !FILTER_IN.equals(opName);
         var column = new SqlDialect.ListColumn(type, target.paramCast());
         SqlDialect.SharedList shared = BoundValues.shared(list, target.table() + "." + target.column(), () -> {
-            requireTypedValues(target.table(), target.column(), op.getValue());
+            requireTypedValues(target.table(), target.column(), op.getValue(), true);
             return dialect.sharedList(column, list.getValues().stream()
                     .map(item -> typedValue(target.table(), target.column(), extractValue(item))).toList());
         });
@@ -656,7 +661,8 @@ public class FilterBuilder {
     }
 
     /** Handles "is" (enum literal), FILTER_IS_NULL, FILTER_IS_NOT_NULL. */
-    private void applyNullPredicate(String opName, ObjectField op, String colRef, List<String> conditions) {
+    private void applyNullPredicate(String opName, ObjectField op, ColumnRef target, List<String> conditions) {
+        String colRef = target.ref();
         if (FILTER_IS.equals(opName)) {
             String enumValue = op.getValue() instanceof EnumValue ev ? ev.getName() : String.valueOf(extractValue(op.getValue()));
             if ("NULL".equalsIgnoreCase(enumValue)) {
@@ -668,8 +674,7 @@ public class FilterBuilder {
             }
             return;
         }
-        Object value = extractValue(op.getValue());
-        boolean truthy = Boolean.TRUE.equals(value) || "true".equals(String.valueOf(value));
+        boolean truthy = ColumnValueCheck.requireTruth(target.table(), target.column(), opName, extractValue(op.getValue()));
         boolean wantsNull = FILTER_IS_NULL.equals(opName) == truthy;
         conditions.add(colRef + (wantsNull ? IS_NULL : IS_NOT_NULL));
     }
