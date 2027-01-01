@@ -98,6 +98,10 @@ extra_css:
 extra_javascript:
   - javascripts/extra.js
 
+# docs/README.md is for people who edit the docs; it is read on GitHub, not on the site.
+exclude_docs: |
+  README.md
+
 nav:
   - Home: index.md
   - Choose Your Protocol: choose-your-protocol.md
@@ -125,6 +129,8 @@ nav:
       - Permission Enforcement: features/rls-architecture.md
       - CORS (per-project origins): features/cors.md
       - Monitoring Level: features/monitoring-level.md
+      - Feature Flags: features/feature-flags.md
+      - Connection Bound: features/connection-bound.md
   - Deploy:
       - Run the Engine on Your Own: deploy/standalone.md
       - Docker and Compose: deploy/standalone-docker.md

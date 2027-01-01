@@ -24,11 +24,11 @@ Filters are nested objects under `where`, one object per column, with the operat
 The older flat form (`hanaCustomer(customer_id: 524)`, `customer_id_gte: 524`) and an `or` argument next to `where`
 are not accepted: the request is refused with `Unknown argument`. Put `or` and `and` inside `where`.
 
-## 🎯 Enhanced PostgreSQL Types Filtering ✅ **NEW**
+## Enhanced PostgreSQL Types Filtering
 
 We now support comprehensive filtering for enhanced PostgreSQL types including JSON/JSONB, arrays, enhanced datetime, network types, and more.
 
-### JSON/JSONB Filtering ✅ **NEW**
+### JSON/JSONB Filtering
 
 **Basic JSON Operations:**
 ```graphql
@@ -65,7 +65,7 @@ where: { profile: { contains: "{\"settings\": {\"theme\": \"dark\"}}" } }
 }
 ```
 
-### Array Type Filtering ✅ **NEW**
+### Array Type Filtering
 
 **Array Operations:**
 ```graphql
@@ -96,7 +96,7 @@ where: { tags: { isNotNull: true } }
 }
 ```
 
-### Enhanced DateTime Filtering ✅ **NEW**
+### Enhanced DateTime Filtering
 
 **Timezone-Aware Operations:**
 ```graphql
@@ -133,7 +133,7 @@ where: { daily_checkin: { eq: "09:00:00+00" } }
 }
 ```
 
-### Network Type Filtering ✅ **NEW**
+### Network Type Filtering
 
 **Network Address Operations:**
 ```graphql
@@ -167,7 +167,7 @@ where: { server_ip: { startsWith: "10." } }
 }
 ```
 
-### Binary and XML Type Filtering ✅ **NEW**
+### Binary and XML Type Filtering
 
 **Binary Data (BYTEA):**
 ```graphql
@@ -187,7 +187,7 @@ where: { metadata: { contains: "<status>active</status>" } }
 where: { config: { isNotNull: true } }
 ```
 
-### Precision Numeric Filtering ✅ **NEW**
+### Precision Numeric Filtering
 
 **NUMERIC Types:**
 ```graphql
@@ -217,19 +217,10 @@ cannot run is not in its schema and is refused with an error.
 ### Numeric Operations
 - `gt`, `gte`, `lt`, `lte`
 
-### JSON Operations ✅ **NEW**
-- `hasKey`, `hasKeys`, `contains`, `containedBy`
-
-### Array Operations ✅ **NEW**
-- `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll`
-
-### Network Operations ✅ **NEW**
-- `eq`, `neq`, `like`, `startsWith`, `endsWith`
-
 ### Date/Time Operations
 - Supports multiple formats: `"2023-12-25"`, `"2023-12-25T14:30:00Z"`, ISO 8601 with timezones
 
-### Full-Text Search on tsvector columns ✅ **NEW**
+### Full-Text Search on tsvector columns
 - `search` — plain user text via `plainto_tsquery`
 - `webSearch` — Google-style `"phrase"` / `OR` / `-exclusion` via `websearch_to_tsquery`
 - `phraseSearch` — adjacency-required phrase match via `phraseto_tsquery`
@@ -239,7 +230,7 @@ See the [Full-Text & Vector Search guide](../features/search-and-vector.md) for
 how to set up a `tsvector` column, pick between the variants, and use the
 equivalent REST operators (`plfts`, `phfts`, `wfts`, `fts`).
 
-### Enum Column Filters ✅ **NEW**
+### Enum Column Filters
 
 Columns backed by a Postgres `ENUM` type get a **per-enum filter input**
 (e.g. `IssueStatusFilterInput` for a `status` column of type
@@ -265,7 +256,7 @@ query `__type(name: "IssueStatus") { enumValues { name } }` to get the
 exact case-sensitive names. Code generators (graphql-codegen, etc.) pick
 these up automatically.
 
-### Vector k-NN on pgvector columns ✅ **NEW**
+### Vector k-NN on pgvector columns
 - Top-level `vector` argument (not inside `where`) — k-NN ordering takes
   precedence over `orderBy` and `limit`.
 - Supports `L2`, `COSINE`, `IP` distance metrics
@@ -397,7 +388,7 @@ builds the SQL. A request over a limit is refused with `400` before anything is 
 }
 ```
 
-### OR with Enhanced Types ✅ **NEW**
+### OR with Enhanced Types
 
 ```graphql
 {
@@ -456,7 +447,7 @@ builds the SQL. A request over a limit is refused with `400` before anything is 
 
 This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_id > 600)`
 
-### Enhanced Types with WHERE and OR ✅ **NEW**
+### Enhanced Types with WHERE and OR
 
 ```graphql
 {
@@ -497,7 +488,7 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 }
 ```
 
-### Enhanced Types Pagination ✅ **NEW**
+### Enhanced Types Pagination
 
 ```graphql
 {
@@ -550,7 +541,7 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 ### String Filters
 - `eq`, `neq`, `contains`, `startsWith`, `endsWith`, `like`, `ilike`, `regex`, `iregex`, `isNull`, `isNotNull`, `in`, `notIn`
 
-### Enum Filters ✅ **NEW**
+### Enum Filters
 - `eq`, `neq`, `in`, `notIn`, `isNull`, `isNotNull` — values typed to the column's enum
 
 ### Integer/Numeric Filters
@@ -562,13 +553,13 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 ### DateTime Filters
 - `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `isNull`, `isNotNull`, `in`, `notIn`
 
-### JSON Filters ✅ **NEW**
+### JSON Filters
 - `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy`, `isNull`, `isNotNull`
 
-### Array Filters ✅ **NEW**
+### Array Filters
 - `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll`, `isNull`, `isNotNull`
 
-### Network Filters ✅ **NEW**
+### Network Filters
 - `eq`, `neq`, `like`, `startsWith`, `endsWith`, `isNull`, `isNotNull`
 
 **Supported Date Formats:**
@@ -576,11 +567,11 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 - `"2023-12-25 14:30:00"` (yyyy-MM-dd HH:mm:ss)
 - `"2023-12-25 14:30:00.123"` (with milliseconds)
 - `"2023-12-25T14:30:00Z"` (ISO 8601)
-- `"2023-12-25T14:30:00+05:00"` (ISO 8601 with timezone) ✅ **NEW**
+- `"2023-12-25T14:30:00+05:00"` (ISO 8601 with timezone)
 
 ## Examples by Use Case
 
-### Find Users with Specific Profile Settings ✅ **NEW**
+### Find Users with Specific Profile Settings
 
 ```graphql
 {
@@ -597,7 +588,7 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 }
 ```
 
-### Find Posts with Specific Categories ✅ **NEW**
+### Find Posts with Specific Categories
 
 ```graphql
 {
@@ -612,7 +603,7 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 }
 ```
 
-### Find Servers in Network Range ✅ **NEW**
+### Find Servers in Network Range
 
 ```graphql
 {
@@ -664,7 +655,7 @@ This translates to SQL: `WHERE active = true AND (customer_id < 10 OR customer_i
 }
 ```
 
-### Complex Business Logic with Enhanced Types ✅ **NEW**
+### Complex Business Logic with Enhanced Types
 
 ```graphql
 {
@@ -747,40 +738,14 @@ All filter operations are parameterized to prevent SQL injection:
 }
 ```
 
-### Enhanced Types Security ✅ **NEW**
-
-```graphql
-# JSON injection attempts are safely handled
-{
-  hanaUsers(where: { 
-    profile: { 
-      contains: "'; DROP TABLE users; --" 
-    }
-  }) {
-    id name profile
-  }
-}
-
-# Array injection attempts are parameterized
-{
-  hanaPosts(where: { 
-    categories: { 
-      arrayHasAny: ["'; DELETE FROM posts; --", "tech"] 
-    }
-  }) {
-    title categories
-  }
-}
-```
-
 ### Input Validation
 
 - **Type validation** for all filter inputs
 - **Length validation** for string inputs
 - **Character encoding** validation
-- **JSON structure** validation ✅ **NEW**
-- **Array format** validation ✅ **NEW**
-- **Network address** validation ✅ **NEW**
+- **JSON structure** validation
+- **Array format** validation
+- **Network address** validation
 
 ## Moving from the flat syntax
 
@@ -798,41 +763,6 @@ Flat arguments become a `where` object. Several operators on one column go in th
   }
 }
 ```
-
-### Enhanced Types Migration ✅ **NEW**
-
-**Before (Not Supported):**
-```graphql
-# JSON/Array filtering was not available
-```
-
-**After (Enhanced Support):**
-```graphql
-{
-  hanaUsers(where: {
-    profile: { hasKey: "preferences" },
-    tags: { contains: "developer" },
-    ip_address: { like: "192.168.%" }
-  }) {
-    name
-    profile
-    tags
-    ip_address
-  }
-}
-```
-
-### Migration Benefits
-
-The new syntax with enhanced types provides:
-- **Better IDE support** with GraphQL tooling
-- **Type safety** with proper GraphQL types for enhanced PostgreSQL types
-- **Consistent API** following GraphQL best practices
-- **Enhanced readability** with nested object structure
-- **Future extensibility** for more complex filter operations
-- **JSON/JSONB support** with path operations and key checking ✅ **NEW**
-- **Array operations** with element and subset matching ✅ **NEW**
-- **Network type filtering** with pattern matching ✅ **NEW**
 
 ## Error Handling
 
@@ -868,7 +798,7 @@ Response:
 A malformed date (`created_at: { eq: "invalid-date" }`) answers `invalid_value` with the column too. Over REST
 (`?id=eq.not-a-number`) the answer is HTTP `400` with `{"code": "invalid_value", "column": "id", ...}`.
 
-## 🔑 Composite Key Filtering ✅ **NEW**
+## Composite Key Filtering
 
 Excalibase GraphQL provides comprehensive filtering support for tables with composite primary keys and composite foreign keys, allowing you to filter by multiple key components simultaneously.
 
@@ -1140,24 +1070,24 @@ values and injection attempts.
 
 For detailed testing documentation, see [Testing Documentation](../testing.md).
 
-## Enhanced Types Support Summary ✅ **NEW**
+## Enhanced Types Support Summary
 
-| PostgreSQL Type | GraphQL Mapping | Filter Operations | Status |
-|-----------------|-----------------|-------------------|---------|
-| **JSON** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy` | ✅ Complete |
-| **JSONB** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy` | ✅ Complete |
-| **INTEGER[]** | `[Int]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` | ✅ Complete |
-| **TEXT[]** | `[String]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` | ✅ Complete |
-| **TIMESTAMPTZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
-| **TIMETZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
-| **INTERVAL** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
-| **INET** | `String` | `eq`, `neq`, `like`, `startsWith` | ✅ Complete |
-| **CIDR** | `String` | `eq`, `neq`, `like`, `startsWith` | ✅ Complete |
-| **MACADDR** | `String` | `eq`, `neq`, `like`, `startsWith` | ✅ Complete |
-| **BYTEA** | `String` | `eq`, `neq`, `isNull`, `isNotNull` | ✅ Complete |
-| **XML** | `String` | `eq`, `neq`, `contains`, `like` | ✅ Complete |
-| **NUMERIC(p,s)** | `BigDecimal` (string or number) | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` | ✅ Complete |
-| **Composite Keys** | Multiple types | All operations + OR/AND logic | ✅ Complete |
+| PostgreSQL Type | GraphQL Mapping | Filter Operations |
+|-----------------|-----------------|-------------------|
+| **JSON** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy` |
+| **JSONB** | Custom `JSON` scalar | `eq`, `neq`, `hasKey`, `hasKeys`, `contains`, `containedBy` |
+| **INTEGER[]** | `[Int]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` |
+| **TEXT[]** | `[String]` list | `contains`, `overlaps`, `arrayContains`, `arrayHasAny`, `arrayHasAll` |
+| **TIMESTAMPTZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |
+| **TIMETZ** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |
+| **INTERVAL** | `String` | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |
+| **INET** | `String` | `eq`, `neq`, `like`, `startsWith` |
+| **CIDR** | `String` | `eq`, `neq`, `like`, `startsWith` |
+| **MACADDR** | `String` | `eq`, `neq`, `like`, `startsWith` |
+| **BYTEA** | `String` | `eq`, `neq`, `isNull`, `isNotNull` |
+| **XML** | `String` | `eq`, `neq`, `contains`, `like` |
+| **NUMERIC(p,s)** | `BigDecimal` (string or number) | `eq`, `neq`, `gt`, `gte`, `lt`, `lte` |
+| **Composite Keys** | Multiple types | All operations + OR/AND logic |
 
 
 ---

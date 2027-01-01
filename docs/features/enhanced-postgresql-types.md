@@ -13,11 +13,10 @@ Enhanced PostgreSQL Types support transforms how you work with modern PostgreSQL
 
 ## 📋 Supported Enhanced Types
 
-### Custom PostgreSQL Types ✅ 🆕
+### Custom PostgreSQL Types
 
 **PostgreSQL Types**: `ENUM`, `COMPOSITE`  
 **GraphQL Mapping**: Custom GraphQL enum and object types  
-**Status**: ✅ Complete with full schema generation and data operations
 
 ```sql
 -- Database Schema - Custom Enum Type
@@ -83,14 +82,13 @@ input HanaOrders_CreateInput {
 ```
 
 **Key Features:**
-- ✅ Automatic enum detection and GraphQL enum generation
-- ✅ Composite type reflection with nested attribute mapping
-- ✅ Full CRUD operations with custom type validation
-- ✅ Input type generation for mutations
-- ✅ Type coercion and serialization
-- ✅ Custom type array support (`order_status[]`, `address[]`)
-- ✅ Nested composite type references
-- ✅ Comprehensive error handling and validation
+- Automatic enum detection and GraphQL enum generation
+- Composite type reflection with nested attribute mapping
+- Full CRUD operations with custom type validation
+- Input type generation for mutations
+- Type coercion and serialization
+- Custom type array support (`order_status[]`, `address[]`)
+- Nested composite type references
 
 **Usage Examples:**
 ```graphql
@@ -147,11 +145,10 @@ mutation {
 }
 ```
 
-### JSON and JSONB Types ✅ 🆕
+### JSON and JSONB Types
 
 **PostgreSQL Types**: `JSON`, `JSONB`  
 **GraphQL Mapping**: Enhanced `JSON` scalar with **direct object support**  
-**Status**: ✅ Complete with advanced filtering and natural GraphQL syntax
 
 ```sql
 -- Database Schema
@@ -185,22 +182,20 @@ input JSONFilter {
 }
 ```
 
-**🆕 Enhanced Key Features:**
-- ✅ **Direct GraphQL object input** - Use natural object syntax instead of JSON strings
-- ✅ **Array and primitive support** - Accepts arrays `[1,2,3]` and primitives `42`, `true`
-- ✅ **Backward compatibility** - JSON strings continue to work as before
-- ✅ **Real-time validation** - JSON syntax validated during parsing
-- ✅ **Type-safe operations** - Full GraphQL type safety for JSON data
-- ✅ JSON key operations (`hasKey`, `hasKeys`, `hasAnyKeys`)
-- ✅ Containment operations (`contains`, `containedBy`)
-- ✅ Multiple key checking (`hasKeys`)
-- ✅ Safe JSON parsing and validation
-- ✅ Comprehensive error handling
+**Key features:**
+- **Direct GraphQL object input** - Use natural object syntax instead of JSON strings
+- **Array and primitive support** - Accepts arrays `[1,2,3]` and primitives `42`, `true`
+- **Backward compatibility** - JSON strings continue to work as before
+- **Real-time validation** - JSON syntax validated during parsing
+- **Type-safe operations** - Full GraphQL type safety for JSON data
+- JSON key operations (`hasKey`, `hasKeys`, `hasAnyKeys`)
+- Containment operations (`contains`, `containedBy`)
+- Safe JSON parsing and validation
 
-**🆕 Enhanced Usage Examples:**
+**Examples:**
 
 ```graphql
-# NEW: Direct GraphQL object syntax (recommended)
+# Direct GraphQL object syntax (recommended)
 mutation {
   createHanaUsers(input: {
     name: "Alice Johnson"
@@ -238,28 +233,12 @@ mutation {
     profile
   }
 }
-
-# Mixed usage: Objects, arrays, and primitives
-mutation {
-  createHanaUsers(input: {
-    profile: {
-      settings: { notifications: false }
-      tags: ["developer", "senior"]
-      rating: 4.8
-      active: true
-    }
-  }) {
-    id
-    profile
-  }
-}
 ```
 
-### Array Types ✅ 🆕
+### Array Types
 
 **PostgreSQL Types**: `INTEGER[]`, `TEXT[]`, `BOOLEAN[]`, etc.  
 **GraphQL Mapping**: GraphQL List types `[Int]`, `[String]`, `[Boolean]`  
-**Status**: ✅ Complete with **proper PGArray to List mapping** and array-specific filtering
 
 ```sql
 -- Database Schema
@@ -291,18 +270,18 @@ input posts_Filter {
 }
 ```
 
-**🆕 Enhanced Key Features:**
-- ✅ **Fixed PGArray Mapping** - PostgreSQL PGArray objects now properly convert to GraphQL Lists
-- ✅ **All Array Types Supported** - Regular arrays (`int[]`, `text[]`) and custom type arrays
-- ✅ **Natural Array Input** - Use GraphQL array syntax `[1, 2, 3]` directly
-- ✅ **Type-Safe Element Conversion** - Each array element properly typed
-- ✅ Automatic array detection (looks for `[]` suffix)
-- ✅ GraphQL List type generation
-- ✅ Element-type specific filtering
-- ✅ Array containment operations
-- ✅ Proper array serialization/deserialization
+**Key features:**
+- **Fixed PGArray Mapping** - PostgreSQL PGArray objects now properly convert to GraphQL Lists
+- **All Array Types Supported** - Regular arrays (`int[]`, `text[]`) and custom type arrays
+- **Natural Array Input** - Use GraphQL array syntax `[1, 2, 3]` directly
+- **Type-Safe Element Conversion** - Each array element properly typed
+- Automatic array detection (looks for `[]` suffix)
+- GraphQL List type generation
+- Element-type specific filtering
+- Array containment operations
+- Proper array serialization/deserialization
 
-**🆕 Enhanced Usage Examples:**
+**Examples:**
 
 ```graphql
 # Direct array input syntax (natural GraphQL)
@@ -362,11 +341,10 @@ The array mapping enhancement specifically addresses the PostgreSQL JDBC driver 
 - JSON arrays (`json[]`, `jsonb[]`)
 - All array types in query results and mutations
 
-### Enhanced DateTime Types ✅
+### Enhanced DateTime Types
 
 **PostgreSQL Types**: `TIMESTAMPTZ`, `TIMETZ`, `INTERVAL`  
 **GraphQL Mapping**: `String` with enhanced parsing  
-**Status**: ✅ Complete with timezone support
 
 ```sql
 -- Database Schema  
@@ -403,11 +381,11 @@ input DateTimeFilter {
 ```
 
 **Key Features:**
-- ✅ Timezone-aware timestamp handling
-- ✅ Multiple datetime format support
-- ✅ Interval type parsing
-- ✅ ISO 8601 compatibility
-- ✅ Enhanced date filtering operations
+- Timezone-aware timestamp handling
+- Multiple datetime format support
+- Interval type parsing
+- ISO 8601 compatibility
+- Enhanced date filtering operations
 
 **Supported Formats:**
 - `"2023-12-25"` (yyyy-MM-dd)
@@ -415,11 +393,10 @@ input DateTimeFilter {
 - `"2023-12-25T14:30:00Z"` (ISO 8601)
 - `"2023-12-25T14:30:00+05:00"` (ISO 8601 with timezone)
 
-### Network Types ✅
+### Network Types
 
 **PostgreSQL Types**: `INET`, `CIDR`, `MACADDR`, `MACADDR8`  
 **GraphQL Mapping**: `String` with validation  
-**Status**: ✅ Complete with network-specific filtering
 
 ```sql
 -- Database Schema
@@ -456,17 +433,16 @@ input StringFilter {
 ```
 
 **Key Features:**
-- ✅ IP address validation and formatting
-- ✅ CIDR block support
-- ✅ MAC address validation (both 6 and 8 byte)
-- ✅ Network pattern matching
-- ✅ Range-based filtering
+- IP address validation and formatting
+- CIDR block support
+- MAC address validation (both 6 and 8 byte)
+- Network pattern matching
+- Range-based filtering
 
-### Precision Numeric Types ✅
+### Precision Numeric Types
 
 **PostgreSQL Types**: `NUMERIC(precision,scale)`, `BIT`, `VARBIT`  
 **GraphQL Mapping**: `Float` or `String` based on type  
-**Status**: ✅ Complete with precision handling
 
 ```sql
 -- Database Schema
@@ -491,16 +467,15 @@ type financial {
 ```
 
 **Key Features:**
-- ✅ Precision and scale parsing from metadata
+- Precision and scale parsing from metadata
 
-- ✅ Bit string handling
-- ✅ Variable-length bit string support
+- Bit string handling
+- Variable-length bit string support
 
-### Binary and XML Types ✅
+### Binary and XML Types
 
 **PostgreSQL Types**: `BYTEA`, `XML`  
 **GraphQL Mapping**: `String` (hex-encoded for BYTEA)  
-**Status**: ✅ Complete with proper encoding
 
 ```sql
 -- Database Schema
@@ -523,10 +498,10 @@ type documents {
 ```
 
 **Key Features:**
-- ✅ Binary data hex encoding/decoding
-- ✅ XML document storage and retrieval
-- ✅ Proper content-type handling
-- ✅ Size validation and limits
+- Binary data hex encoding/decoding
+- XML document storage and retrieval
+- Proper content-type handling
+- Size validation and limits
 
 ## 🔧 How types are mapped
 
