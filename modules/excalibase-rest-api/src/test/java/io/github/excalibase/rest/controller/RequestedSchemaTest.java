@@ -49,4 +49,10 @@ class RequestedSchemaTest {
         assertThatThrownBy(() -> RequestedSchema.resolve(PROVIDER, "a;b", caller))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void aProfileNamingAnotherSchema_winsOverThePublicDefault() {
+        assertThat(RequestedSchema.resolve(PROVIDER, "mine", Principal.anonymous())).isEqualTo("mine");
+        assertThat(RequestedSchema.resolve(PROVIDER, null, Principal.anonymous())).isEqualTo("public");
+    }
 }
