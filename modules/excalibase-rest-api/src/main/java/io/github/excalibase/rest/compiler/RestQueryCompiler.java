@@ -733,7 +733,9 @@ public class RestQueryCompiler {
             // Insert without select: the rows are written, none is represented.
             rows = SELECT + "NULL" + FROM + cte + WHERE + "FALSE";
         }
-        String json = many ? dialect.coalesceArray(dialect.aggregateArray(dialect.rowToJson(OUT))) : dialect.rowToJson(OUT);
+        // The row is named with .* so a column that shares the alias's name is not taken for it.
+        String row = dialect.rowToJson(OUT + DOT_STAR);
+        String json = many ? dialect.coalesceArray(dialect.aggregateArray(row)) : row;
         return SELECT + json + FROM + parens(rows) + SPACE + OUT;
     }
 
@@ -987,9 +989,10 @@ public class RestQueryCompiler {
     }
 
     private String buildJsonAgg(String table, List<String> columns, List<String> embedSql, Set<String> knownCols) {
-        // The inner select holds only the caller's columns, so the whole-row form is safe.
+        // The inner select holds only the caller's columns, so the whole-row form is safe. The row is named with .*
+        // so a column that shares the alias's name is not taken for it.
         if (columns.isEmpty() && embedSql.isEmpty() && wholeRowJson(table)) {
-            return dialect.coalesceArray(dialect.aggregateArray(dialect.rowToJson(ALIAS)));
+            return dialect.coalesceArray(dialect.aggregateArray(dialect.rowToJson(ALIAS + DOT_STAR)));
         }
         List<String> entries = jsonEntries(table, columns.isEmpty() ? schemaInfo.getColumns(table) : columns, ALIAS);
         entries.addAll(embedSql);

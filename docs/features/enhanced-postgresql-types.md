@@ -513,7 +513,8 @@ The engine reflects the database catalogs when it starts (and again when it sees
 - `json` and `jsonb` columns use the `JSON` scalar. It reads and writes JSON objects, arrays, strings and numbers.
 - An **array** column (`type[]`) becomes a GraphQL list of the element type.
 - Date and time types, network types (`inet`, `cidr`, `macaddr`, `macaddr8`), `numeric` and `xml` are strings;
-  `bytea` is a hex string (`\x...`).
+  `bytea` is a hex string (`\x...`); a `bytea` filter value that starts with `\x` but is not followed by pairs of
+  hex digits is refused, naming the column.
 - The filter inputs a column gets depend on its type and on what the database can run; see the
   [PostgreSQL](../databases/postgresql.md) page and the [compatibility matrix](../database-compatibility.md).
 

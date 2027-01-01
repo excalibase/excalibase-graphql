@@ -989,4 +989,28 @@ class RestQueryCompilerTest {
           () -> insertOnly().compileInsert("public.messages", Map.of("body", "hi", "source", "x")));
     }
   }
+
+  @Test
+  @DisplayName("a whole row is read by the row alias with .*, so a column named like the alias is not taken for the row")
+  void aColumnNamedLikeTheRowAliasIsNotTakenForTheRow() {
+    SchemaInfo view = new SchemaInfo();
+    view.addColumn("public.item_view", "c", "integer");
+    view.addColumn("public.item_view", "label", "text");
+    view.setTableSchema("public.item_view", "public");
+    String sql = new RestQueryCompiler(view, new PostgresDialect(), "public", 30)
+        .compileSelect("public.item_view", List.of(), List.of(), null, 30, 0, false).sql();
+    assertTrue(sql.contains("row_to_json(c.*)"), sql);
+    assertFalse(sql.contains("row_to_json(c)"), sql);
+
+    // A written row is read back the same way, so a column named like that alias is not taken for the row either.
+    SchemaInfo table = new SchemaInfo();
+    table.addColumn("public.item", "id", "integer");
+    table.addColumn("public.item", "out", "integer");
+    table.addPrimaryKey("public.item", "id");
+    table.setTableSchema("public.item", "public");
+    String written = new RestQueryCompiler(table, new PostgresDialect(), "public", 30)
+        .compileInsert("public.item", Map.of("id", 1, "out", 2)).sql();
+    assertTrue(written.contains("row_to_json(out.*)"), written);
+    assertFalse(written.contains("row_to_json(out)"), written);
+  }
 }

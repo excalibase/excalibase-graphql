@@ -2,10 +2,13 @@ package io.github.excalibase.postgres;
 
 import com.zaxxer.hikari.HikariDataSource;
 import graphql.language.ArrayValue;
+import graphql.language.BooleanValue;
+import graphql.language.IntValue;
 import graphql.language.ObjectField;
 import graphql.language.ObjectValue;
 import graphql.language.StringValue;
 import graphql.language.Value;
+import graphql.language.VariableReference;
 import io.github.excalibase.SqlDialect;
 import io.github.excalibase.compiler.FilterBuilder;
 import io.github.excalibase.schema.SchemaInfo;
@@ -66,7 +69,9 @@ class JsonFilterIntegrationTest {
               ('Beta',    '{"color":"blue","size":"M","stock":0}'::jsonb),
               ('Gamma',   '{"color":"red","size":"S","weight":3}'::jsonb),
               ('Delta',   '{"color":"green","weight":5}'::jsonb),
-              ('Epsilon', '{"tags":["promoted"],"size":"L"}'::jsonb)
+              ('Epsilon', '{"tags":["promoted"],"size":"L"}'::jsonb),
+              ('Zeta',    '5'::jsonb),
+              ('Eta',     'true'::jsonb)
             """);
     }
 
@@ -119,6 +124,18 @@ class JsonFilterIntegrationTest {
         ArrayValue.Builder b = ArrayValue.newArrayValue();
         for (String v : values) b.value(new StringValue(v));
         return b.build();
+    }
+
+    @Test
+    @DisplayName("number and boolean operands, inline and as variables, match the JSON they equal or contain")
+    void numberAndBooleanOperandsMatch() throws Exception {
+        assertEquals(List.of("Zeta"), execute("metadata", "eq", new IntValue(java.math.BigInteger.valueOf(5))));
+        assertEquals(List.of("Eta"), execute("metadata", "contains", new BooleanValue(true)));
+        assertEquals(List.of("Zeta"), ScopedValue.where(FilterBuilder.CURRENT_VARIABLES, Map.<String, Object>of("v", 5))
+                .call(() -> execute("metadata", "eq", new VariableReference("v"))));
+        assertEquals(List.of("Alpha", "Gamma"), ScopedValue.where(FilterBuilder.CURRENT_VARIABLES,
+                        Map.<String, Object>of("v", Map.of("color", "red")))
+                .call(() -> execute("metadata", "contains", new VariableReference("v"))));
     }
 
     // === hasKey / hasKeys / hasAnyKeys ===

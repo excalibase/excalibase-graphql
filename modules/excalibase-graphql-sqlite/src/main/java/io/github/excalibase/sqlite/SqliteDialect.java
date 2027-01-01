@@ -283,7 +283,12 @@ public class SqliteDialect implements SqlDialect {
                         "Invalid binary value: \\x must be followed by pairs of hex digits"));
             }
         }
-        return value instanceof String text ? Base64.getDecoder().decode(text) : value;
+        try {
+            return value instanceof String text ? Base64.getDecoder().decode(text) : value;
+        } catch (IllegalArgumentException _) {
+            throw new DataErrorException(DataError.invalidValue(null,
+                    "Invalid binary value: send base64, or \\x followed by pairs of hex digits"));
+        }
     }
 
     private static Object json(Object value) {

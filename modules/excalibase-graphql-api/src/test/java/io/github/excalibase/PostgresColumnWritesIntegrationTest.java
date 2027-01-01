@@ -110,6 +110,13 @@ class PostgresColumnWritesIntegrationTest extends EngineIntegrationTest {
         if (!expected.equals(stored)) problems.add(what + ": stored " + stored + ", expected " + expected);
     }
 
+    @Test
+    void aBinaryValueWithBrokenHexIsRefusedNamingItsColumn() throws Exception {
+        assertThat(answer("{ publicSw(where: { c_bytea: { eq: \"\\\\xzz\" } }) { id } }"))
+                .contains("Invalid value for column 'c_bytea'");
+        assertThat(http.get("/test-proj/api/v1/sw?c_bytea=eq.%5Cx0").body()).contains("\"column\":\"c_bytea\"");
+    }
+
     private String answer(String query) throws Exception {
         return http.post("/test-proj/graphql", MAPPER.writeValueAsString(Map.of("query", query)),
                 "Content-Type", "application/json").body();

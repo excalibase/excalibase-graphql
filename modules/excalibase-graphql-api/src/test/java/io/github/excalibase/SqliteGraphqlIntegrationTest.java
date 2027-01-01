@@ -46,7 +46,14 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
     }
 
     /** After the types it is made of. */
-    private static final SqliteFile DATABASE = SqliteFile.create(SqliteFile.SHOP + everyType());
+    private static final SqliteFile DATABASE = SqliteFile.create(SqliteFile.SHOP + everyType() + """
+            CREATE TABLE forms (id INTEGER PRIMARY KEY, at TIMESTAMPTZ);
+            INSERT INTO forms VALUES (1, '2024-01-02T03:04:05.000000Z'), (2, '2024-01-02T03:04:05'), (3, '2024-01-02T03:04:05Z'),
+                (4, '2024-01-02T05:04:05+02:00'), (5, '2024-01-02 03:04:05'), (6, '2024-01-02T03:04:05.000+00:00'),
+                (7, '2024-01-02T03:04:04Z'), (8, '2024-01-02T05:04:05Z'), (9, NULL), (10, '2024-01-02T04:04:05+02:00');
+            CREATE TABLE jottings (id INTEGER PRIMARY KEY, body JSON);
+            INSERT INTO jottings VALUES (1, 'plain words'), (2, '{"a":1}'), (3, 'more words'), (4, '[1,2]'), (5, 'zz top');
+""");
 
     @Override
     public Map<String, String> getProperties() {
@@ -276,6 +283,38 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
         assertThat(error("{ mainCustomers(where: { meta: { contains: \"a\" } }) { id } }")).contains("contains");
     }
 
+    @Test
+    @Order(21)
+    void invalidTimestampNamesTheColumn() {
+        assertThat(error("{ mainEvents(where: { at: { eq: \"not a time\" } }) { id } }"))
+                .startsWith("Invalid value for column 'at': ");
+    }
+
+    @Test
+    @Order(22)
+    void nonBase64BytesNamesTheColumn() {
+        assertThat(error("{ mainEveryType(where: { c_blob: { eq: \"%%%\" } }) { id } }"))
+                .startsWith("Invalid value for column 'c_blob': ");
+    }
+
+    @Test
+    @Order(23)
+    void aJsonColumnHoldingText_pagesByItsCursor_everyRowOnce() {
+        List<Integer> seen = new ArrayList<>();
+        String after = null;
+        for (int page = 0; page < 6; page++) {
+            JsonNode connection = data("{ mainJottingsConnection(first: 2" + (after == null ? "" : ", after: \"" + after + "\"")
+                    + ", orderBy: { body: ASC }) { edges { node { id } } pageInfo { hasNextPage endCursor } } }")
+                    .path("mainJottingsConnection");
+            connection.path("edges").forEach(edge -> seen.add(edge.path("node").path("id").asInt()));
+            if (!connection.path("pageInfo").path("hasNextPage").asBoolean()) {
+                break;
+            }
+            after = connection.path("pageInfo").path("endCursor").asText();
+        }
+        assertThat(seen).containsExactly(4, 3, 1, 5, 2);
+    }
+
     /** The values of 300 rows as the API answers them, repeated to make a list of {@code count}. */
     private List<JsonNode> valuesOf(String column, int count) {
         List<JsonNode> values = new ArrayList<>();
@@ -305,5 +344,26 @@ class SqliteGraphqlIntegrationTest extends EngineIntegrationTest {
                 assertThat(answer(column, operator, valuesOf(column, 5000))).as(type + " " + operator).isEqualTo(small);
             }
         }
+    }
+
+    private List<String> formIds(String operator, String operand) {
+        return data("{ mainForms(where: { at: { " + operator + ": " + operand + " } }, orderBy: { id: ASC }, limit: 30) { id } }")
+                .path("mainForms").findValuesAsText("id");
+    }
+
+    @Test
+    @Order(40)
+    void timestampWrittenInIsoForm_isFoundByEveryOperator() {
+        String at = "\"2024-01-02T03:04:05Z\"";
+
+        assertThat(formIds("eq", at)).containsExactly("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("in", "[" + at + "]")).containsExactly("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("neq", at)).contains("7", "8", "10").doesNotContain("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("notIn", "[" + at + "]")).contains("7", "8", "10").doesNotContain("1", "2", "3", "4", "5", "6");
+        assertThat(formIds("gt", at)).containsExactly("8");
+        assertThat(formIds("gte", at)).containsExactly("1", "2", "3", "4", "5", "6", "8");
+        assertThat(formIds("lt", at)).containsExactly("7", "10");
+        assertThat(formIds("lte", at)).containsExactly("1", "2", "3", "4", "5", "6", "7", "10");
+        assertThat(formIds("gte", "\"2000-01-01T00:00:00Z\"")).doesNotContain("9");
     }
 }
