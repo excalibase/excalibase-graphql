@@ -104,12 +104,15 @@ public class SqlCompiler {
         enforceDepth(QueryComplexity.measure(doc, op));
         fragmentsHolder.set(QueryComplexity.fragmentsOf(doc));
 
+        boolean mutation = op.getOperation() == OperationDefinition.Operation.MUTATION;
         try {
             Map<String, Object> params = new HashMap<>();
-            if (op.getOperation() == OperationDefinition.Operation.MUTATION) {
-                return compileMutationOperation(op, params, variables);
-            }
-            return compileQueryOperation(op, params);
+            ScopedValue.CallableOp<CompiledQuery, RuntimeException> build = () -> mutation
+                    ? compileMutationOperation(op, params, variables)
+                    : compileQueryOperation(op, params);
+            return dialect.countsBoundValues()
+                    ? BoundValues.counted(!mutation, dialect.maxListItems(), BoundValues.written(doc), variables, build)
+                    : build.call();
         } finally {
             fragmentsHolder.remove();
         }
@@ -215,6 +218,7 @@ public class SqlCompiler {
     /** Appends one mutation selection to {@code mutFragments}, or its name to {@code unresolvedFields}. */
     private void processMutationSelection(Field field, Map<String, Object> params, Map<String, Object> variables,
                                           List<MutationFragment> mutFragments, List<String> unresolvedFields) {
+        BoundValues.nextStatement();
         String fieldName = field.getName();
         String responseKey = field.getAlias() != null ? field.getAlias() : fieldName;
 
@@ -267,6 +271,7 @@ public class SqlCompiler {
             boolean unboundVariable = argument.getValue() instanceof VariableReference variable
                     && !FilterBuilder.boundVariables().containsKey(variable.getName());
             if (!ROW_ARGUMENTS.contains(argument.getName()) && !unboundVariable) {
+                BoundValues.spend(argument.getValue());
                 arguments.put(argument.getName(), filterBuilder.extractValue(argument.getValue()));
             }
         }

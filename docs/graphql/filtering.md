@@ -352,6 +352,19 @@ where: { customer_id: { in: [524, 525, 526] } }
 where: { customer_id: { notIn: [1, 2, 3] } }
 ```
 
+### How large a filter may be (PostgreSQL and SQLite)
+
+A filter held in a variable is used again by every field that names it, so the engine counts the values while it
+builds the SQL. A request over a limit is refused with `400` before anything is sent to the database.
+
+- **Repeating.** A request may use 2,000 values beyond what it sends (a write: twice what it sends, and 2,000). A
+  read never uses more than 65,535. A list of 100 items or more, or a list used a second time, is bound as one value,
+  so long `in` lists do not reach this limit. Many `or` filters do: use one `in` list instead. On PostgreSQL a write
+  that repeats its rows is refused sooner, because created rows count twice.
+- **List items (PostgreSQL).** The lists of one statement may have 65,535 items in all. A list counts again for
+  every field that uses it, and an aggregate may count it once for each column it computes. Each write of a mutation
+  starts again. Send shorter lists, or ask for fewer fields at a time.
+
 ## OR Conditions
 
 ### Simple OR

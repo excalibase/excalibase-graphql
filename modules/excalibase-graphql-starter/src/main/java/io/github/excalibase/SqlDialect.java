@@ -58,6 +58,42 @@ public interface SqlDialect {
         return true;
     }
 
+    /** Whether a request on this database is held to a number of bound values, and may bind a long list as one. */
+    default boolean countsBoundValues() {
+        return false;
+    }
+
+    /**
+     * How many list items one statement may be asked to compare with, an item counted once for every
+     * use of its list.
+     */
+    default long maxListItems() {
+        return Long.MAX_VALUE;
+    }
+
+    /**
+     * A whole list as one bound value: {@code value} is bound, {@code form} is how this dialect reads it back into
+     * items, {@code length} the text it takes.
+     */
+    record SharedList(String form, Object value, int length) {}
+
+    /** What the list is compared with. {@code itemCast} is the cast each item takes, or empty. */
+    record ListColumn(String type, String itemCast) {}
+
+    /** {@code items}, as each would be bound by itself, as one value; null: they have to go item by item. */
+    default SharedList sharedList(ListColumn column, List<Object> items) { return null; }
+
+    /** {@code column IN list}, the list bound as {@code param}. */
+    default String inSharedList(String colRef, String param, SharedList list, boolean negate) {
+        throw new UnsupportedOperationException("This dialect has no form for a shared list");
+    }
+
+    /** As {@link #jsonKeysPredicateSql} with all keys in one value; empty: key by key. */
+    default Optional<String> jsonKeysShared(JsonPredicate variant, String colRef, String param) { return Optional.empty(); }
+
+    /** The one value {@link #jsonKeysShared} reads. */
+    default SharedList sharedKeys(List<Object> keys) { return null; }
+
     /** The database's name as a client reads it in a refusal. */
     default String databaseName() {
         return "Postgres";
