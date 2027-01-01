@@ -1,5 +1,6 @@
 package io.github.excalibase.mongodb;
 
+import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.rls.FieldType;
 import io.github.excalibase.rls.LogicOperator;
 import io.github.excalibase.rls.Operation;
@@ -165,7 +166,8 @@ class RowSecurityTest {
         };
 
         assertThatThrownBy(() -> security.filter("orders", wrong, Operation.SELECT))
-                .isNotInstanceOf(RequestException.class).isInstanceOf(IllegalStateException.class);
+                .isNotInstanceOf(RequestException.class).isInstanceOf(PermissionEvaluationException.class)
+                .hasMessageContaining("level").hasMessageNotContaining("total");
     }
 
     @Test

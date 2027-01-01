@@ -37,8 +37,9 @@ final class ParamValues {
     }
 
     Object coerceParam(String table, String column, Object value) {
-        StructuredInput.require(schemaInfo, column, schemaInfo.getColumnType(table, column), value);
-        return bound(table, column, typedParam(table, column, value));
+        String type = schemaInfo.getColumnType(table, column);
+        StructuredInput.require(schemaInfo, column, type, value);
+        return bound(table, column, typedParam(table, column, ColumnValueCheck.writable(table, column, type, value)));
     }
 
     Object convertValue(String value, String table, String column) {
@@ -61,6 +62,11 @@ final class ParamValues {
     /** True for a Postgres array column, which cs / cd compare as arrays rather than as JSON. */
     boolean isArray(String table, String column) {
         return ArrayColumns.isArray(schemaInfo.getColumnType(table, column));
+    }
+
+    boolean isTrueOrFalse(String table, String column) {
+        String type = schemaInfo.getColumnType(table, column);
+        return "boolean".equalsIgnoreCase(type) || "bool".equalsIgnoreCase(type);
     }
 
     private Object bindable(Object value) {
@@ -149,7 +155,7 @@ final class ParamValues {
                 case "numeric", "decimal" -> new BigDecimal(value);
                 case "float8", "double precision" -> Double.parseDouble(value);
                 case "real", "float4" -> Float.parseFloat(value);
-                case "boolean", "bool" -> Boolean.parseBoolean(value);
+                case "boolean", "bool" -> ColumnValueCheck.comparable(type, value);
                 case "tinyint" -> tinyint(value);
                 // Temporal types — server handles all format variations
                 case "timestamp", "timestamptz",
@@ -192,8 +198,8 @@ final class ParamValues {
 
     /** MySQL's boolean is tinyint(1): true and false are 1 and 0, not text compared as a number. */
     private static Object tinyint(String value) {
-        if ("true".equalsIgnoreCase(value)) return Boolean.TRUE;
-        if ("false".equalsIgnoreCase(value)) return Boolean.FALSE;
+        if ("true".equalsIgnoreCase(value.strip())) return Boolean.TRUE;
+        if ("false".equalsIgnoreCase(value.strip())) return Boolean.FALSE;
         return value;
     }
 }

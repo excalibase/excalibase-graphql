@@ -73,8 +73,10 @@ public class VariableResolver {
                 // Arbitrary session/JWT claim exposed by the UserContext (e.g.
                 // {{region}}, {{plan}}). A string claim is cast to the rule's
                 // declared field type so it binds correctly in SQL; already-typed
-                // claims (Number/Boolean from JSON) pass through unchanged.
+                // claims (Number/Boolean from JSON) pass through unchanged, except
+                // that a number for a true/false field reads as its text does (1 is true).
                 Object custom = context.resolveVariable(name);
+                if (custom instanceof Number number && fieldType == FieldType.BOOLEAN) yield cast(number.toString(), fieldType);
                 if (custom != null) yield custom instanceof String s ? cast(s, fieldType) : custom;
                 throw new IllegalArgumentException("Unknown variable: {{" + name + "}}");
             }
@@ -95,7 +97,7 @@ public class VariableResolver {
             case UUID -> UUID.fromString(value);
             case INTEGER -> Integer.parseInt(value);
             case LONG -> Long.parseLong(value);
-            case BOOLEAN -> Boolean.parseBoolean(value);
+            case BOOLEAN -> BooleanWords.parse(value);
             case DOUBLE -> Double.parseDouble(value);
             case DECIMAL -> new BigDecimal(value);
             case DATE -> LocalDate.parse(value);

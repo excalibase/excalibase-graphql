@@ -3,6 +3,7 @@ package io.github.excalibase.compiler;
 import graphql.language.*;
 import io.github.excalibase.*;
 import io.github.excalibase.schema.NamingUtils;
+import io.github.excalibase.errors.ColumnValueCheck;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.schema.SchemaInfo;
@@ -369,7 +370,8 @@ public class MutationBuilder {
     public Object bindValue(String tableName, String colName, Object value) {
         String type = schemaInfo.getColumnType(tableName, colName);
         Object plain = StructuredInput.require(schemaInfo, colName, type, convertCompositeValue(tableName, colName, value));
-        return dialect.bindValue(type, NumericInput.coerce(type, jsonText(type, plain)));
+        Object written = ColumnValueCheck.writable(tableName, colName, type, plain);
+        return dialect.bindValue(type, NumericInput.coerce(type, jsonText(type, written)));
     }
 
     /** A JSON column given an object or list (a variable holding one) takes its JSON text, as a literal does. */

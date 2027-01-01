@@ -223,6 +223,10 @@ final class RestFilterSql {
             return neg + parens(not ? "1 = 1" : "1 = 0");
         }
         String[] items = inner.split(",");
+        if (inner.endsWith(",") && values.isTrueOrFalse(table, filter.column())) {
+            // The empty item after the last comma is left out, as before; only a true/false column refuses the list.
+            values.convertValue("", table, filter.column());
+        }
         if (items.length > MAX_IN_LIST) throw new IllegalArgumentException("IN list exceeds maximum of " + MAX_IN_LIST);
         List<String> ph = new ArrayList<>();
         for (int i = 0; i < items.length; i++) {

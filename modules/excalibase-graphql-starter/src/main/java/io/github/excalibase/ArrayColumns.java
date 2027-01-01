@@ -45,6 +45,15 @@ public final class ArrayColumns {
         return value;
     }
 
+    /**
+     * True when {@code value}, written as the array literal it binds as, holds no element: {@code {}}, and also
+     * {@code {{}}} or {@code {{},{}}}, which Postgres reads as the same empty array. Containing such an array holds
+     * for every row, so a write scoped by one is refused; GraphQL and REST judge their values here alike.
+     */
+    public static boolean holdsNoElement(Object value) {
+        return value != null && String.valueOf(literal(value)).replaceAll("\\s", "").matches("[{},]*");
+    }
+
     private static String literalOf(Collection<?> items) {
         StringBuilder literal = new StringBuilder("{");
         boolean first = true;

@@ -38,6 +38,7 @@ import static io.github.excalibase.support.Expect.jsonPath;
 import static io.github.excalibase.support.Expect.status;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
@@ -274,6 +275,21 @@ class SqlitePermissionsIntegrationTest extends EngineIntegrationTest {
                 .expect(jsonPath("$.data.deleteMainNotes[*].title", contains("mine")));
         assertThat(count("id = 70")).isZero();
         assertThat(count("id = 71")).isOne();
+    }
+
+    @Test
+    void updateAndDelete_withAnEmptyGroup_areRefused_andLeaveThePermittedRows() throws Exception {
+        insertNote(72, ALICE, "kept", "open");
+        int alices = count("owner_id = '" + ALICE + "'");
+
+        for (String where : List.of("{ or: [] }", "{ not: {} }", "{ id: {} }", "{ id: { gte: 72 }, or: [{}] }")) {
+            as(ALICE, "mutation { updateMainNotes(where: " + where + ", input: { title: \"x\" }) { id } }")
+                    .expect(jsonPath("$.errors[0].message", containsString("an update or delete")));
+            as(ALICE, "mutation { deleteMainNotes(where: " + where + ") { id } }")
+                    .expect(jsonPath("$.errors[0].message", containsString("an update or delete")));
+        }
+        assertThat(count("owner_id = '" + ALICE + "'")).isEqualTo(alices);
+        assertThat(count("id = 72 AND title = 'kept'")).isOne();
     }
 
     @Test

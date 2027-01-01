@@ -20,6 +20,7 @@ import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.compiler.WriteRetry;
 import io.github.excalibase.compiler.FunctionCall;
 import io.github.excalibase.schema.ExposedFunction;
+import io.github.excalibase.ArrayColumns;
 import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.schema.SchemaProvider;
 import io.github.excalibase.schema.SurfaceNotServedException;
@@ -91,6 +92,9 @@ public class RestApiController {
 
     /** The logic parameters: each is one group of filters, AND- or OR-joined, possibly negated. */
     private static final List<String> LOGIC_PARAMS = List.of("or", "and", "not.or", "not.and");
+    private static final Set<String> CONTAINMENT_OPERATORS = Set.of("cs", "cd", "jsoncontains", "contains",
+            "jsoncontained", "containedin", "arraycontains", "arrayhasall");
+    private static final Set<String> EMPTY_OPERANDS = Set.of("{}", "[]", "()", "");
     private static final Set<String> RESERVED_PARAMS = Set.of("select", "order", "limit", "offset", "or", "and",
             "not.or", "not.and", "on_conflict", "first", "after");
     private static final MediaType SINGULAR_TYPE = MediaType.of("application/vnd.pgrst.object+json");
@@ -453,6 +457,11 @@ public class RestApiController {
         if (logic != null) return logic;
         var filters = parseFilters(allParams);
         if (filters.isEmpty()) return Reply.badRequest().body(errorBody(BAD_REQUEST, "At least one filter is required"));
+        var emptyContainment = refuseEmptyContainment(filters, ctx.schemaInfo(), ctx.tableKey());
+        if (emptyContainment != null) return emptyContainment;
+        if (filters.stream().allMatch(RestApiController::passesEveryRow)) {
+            return Reply.badRequest().body(errorBody(BAD_REQUEST, "PATCH, PUT or DELETE needs a filter that narrows the rows"));
+        }
 
         Preferences preferences = preferences(request).requireReadable();
         return executeDml(ctx.compiler().compileDelete(ctx.tableKey(), filters), ctx.scope(filters), preferences,
@@ -472,6 +481,11 @@ public class RestApiController {
         if (logic != null) return logic;
         var filters = parseFilters(allParams);
         if (filters.isEmpty()) return Reply.badRequest().body(errorBody(BAD_REQUEST, "At least one filter is required"));
+        var emptyContainment = refuseEmptyContainment(filters, ctx.schemaInfo(), ctx.tableKey());
+        if (emptyContainment != null) return emptyContainment;
+        if (filters.stream().allMatch(RestApiController::passesEveryRow)) {
+            return Reply.badRequest().body(errorBody(BAD_REQUEST, "PATCH, PUT or DELETE needs a filter that narrows the rows"));
+        }
 
         Preferences preferences = preferences(request).requireReadable();
         return executeDml(ctx.compiler().compileUpdate(ctx.tableKey(), body, filters), ctx.scope(filters), preferences,
@@ -955,6 +969,33 @@ public class RestApiController {
             }
         }
         return filters;
+    }
+
+    /**
+     * A containment of an empty list or object narrows nothing, so a write scoped by one is refused rather than
+     * reaching every row the other filters leave. On an array column the value is judged as the array literal it
+     * binds as, so one that only nests empty lists ({@code [[]]}, {@code {{}}}) is empty too.
+     */
+    private static HttpResponse<Object> refuseEmptyContainment(List<RestQueryCompiler.FilterSpec> filters,
+                                                               SchemaInfo schemaInfo, String tableKey) {
+        for (RestQueryCompiler.FilterSpec filter : filters) {
+            String value = filter.value() == null ? "" : filter.value().replaceAll("\\s", "");
+            boolean array = ArrayColumns.isArray(schemaInfo.getColumnType(tableKey, filter.column()));
+            if (CONTAINMENT_OPERATORS.contains(filter.operator())
+                    && (EMPTY_OPERANDS.contains(value) || array && ArrayColumns.holdsNoElement(value))) {
+                return Reply.badRequest().body(errorBody(BAD_REQUEST, "'" + filter.operator() + "' on column '"
+                        + filter.column() + "' of PATCH, PUT or DELETE needs a list or object that is not empty"));
+            }
+        }
+        return null;
+    }
+
+    /** {@code notin.()} and {@code not.in.()}: nothing is in an empty list, so every row passes. */
+    private static boolean passesEveryRow(RestQueryCompiler.FilterSpec filter) {
+        String value = filter.value() == null ? "" : filter.value().replaceAll("\\s", "");
+        boolean emptyList = "()".equals(value) || value.isEmpty();
+        boolean list = "notin".equals(filter.operator()) || "in".equals(filter.operator());
+        return emptyList && list && "notin".equals(filter.operator()) != filter.negated();
     }
 
     /**

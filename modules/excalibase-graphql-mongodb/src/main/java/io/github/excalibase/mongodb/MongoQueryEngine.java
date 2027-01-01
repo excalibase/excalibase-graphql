@@ -16,6 +16,7 @@ import graphql.schema.DataFetchingFieldSelectionSet;
 import graphql.schema.SelectedField;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.GraphqlErrorShape;
+import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.access.ChangeFilter;
 import io.github.excalibase.rls.Operation;
 import io.github.excalibase.rls.UserContext;
@@ -363,6 +364,12 @@ final class MongoQueryEngine implements QueryEngine {
                 var notWritable = GraphqlErrorBuilder.newError(parameters.getDataFetchingEnvironment())
                         .message(refused.message()).extensions(Map.of("code", refused.code())).build();
                 return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(notWritable).build());
+            }
+            if (cause instanceof PermissionEvaluationException refused) {
+                log.warn("MongoDB request refused: {}", refused.code());
+                return CompletableFuture.completedFuture(DataFetcherExceptionHandlerResult.newResult().error(GraphqlErrorBuilder
+                        .newError(parameters.getDataFetchingEnvironment()).message(refused.getMessage())
+                        .extensions(Map.of("code", refused.code())).build()).build());
             }
             if (cause instanceof RequestException) {
                 message = cause.getMessage();

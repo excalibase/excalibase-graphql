@@ -1,6 +1,7 @@
 package io.github.excalibase.permissions.compile;
 
 import io.github.excalibase.permissions.compile.ColumnType.Kind;
+import io.github.excalibase.rls.BooleanWords;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -20,8 +21,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-import static java.util.Map.entry;
-
 /**
  * Converts a value to the Java value of a column kind, accepting what JDBC returns, what a change
  * feed carries (text) and what a permission holds; the text forms follow Postgres input syntax.
@@ -34,10 +33,6 @@ final class ColumnValues {
             "nan", "NaN", "infinity", "Infinity", "+infinity", "Infinity", "-infinity", "-Infinity");
     private static final Pattern UUID_TEXT = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
-    private static final Map<String, Boolean> BOOLEANS = Map.ofEntries(
-            entry("true", true), entry("t", true), entry("yes", true), entry("y", true), entry("on", true),
-            entry("1", true), entry("false", false), entry("f", false), entry("no", false), entry("n", false),
-            entry("off", false), entry("0", false));
     private static final Pattern DATE_ONLY = Pattern.compile("^\\d{4}-\\d{2}-\\d{2}$");
     private static final DateTimeFormatter DATE_TIME = new DateTimeFormatterBuilder()
             .append(DateTimeFormatter.ISO_LOCAL_DATE)
@@ -126,11 +121,10 @@ final class ColumnValues {
         if (value instanceof Boolean flag) {
             return flag;
         }
-        Boolean flag = value instanceof String text ? BOOLEANS.get(text.trim().toLowerCase(Locale.ROOT)) : null;
-        if (flag == null) {
-            throw new IllegalArgumentException("Not a boolean");
+        if (value instanceof String text) {
+            return BooleanWords.parse(text);
         }
-        return flag;
+        throw new IllegalArgumentException("Not a boolean");
     }
 
     private static UUID uuid(Object value) {

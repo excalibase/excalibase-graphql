@@ -48,7 +48,7 @@ class PostgresBoundValuesIntegrationTest extends EngineIntegrationTest {
         database.start();
         try (Connection connection = DriverManager.getConnection(database.getJdbcUrl(), database.getUsername(),
                 database.getPassword()); Statement statement = connection.createStatement()) {
-            statement.execute("CREATE TABLE bounded (id integer PRIMARY KEY, name varchar(20))");
+            statement.execute("CREATE TABLE bounded (id integer PRIMARY KEY, name varchar(20), doc jsonb)");
             statement.execute("INSERT INTO bounded VALUES (1, 'seeded')");
             statement.execute("CREATE TYPE mood AS ENUM ('sad','ok','happy')");
             statement.execute("CREATE TABLE every_type (id integer PRIMARY KEY" + EVERY_TYPE.entrySet().stream()
@@ -142,8 +142,19 @@ class PostgresBoundValuesIntegrationTest extends EngineIntegrationTest {
 
     @Test
     void emptyListsReusedByManyFieldsAreRefused() {
-        assertRefused(post(reads(240), Map.of("w", Map.of("name",
-                Map.of("like", Collections.nCopies(1_000_000, List.of()))))));
+        assertRefused(post(reads(240), emptyLists("doc", "contains")));
+    }
+
+    @Test
+    void aListWhereOneValueIsMeantIsRefused() {
+        HttpAnswer answer = post(reads(240), emptyLists("name", "like"));
+        assertThat(answer.status()).as(answer.body()).isEqualTo(200);
+        assertThat(answer.body()).contains("takes one value, not a list or object")
+                .doesNotContain("\"data\"", "Exception");
+    }
+
+    private static Map<String, Object> emptyLists(String column, String operator) {
+        return Map.of("w", Map.of(column, Map.of(operator, Collections.nCopies(1_000_000, List.of()))));
     }
 
     @Test
