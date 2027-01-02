@@ -135,10 +135,6 @@ public final class SqlKeywords {
     public static final String NO_EXTEND_LEFT = " &< ";
     public static final String NO_EXTEND_RIGHT = " &> ";
 
-    public static String sqlString(String value) {
-        return "'" + value.replace("'", "''") + "'";
-    }
-
     public static String parens(String content) {
         return "(" + content + ")";
     }
@@ -146,11 +142,6 @@ public final class SqlKeywords {
     /** Build parameter reference: ":paramName" */
     public static String param(String paramName) {
         return PARAM_PREFIX + paramName;
-    }
-
-    /** Build assignment: "col = :paramName" */
-    public static String buildAssign(String quotedCol, String paramName) {
-        return quotedCol + ASSIGN + PARAM_PREFIX + paramName;
     }
 
     /** Build assignment with cast: "col = :paramName::type" */
