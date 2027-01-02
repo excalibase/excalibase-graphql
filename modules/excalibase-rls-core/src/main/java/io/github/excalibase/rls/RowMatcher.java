@@ -193,13 +193,13 @@ public class RowMatcher {
         return switch (rule.operator()) {
             case IS_NULL -> Truth.of(rowVal == null);
             case IS_NOT_NULL -> Truth.of(rowVal != null);
-            case EQ -> equalsCoerced(rowVal, resolver.resolve(rule.value(), rule.fieldType()), rule.fieldType());
-            case NEQ -> equalsCoerced(rowVal, resolver.resolve(rule.value(), rule.fieldType()), rule.fieldType()).not();
+            case EQ -> equalsCoerced(rowVal, resolver.resolveOne(rule.value(), rule.fieldType()), rule.fieldType());
+            case NEQ -> equalsCoerced(rowVal, resolver.resolveOne(rule.value(), rule.fieldType()), rule.fieldType()).not();
             case IN -> inCollection(rowVal, resolver.resolveList(rule.value(), rule.fieldType()), rule.fieldType());
             case NOT_IN -> inCollection(rowVal, resolver.resolveList(rule.value(), rule.fieldType()), rule.fieldType()).not();
             case GT, GTE, LT, LTE -> compare(rowVal, rule, resolver);
-            case LIKE -> matchesLike(rowVal, resolver.resolve(rule.value(), FieldType.STRING));
-            case NOT_LIKE -> matchesLike(rowVal, resolver.resolve(rule.value(), FieldType.STRING)).not();
+            case LIKE -> matchesLike(rowVal, resolver.resolveOne(rule.value(), FieldType.STRING));
+            case NOT_LIKE -> matchesLike(rowVal, resolver.resolveOne(rule.value(), FieldType.STRING)).not();
         };
     }
 
@@ -241,7 +241,7 @@ public class RowMatcher {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Truth compare(Object rowVal, Rule rule, VariableResolver resolver) {
-        Object policyVal = resolver.resolve(rule.value(), rule.fieldType());
+        Object policyVal = resolver.resolveOne(rule.value(), rule.fieldType());
         if (rowVal == null || policyVal == null) return Truth.UNKNOWN;
         Comparable left = (Comparable) coerce(rowVal, rule.fieldType());
         Comparable right = (Comparable) coerce(policyVal, rule.fieldType());

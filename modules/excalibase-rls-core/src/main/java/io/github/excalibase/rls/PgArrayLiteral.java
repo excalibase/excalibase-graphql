@@ -1,4 +1,4 @@
-package io.github.excalibase.permissions.compile;
+package io.github.excalibase.rls;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -8,7 +8,7 @@ import java.util.List;
  * Reads a one-dimensional Postgres array literal ({@code {"a","b"}}), the form array claims take
  * as session variables. An unquoted {@code NULL} element is SQL NULL; anything else malformed is refused.
  */
-final class PgArrayLiteral {
+public final class PgArrayLiteral {
 
     private final String body;
     private int position;
@@ -17,11 +17,11 @@ final class PgArrayLiteral {
         this.body = body;
     }
 
-    static boolean looksLikeArray(String text) {
+    public static boolean looksLikeArray(String text) {
         return text.trim().startsWith("{");
     }
 
-    static List<String> parse(String text) {
+    public static List<String> parse(String text) {
         String trimmed = text.trim();
         if (trimmed.length() < 2 || !trimmed.startsWith("{") || !trimmed.endsWith("}")) {
             throw new IllegalArgumentException("Not an array literal");

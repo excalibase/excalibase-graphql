@@ -1,5 +1,6 @@
 package io.github.excalibase.mongodb;
 
+import io.github.excalibase.permissions.ClaimShapeWarning;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.rls.Assignment;
 import io.github.excalibase.rls.BooleanWords;
@@ -104,6 +105,7 @@ final class RowSecurity {
         if (scope.stream().anyMatch(unreadable::contains)) {
             return Cond.NEVER;
         }
+        warnShapes(scope, resolver);
         List<Tri> allows = new ArrayList<>();
         List<Tri> denies = new ArrayList<>();
         for (Policy policy : scope) {
@@ -133,6 +135,18 @@ final class RowSecurity {
         return policy.ruleLogic() == LogicOperator.AND ? Tri.and(rules) : Tri.or(rules);
     }
 
+    /** Names each permission that compares one value with a claim that is an object or a list. */
+    static void warnShapes(List<Policy> policies, VariableResolver resolver) {
+        for (Policy policy : policies) {
+            for (Rule rule : policy.rules()) {
+                if (rule.value() != null && isClaim(rule.value()) && resolver.misshapen(rule.value())) {
+                    ClaimShapeWarning.report(policy.name() + " " + rule.field() + " " + rule.operator(),
+                            rule.value().substring(2, rule.value().length() - 2).trim());
+                }
+            }
+        }
+    }
+
     private static Tri rule(CollectionDef def, Rule rule, VariableResolver resolver) {
         String field = fieldName(rule.field());
         FieldKind kind = def.kindOf(field);
@@ -155,11 +169,11 @@ final class RowSecurity {
 
     /** The pattern, or null (unknown, matches nothing) when a claim resolved to something that is not text. */
     private static String likePattern(VariableResolver resolver, Rule rule) {
-        return resolver.resolve(rule.value(), FieldType.STRING) instanceof String text ? text : null;
+        return resolver.resolveOne(rule.value(), FieldType.STRING) instanceof String text ? text : null;
     }
 
     private static Object value(FieldKind kind, String field, Rule rule, VariableResolver resolver) {
-        Object resolved = claimed(rule.value(), () -> resolver.resolve(rule.value(), rule.fieldType()));
+        Object resolved = claimed(rule.value(), () -> resolver.resolveOne(rule.value(), rule.fieldType()));
         return policyValue(kind, field, rule.value(), resolved);
     }
 

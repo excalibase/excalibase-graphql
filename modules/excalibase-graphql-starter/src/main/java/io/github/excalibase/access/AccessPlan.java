@@ -105,7 +105,7 @@ public final class AccessPlan {
     }
 
     /** The guard one request applies: this plan's rules bound to the request's session variables. */
-    public RequestGuard guard(Map<String, String> sessionVariables) {
+    public RequestGuard guard(Map<String, ?> sessionVariables) {
         return new RequestGuard(this, sessionVariables);
     }
 
@@ -113,7 +113,7 @@ public final class AccessPlan {
      * The realtime filter for one subscription on {@code table}, or empty when the role cannot select
      * it. Variables are bound now, so a missing one fails the subscription rather than each change.
      */
-    public Optional<ChangeFilter> changes(String table, Map<String, String> sessionVariables) {
+    public Optional<ChangeFilter> changes(String table, Map<String, ?> sessionVariables) {
         if (allAccess) {
             return reflected.hasTable(table) ? Optional.of(ChangeFilter.PASS_THROUGH) : Optional.empty();
         }

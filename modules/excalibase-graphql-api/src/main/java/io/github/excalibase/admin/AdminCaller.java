@@ -132,7 +132,7 @@ final class AdminCaller {
             AccessPlan plan = draft == null ? accessPlans.planFor(principal, context)
                     : accessPlans.planForDraft(principal, draft, context);
             Map<String, String> session = principal.sessionVariables(projectId);
-            RequestGuard guard = plan != null && !plan.allAccess() ? plan.guard(session) : null;
+            RequestGuard guard = plan != null && !plan.allAccess() ? plan.guard(principal.sessionValues(projectId)) : null;
             context.add(new RequestContextElement(projectId, null, null, null, guard, guard, session));
         } catch (PermissionsUnavailableException _) {
             return permissionsUnavailable();

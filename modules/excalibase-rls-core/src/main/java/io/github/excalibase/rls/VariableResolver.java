@@ -31,17 +31,29 @@ public class VariableResolver {
         return cast(value, fieldType);
     }
 
+    /** What a comparison with one value takes: a claim that is a list or an object is unknown, as SQL NULL is. */
+    public Object resolveOne(String value, FieldType fieldType) {
+        Object resolved = resolve(value, fieldType);
+        if (ClaimShape.isOneValue(resolved)) return resolved;
+        return null;
+    }
+
+    /** True when {@code value} names a claim that is an object or a list. */
+    public boolean misshapen(String value) {
+        return !ClaimShape.isOneValue(context.resolveVariable(unwrap(value)));
+    }
+
     public Collection<Object> resolveList(String value, FieldType fieldType) {
         if (value == null) return List.of();
         if (isVariable(value)) {
             Object resolved = resolveVariable(unwrap(value), fieldType);
             if (resolved instanceof Collection<?> col) {
                 List<Object> out = new ArrayList<>(col.size());
-                for (Object o : col) out.add(o);
+                for (Object o : col) out.add(ClaimShape.isOneValue(o) ? o : null);
                 return out;
             }
             // An unset identity is SQL NULL: IN (NULL) never matches, it must not throw.
-            return Collections.singletonList(resolved);
+            return Collections.singletonList(ClaimShape.isOneValue(resolved) ? resolved : null);
         }
         return Arrays.stream(value.split(","))
             .map(String::trim)

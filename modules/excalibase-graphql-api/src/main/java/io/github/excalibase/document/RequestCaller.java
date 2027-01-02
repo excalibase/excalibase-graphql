@@ -17,18 +17,18 @@ final class RequestCaller implements UserContext {
     private static final String USER_ID = Principal.SESSION_VARIABLE_PREFIX + "user-id";
 
     private final String role;
-    private final Map<String, String> variables;
+    private final Map<String, Object> variables;
     private final boolean bypass;
 
     RequestCaller(Principal principal, String projectId) {
         this.role = principal.role();
         this.bypass = principal.bypass();
-        this.variables = principal.sessionVariables(projectId);
+        this.variables = principal.sessionValues(projectId);
     }
 
     @Override
     public String userId() {
-        return variables.get(USER_ID);
+        return variables.get(USER_ID) instanceof String id ? id : null;
     }
 
     @Override

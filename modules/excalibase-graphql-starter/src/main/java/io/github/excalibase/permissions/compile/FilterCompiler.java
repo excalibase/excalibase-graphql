@@ -9,10 +9,12 @@ import io.github.excalibase.permissions.BoolExp.Or;
 import io.github.excalibase.permissions.BoolExp.Relationship;
 import io.github.excalibase.permissions.BoolExp.SessionCompare;
 import io.github.excalibase.permissions.BoolExp.True;
+import io.github.excalibase.permissions.ClaimShapeWarning;
 import io.github.excalibase.permissions.ComparisonOperator;
 import io.github.excalibase.permissions.Literal;
 import io.github.excalibase.permissions.Operand;
 import io.github.excalibase.permissions.PermissionEvaluationException;
+import io.github.excalibase.permissions.SessionVariable;
 import io.github.excalibase.schema.SchemaInfo;
 
 import java.util.ArrayList;
@@ -110,6 +112,9 @@ public final class FilterCompiler {
         return type;
     }
 
+    private static final String SQL_TRUE = "TRUE";
+    private static final String SQL_FALSE = "FALSE";
+
     private static final class Walker {
 
         private final PermissionDialect dialect;
@@ -120,6 +125,8 @@ public final class FilterCompiler {
         private final String rootTable;
         private final String rootAlias;
         private final Map<String, Object> params = new LinkedHashMap<>();
+        /** Whether the expression being compiled stands under an odd number of {@code _not}. */
+        private boolean underNot;
 
         Walker(PermissionDialect dialect, SchemaInfo schema, SessionBinding binding, ParamNamer namer, Mode mode,
                String rootTable, String rootAlias) {
@@ -134,15 +141,38 @@ public final class FilterCompiler {
 
         String expression(BoolExp expression, TableRef table, String alias) {
             return switch (expression) {
-                case True ignored -> "TRUE";
-                case And and -> joined(and.operands(), " AND ", "TRUE", table, alias);
-                case Or or -> joined(or.operands(), " OR ", "FALSE", table, alias);
-                case Not not -> "(NOT " + expression(not.operand(), table, alias) + ")";
+                case True ignored -> SQL_TRUE;
+                case And and -> joined(and.operands(), " AND ", SQL_TRUE, table, alias);
+                case Or or -> joined(or.operands(), " OR ", SQL_FALSE, table, alias);
+                case Not not -> negated(not, table, alias);
                 case ColumnCompare compare -> compare(compare, table, alias);
-                case SessionCompare compare -> binding.holds(compare) ? "TRUE" : "FALSE";
+                case SessionCompare compare -> session(compare, table);
                 case Relationship relationship -> relationship(relationship, table, alias);
                 case Exists exists -> exists(exists);
             };
+        }
+
+        private String negated(Not not, TableRef table, String alias) {
+            underNot = !underNot;
+            String operand = expression(not.operand(), table, alias);
+            underNot = !underNot;
+            return "(NOT " + operand + ")";
+        }
+
+        private String session(SessionCompare compare, TableRef table) {
+            if (!binding.fits(compare)) {
+                return unknown(table, compare.variable().name(), compare.operator(), compare.variable().name());
+            }
+            return binding.holds(compare) ? SQL_TRUE : SQL_FALSE;
+        }
+
+        /**
+         * A comparison nobody can decide, as the value that lets no row through where it stands. Not SQL's NULL:
+         * {@code NOT EXISTS (... NULL)} is true.
+         */
+        private String unknown(TableRef table, String column, ComparisonOperator operator, String claim) {
+            ClaimShapeWarning.report(table.key() + "." + column + " " + operator.jsonName(), claim);
+            return underNot ? SQL_TRUE : SQL_FALSE;
         }
 
         private String joined(List<BoolExp> operands, String operator, String empty, TableRef table, String alias) {
@@ -165,6 +195,12 @@ public final class FilterCompiler {
                 return reference + (nullWanted(compare.operand()) ? " IS NULL" : " IS NOT NULL");
             }
             type.requireComparable();
+            if (!binding.fits(compare, type)) {
+                String closed = unknown(table, compare.column(), compare.operator(), ((SessionVariable) compare.operand()).name());
+                if (underNot || compare.operator() != ComparisonOperator.IN) {
+                    return closed;
+                }
+            }
             String column = type.compared(reference, image(alias));
             return switch (compare.operator()) {
                 case IN, NIN -> membership(compare, type, column);
@@ -186,7 +222,7 @@ public final class FilterCompiler {
             boolean positive = compare.operator() == ComparisonOperator.IN;
             List<Object> values = binding.values(compare.operand(), type);
             if (values.isEmpty()) {
-                return positive ? "FALSE" : "TRUE";
+                return positive ? SQL_FALSE : SQL_TRUE;
             }
             List<String> placeholders = new ArrayList<>(values.size());
             values.stream().filter(value -> NonFinite.of(dialect, type, value) == null)

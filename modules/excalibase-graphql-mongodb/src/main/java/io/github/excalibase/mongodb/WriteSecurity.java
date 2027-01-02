@@ -1,9 +1,14 @@
 package io.github.excalibase.mongodb;
 
+import io.github.excalibase.rls.ClaimShape;
 import io.github.excalibase.rls.Operation;
+import io.github.excalibase.rls.Policy;
+import io.github.excalibase.rls.ResourceMatcher;
 import io.github.excalibase.rls.RowMatcher;
 import io.github.excalibase.rls.UserContext;
 import io.github.excalibase.rls.VariableResolver;
+
+import io.github.excalibase.security.Principal;
 
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -25,9 +30,11 @@ final class WriteSecurity {
     private final List<WriteGrant> grants;
     private final RowMatcher insertChecks;
     private final RowMatcher updateChecks;
+    private final WriteRules rules;
 
     WriteSecurity(Catalog catalog, WriteRules rules) {
         this.grants = rules.grants();
+        this.rules = rules;
         RowSecurity.validateAll(catalog, rules.insertChecks());
         RowSecurity.validateAll(catalog, rules.updateChecks());
         this.insertChecks = new RowMatcher(rules.insertChecks());
@@ -62,7 +69,7 @@ final class WriteSecurity {
         grant.presets().forEach((field, text) -> {
             FieldKind kind = def.kindOf(field);
             Object resolved = RowSecurity.claimed(text, () -> resolver.resolve(text, kind.ruleType()));
-            values.put(field, preset(kind, field, text, resolved));
+            values.put(field, preset(kind, field, text, ClaimShape.isOneValue(resolved) ? resolved : Principal.text(resolved)));
         });
         return values;
     }
@@ -79,11 +86,22 @@ final class WriteSecurity {
         }
     }
 
+    private static List<Policy> checksOf(List<Policy> checks, CollectionDef def, UserContext caller) {
+        return checks.stream().filter(check -> ResourceMatcher.matches(check.resource(), def.name())
+                && check.assignments().stream().anyMatch(a -> caller.roles().contains(a.targetId()))).toList();
+    }
+
     boolean insertAllowed(CollectionDef def, UserContext caller, Map<String, Object> image) {
+        if (!caller.bypassesPermissions()) {
+            RowSecurity.warnShapes(checksOf(rules.insertChecks(), def, caller), new VariableResolver(caller));
+        }
         return caller.bypassesPermissions() || insertChecks.matches(def.name(), image, caller, Operation.INSERT);
     }
 
     boolean updateAllowed(CollectionDef def, UserContext caller, Map<String, Object> image) {
+        if (!caller.bypassesPermissions()) {
+            RowSecurity.warnShapes(checksOf(rules.updateChecks(), def, caller), new VariableResolver(caller));
+        }
         return caller.bypassesPermissions() || updateChecks.matches(def.name(), image, caller, Operation.UPDATE);
     }
 }
