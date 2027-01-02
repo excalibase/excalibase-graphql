@@ -377,4 +377,15 @@ public class PostgresDialect implements SqlDialect {
     public Optional<String> jsonKeysShared(JsonPredicate variant, String colRef, String param) {
         return jsonPredicateSql(variant, colRef, param + "::text[]");
     }
+
+    private static final String SENDS_CHANGES = """
+            SELECT NOT EXISTS (SELECT 1 FROM pg_catalog.pg_publication)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_publication_tables t
+                    WHERE t.schemaname = :schema AND t.tablename = :table AND (t.pubname = 'cdc_watcher_pub'
+                    OR NOT EXISTS (SELECT 1 FROM pg_catalog.pg_publication WHERE pubname = 'cdc_watcher_pub')))""";
+
+    @Override
+    public boolean sendsChanges(String schema, String table, io.github.excalibase.access.ProbeRunner probes) {
+        return probes.exists(SENDS_CHANGES, java.util.Map.of("schema", schema, "table", table));
+    }
 }

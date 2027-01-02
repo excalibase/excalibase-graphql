@@ -3,9 +3,10 @@ package io.github.excalibase.cdc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.nats.NatsOptionsFactory;
 import io.nats.client.*;
-import io.nats.client.api.AckPolicy;
 import io.nats.client.api.ConsumerConfiguration;
 import io.nats.client.api.DeliverPolicy;
+import io.nats.client.api.MessageGetRequest;
+import io.nats.client.api.MessageInfo;
 import io.nats.client.api.StreamInfo;
 import io.nats.client.api.StreamState;
 import io.nats.client.impl.NatsJetStreamMetaData;
@@ -72,6 +73,10 @@ public class NatsCDCService {
     private long behindAt = -1;
     /** The newest change received or seen stored; its number and time of storing say which one it is. */
     private final AtomicReference<Position> newest = new AtomicReference<>();
+    /** The newest change at the last check: the next one looks whether the store still holds it. */
+    private Position checked;
+    /** The newest one found unchanged at the last check: asked once more, one answer can be behind. */
+    private Position again;
     /** That change at every drop of the connection, until each was looked up in the stream again. */
     private final Deque<Position> atDrops = new ConcurrentLinkedDeque<>();
     /** Set where a jump is seen, reported by the next check: many jumps in between are one report. */
@@ -204,6 +209,12 @@ public class NatsCDCService {
             if (subscription != null) {
                 long drops = dropCount.get(); // before the questions: a drop during them stays open
                 // First: the check for silence must not take another store's last change for one of ours.
+                // Servers can come back older while this connection stays: no drop says so.
+                Position known = newest.get();
+                if (checked != null && !checked.equals(known)) {
+                    atDrops.add(checked);
+                }
+                checked = known; // before the lookup, which may fail: the next check must not add the same one again
                 startAnew = anotherStore();
                 Served served = startAnew ? Served.GONE : served();
                 if (served != Served.GONE && !silent(served == Served.YES, drops)) {
@@ -258,6 +269,8 @@ public class NatsCDCService {
         long after = consumerLost ? goOnAfter(stream.getStreamState(), drops) : startAfter(stream.getStreamState());
         lastConsumerSequence.set(0);
         behindAt = -1;
+        checked = null;
+        again = null;
         // As many copies as the stream has: one copy goes silent for as long as its server is down.
         ConsumerConfiguration cc = ConsumerConfiguration.builder()
                 .numReplicas(stream.getConfiguration().getReplicas())
@@ -286,8 +299,7 @@ public class NatsCDCService {
      * since arrives. Only another store is started new. Nothing is told when the store is shown to be the same one,
      * holds everything after that change, and no drop of the connection is left that was not caught up.
      */
-    private long goOnAfter(StreamState state, List<Position> drops)
-            throws IOException, JetStreamApiException, InterruptedException {
+    private long goOnAfter(StreamState state, List<Position> drops) throws InterruptedException {
         startAnew |= state.getLastSequence() < lastStreamSequence;
         if (!startAnew) {
             Store store = compare(drops, state.getFirstSequence());
@@ -310,16 +322,19 @@ public class NatsCDCService {
      * Compares the changes noted at drops that were not looked up yet, or without any the newest one known, with
      * what the stream holds under their numbers. A store that holds that change holds the ones before it too.
      */
-    private Store compare(List<Position> drops, long firstStored)
-            throws IOException, JetStreamApiException, InterruptedException {
+    private Store compare(List<Position> drops, long firstStored) throws InterruptedException {
         Position known = newest.get();
         List<Position> held = !drops.isEmpty() || known == null ? drops : List.of(known);
         Store store = held.isEmpty() ? Store.UNKNOWN : Store.SAME;
         for (Position position : held) {
-            Message found = position.sequence() < firstStored ? null : storedFrom(position.sequence());
-            if (found == null || found.metaData().streamSequence() != position.sequence()) {
+            boolean dropped = position.sequence() < firstStored;
+            MessageInfo found = dropped ? null : storedUnder(position.sequence());
+            if (found == null && !dropped) {
+                return Store.UNKNOWN; // no answer: each further question would only hold up the new consumer
+            }
+            if (found == null || found.hasError()) {
                 store = Store.UNKNOWN;
-            } else if (!found.metaData().timestamp().isEqual(position.storedAt())) {
+            } else if (!found.getTime().isEqual(position.storedAt())) {
                 return Store.OTHER;
             }
         }
@@ -353,7 +368,7 @@ public class NatsCDCService {
         if (served && stored <= lastStreamSequence) { // read again: changes came while the stream was asked
             caughtUpDrops = drops;
         }
-        if (storedAt != null && atDrops.isEmpty()) {
+        if (stored > 0 && storedAt != null && atDrops.isEmpty()) { // number 0 names no change: nothing to look up
             note(new Position(stored, storedAt));
         }
         boolean nothingCame = stored > received && behindAt == received;
@@ -366,38 +381,40 @@ public class NatsCDCService {
      * consumer goes on behind them, without a hole in its numbers. Asked once after each drop, by reading the last
      * change of before it again: under its number stands another change then.
      */
-    private boolean anotherStore() throws IOException, JetStreamApiException, InterruptedException {
+    private boolean anotherStore() throws InterruptedException {
+        Position second = again;
+        again = null;
+        if (second != null) {
+            atDrops.addFirst(second);
+        }
         for (Position last = atDrops.peek(); last != null; last = atDrops.peek()) {
             if (natsConnection.getStatus() != Connection.Status.CONNECTED) {
                 return false;
             }
-            Message found = storedFrom(last.sequence());
+            MessageInfo found = storedUnder(last.sequence());
             if (found == null) {
                 return false; // no answer yet: the next check asks again
             }
             atDrops.poll();
-            NatsJetStreamMetaData position = found.metaData();
-            if (position.streamSequence() == last.sequence() && !position.timestamp().isEqual(last.storedAt())) {
+            if (!found.hasError() && !found.getTime().isEqual(last.storedAt())) {
                 return true;
+            }
+            if (!last.equals(second)) {
+                again = last;
             }
         }
         return false;
     }
 
-    /** The first change stored at or after this number, read by a consumer of its own; null without an answer. */
-    private Message storedFrom(long sequence) throws IOException, JetStreamApiException, InterruptedException {
-        ConsumerConfiguration once = ConsumerConfiguration.builder()
-                .deliverPolicy(DeliverPolicy.ByStartSequence)
-                .startSequence(sequence)
-                .ackPolicy(AckPolicy.None)
-                .build();
-        JetStreamSubscription lookup = natsConnection.jetStream().subscribe(subjectPrefix + ".>",
-                PushSubscribeOptions.builder().stream(streamName).configuration(once).build());
-        try {
-            return lookup.nextMessage(COMPARE_WAIT);
-        } finally {
-            lookup.unsubscribe();
-        }
+    /**
+     * What the stream's leader holds under this number, an error when nothing; null without an answer. Asked by
+     * hand: the client's own getMessage goes to any server of a stream with direct reads, also to one left behind.
+     */
+    private MessageInfo storedUnder(long sequence) throws InterruptedException {
+        Message answer = natsConnection.request("$JS.API.STREAM.MSG.GET." + streamName,
+                MessageGetRequest.seqBytes(sequence), COMPARE_WAIT);
+        MessageInfo found = answer == null ? null : new MessageInfo(answer, streamName, false);
+        return found == null || found.hasError() && found.getErrorCode() != NOT_FOUND ? null : found;
     }
 
     /** Gone only when the server answers that the consumer does not exist. */

@@ -50,6 +50,9 @@ final class RoleView {
         if (!reflected.locksBeforeDelete(table)) {
             view.deleteWithoutLock(table);
         }
+        if (reflected.isLiveOff(table)) {
+            view.addLiveOffTable(table);
+        }
         if (reflected.isForeignTable(table)) {
             view.addForeignTable(table);
         }

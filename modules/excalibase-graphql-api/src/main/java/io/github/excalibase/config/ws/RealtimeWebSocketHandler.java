@@ -11,6 +11,7 @@ import io.github.excalibase.cdc.TableRef;
 import io.github.excalibase.observability.requests.RequestMetrics;
 import io.github.excalibase.permissions.PermissionsUnavailableException;
 import io.github.excalibase.schema.AccessPlans;
+import io.github.excalibase.schema.SubscriptionsUnsupportedException;
 import io.github.excalibase.security.JwtService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -234,6 +235,8 @@ public class RealtimeWebSocketHandler extends TextWsHandler {
         if (opening.refusal() != null && opening.refusal().startsWith(RealtimeGate.NOT_FOLLOWED)) {
             // Given only once the role may read the table, so it tells nothing the role could not see.
             sendError(session, id, RealtimeGate.NOT_FOLLOWED + collection);
+        } else if (opening.refusal() != null && opening.refusal().startsWith(SubscriptionsUnsupportedException.LIVE_OFF)) {
+            sendError(session, id, SubscriptionsUnsupportedException.LIVE_OFF + collection);
         } else {
             sendError(session, id, named ? opening.refusal() : "Unknown collection: " + collection);
         }

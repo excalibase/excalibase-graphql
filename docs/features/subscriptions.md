@@ -184,6 +184,11 @@ of the project's default schema may also be named without its schema prefix
 names no table the role can select is refused with an `error` message instead of
 being subscribed silently.
 
+On PostgreSQL, when the database has a publication, a table that is not in it is refused too: `Live updates are not
+turned on for this table: <name>`. The publication read is `cdc_watcher_pub` where it exists, otherwise any. Turn live
+updates on (add the table to the publication) and subscribe again. A partitioned table that is not listed under its own
+name is refused with `Changes cannot be followed on this table: <name>`.
+
 `data` reads like REST and GraphQL queries: timestamp columns arrive as `row_to_json`
 writes them (`2026-10-07T10:00:00.123+00:00`), not as the database's text output
 (`2026-10-07 10:00:00.123+00`). On the single-tenant path, which serves no permissions,

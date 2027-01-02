@@ -54,6 +54,9 @@ class NatsCDCServiceMissedAfterRestartTest {
     private NatsCDCService service;
     private int published;
     private Duration checkEvery = Duration.ofSeconds(1);
+    /** Where the engine and the test connect when not to all servers. */
+    private String engineUrl;
+    private String adminUrl;
 
     @AfterEach
     void stopAll() {
@@ -232,15 +235,120 @@ class NatsCDCServiceMissedAfterRestartTest {
         await().atMost(PATIENCE).untilAsserted(() -> assertThat(missed).containsExactly("null"));
     }
 
+    @Test
+    @DisplayName("three servers, two come back older while the engine's own stands still: it is said, once")
+    void twoOfThreeComeBackOlder_isToldOnce() throws Exception {
+        checkEvery = Duration.ofSeconds(5);
+        boot(3);
+        createStream(3, -1);
+        engineUrl = "nats://localhost:" + ports.getFirst();
+        startService();
+        publish(3);
+        awaitAllDelivered();
+        byte[] second = snapshot(1);
+        byte[] third = snapshot(2);
+        publish(20);
+        awaitAllDelivered();
+        pause(Duration.ofSeconds(6)); // a check has seen the 20
+
+        kill(1);
+        kill(2);
+        restore(1, second);
+        restore(2, third);
+        var docker = servers.getFirst().getDockerClient();
+        docker.pauseContainerCmd(servers.getFirst().getContainerId()).exec();
+        start(1);
+        start(2);
+        adminUrl = "nats://localhost:" + ports.get(1) + ",nats://localhost:" + ports.get(2);
+        publish(30);
+        docker.unpauseContainerCmd(servers.getFirst().getContainerId()).exec();
+        try (Connection admin = connect()) {
+            assertThat(admin.jetStreamManagement().getStreamInfo(STREAM).getStreamState().getLastSequence())
+                    .as("the store went back").isLessThan(published);
+        }
+        adminUrl = null;
+        pause(Duration.ofSeconds(15));
+        publish(1);
+
+        await().atMost(PATIENCE).untilAsserted(() -> assertThat(missed).containsExactly("null"));
+        await().during(Duration.ofSeconds(12)).atMost(PATIENCE).until(() -> missed.size() == 1);
+    }
+
+    @ParameterizedTest(name = "keeping {0}")
+    @ValueSource(longs = {-1, 20})
+    @DisplayName("three servers, the stream's leader moves again and again under traffic: everything arrives, nothing is said")
+    void leadersMoveUnderTraffic_nothingIsTold(long keep) throws Exception {
+        checkEvery = Duration.ofMillis(300);
+        startRealtime(3, keep);
+
+        for (int round = 0; round < 12; round++) {
+            publish(60);
+            try (Connection admin = connect()) {
+                admin.request("$JS.API.STREAM.LEADER.STEPDOWN." + STREAM, null, Duration.ofSeconds(2));
+            }
+            publish(60);
+            pause(Duration.ofSeconds(1));
+        }
+
+        awaitAllDelivered();
+        pause(Duration.ofSeconds(3));
+        assertThat(missed).isEmpty();
+    }
+
+    @Test
+    void serversRestartedOneByOne_nothingIsTold() throws Exception {
+        checkEvery = Duration.ofSeconds(1);
+        startRealtime(3, -1);
+        for (int i = 0; i < 3; i++) {
+            publish(40);
+            servers.get(i).getDockerClient().stopContainerCmd(servers.get(i).getContainerId()).withTimeout(10).exec();
+            publish(40);
+            start(i);
+            pause(Duration.ofSeconds(12)); // caught up before the next one goes
+            publish(40);
+        }
+        awaitAllDelivered();
+        pause(Duration.ofSeconds(4));
+        assertThat(missed).isEmpty();
+    }
+
+    @Test
+    void engineStartedAnew_nothingIsTold() throws Exception {
+        startRealtime(3, -1);
+        for (int i = 0; i < 4; i++) {
+            service.stop();
+            publish(20);
+            startService();
+            publish(20);
+            int last = published;
+            await().atMost(PATIENCE).until(() -> delivered.contains(last));
+            pause(Duration.ofSeconds(3));
+        }
+        assertThat(missed).isEmpty();
+    }
+
+    /** Lets this much time pass: what is asserted afterwards is that nothing happened in it. */
+    private static void pause(Duration time) {
+        await().pollDelay(time).atMost(time.plus(PATIENCE)).until(() -> true);
+    }
+
     private byte[] snapshot() throws IOException {
-        try (InputStream data = servers.getFirst().getDockerClient()
-                .copyArchiveFromContainerCmd(servers.getFirst().getContainerId(), "/data").exec()) {
+        return snapshot(0);
+    }
+
+    private byte[] snapshot(int server) throws IOException {
+        try (InputStream data = servers.get(server).getDockerClient()
+                .copyArchiveFromContainerCmd(servers.get(server).getContainerId(), "/data").exec()) {
             return data.readAllBytes();
         }
     }
 
     private void restore(byte[] data) {
-        servers.getFirst().getDockerClient().copyArchiveToContainerCmd(servers.getFirst().getContainerId())
+        restore(0, data);
+    }
+
+    private void restore(int server, byte[] data) {
+        servers.get(server).getDockerClient().copyArchiveToContainerCmd(servers.get(server).getContainerId())
                 .withTarInputStream(new ByteArrayInputStream(data)).withRemotePath("/").exec();
     }
 
@@ -280,12 +388,14 @@ class NatsCDCServiceMissedAfterRestartTest {
             }
         }, objectMapper);
         Fields.set(service, "natsEnabled", true);
-        Fields.set(service, "natsUrl", url());
+        Fields.set(service, "natsUrl", engineUrl != null ? engineUrl : url());
         Fields.set(service, "streamName", STREAM);
         Fields.set(service, "subjectPrefix", "cdc");
         Fields.set(service, "resubscribeInterval", checkEvery);
         service.setChangesMissedCallback(project -> missed.add(String.valueOf(project)));
         service.start();
+        // A change published before the engine has subscribed is not for it: a new reader starts after what is stored.
+        await().atMost(PATIENCE).until(service::isRunning);
     }
 
     private void separateLeaders() throws Exception {
@@ -303,7 +413,7 @@ class NatsCDCServiceMissedAfterRestartTest {
 
     private void addStream(Connection admin, int replicas, long maxMessages) throws Exception {
         admin.jetStreamManagement().addStream(StreamConfiguration.builder().name(STREAM).subjects("cdc.>")
-                .storageType(StorageType.File).replicas(replicas).maxMessages(maxMessages).build());
+                .storageType(StorageType.File).allowDirect(true).replicas(replicas).maxMessages(maxMessages).build());
     }
 
     private static String consumerName(Connection admin) throws Exception {
@@ -380,7 +490,7 @@ class NatsCDCServiceMissedAfterRestartTest {
     }
 
     private Connection connect() throws Exception {
-        return Nats.connect(new Options.Builder().server(url()).connectionTimeout(Duration.ofSeconds(2)).build());
+        return Nats.connect(new Options.Builder().server(adminUrl != null ? adminUrl : url()).connectionTimeout(Duration.ofSeconds(2)).build());
     }
 
     private static int freePort() throws IOException {

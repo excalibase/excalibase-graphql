@@ -202,6 +202,11 @@ public interface SqlDialect {
         return Set.of();
     }
 
+    /** Asked for a table the catalog read as not sending changes: whether that is still so. */
+    default boolean sendsChanges(String schema, String table, ProbeRunner probes) {
+        return true;
+    }
+
     /**
      * What keeps this database's change stream from carrying every change, asked of the database itself, one
      * message per problem; empty when the stream is sound or the database needs no setting. A database that
