@@ -109,10 +109,10 @@ final class MysqlCursorColumns {
     /** A day of the calendar: CAST reads year 0, month 0, day 0 and the 30th of February as NULL or another day. */
     private static boolean isDate(String text) {
         Matcher date = DATE.matcher(text);
-        if (!date.matches() || Integer.parseInt(date.group(1)) == 0) return false;
+        if (!date.matches()) return false;
         try {
-            LocalDate.of(Integer.parseInt(date.group(1)), Integer.parseInt(date.group(2)), Integer.parseInt(date.group(3)));
-            return true;
+            return LocalDate.of(Integer.parseInt(date.group(1)), Integer.parseInt(date.group(2)),
+                    Integer.parseInt(date.group(3))).getYear() > 0;
         } catch (DateTimeException _) {
             return false;
         }

@@ -141,7 +141,7 @@ public final class FilterCompiler {
 
         String expression(BoolExp expression, TableRef table, String alias) {
             return switch (expression) {
-                case True ignored -> SQL_TRUE;
+                case True _ -> SQL_TRUE;
                 case And and -> joined(and.operands(), " AND ", SQL_TRUE, table, alias);
                 case Or or -> joined(or.operands(), " OR ", SQL_FALSE, table, alias);
                 case Not not -> negated(not, table, alias);

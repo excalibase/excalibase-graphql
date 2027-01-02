@@ -1112,11 +1112,11 @@ public class RestQueryCompiler {
     public PageEnd pageEnd(SelectQuery query, String order, Object pageKeys, int index) {
         var refusal = cursorRefusal(query);
         if (refusal.isPresent()) return new PageEnd(null, refusal.get());
-        var values = RestCursor.valuesOfRow(pageKeys, index);
-        if (values.isEmpty()) return new PageEnd(null, null);
-        String cursor = new RestCursor(order, values.get()).encode();
+        var position = RestCursor.valuesOfRow(pageKeys, index);
+        if (position.isEmpty()) return new PageEnd(null, null);
+        String cursor = new RestCursor(order, position.get()).encode();
         if (cursor.length() > RestCursor.MAX_LENGTH) return new PageEnd(null, RestCursor.TOO_LONG);
-        return fits(query, values.get()) ? new PageEnd(cursor, null) : new PageEnd(null, RestCursor.TYPE_REFUSED);
+        return fits(query, position.get()) ? new PageEnd(cursor, null) : new PageEnd(null, RestCursor.TYPE_REFUSED);
     }
 
     /** Whether each value is a text its column's pair reads back. */

@@ -40,7 +40,7 @@ class SqliteRestCursorPagingIntegrationTest extends RestPlainAfterContract {
                 .containsExactlyElementsOf("asc".equals(direction) ? List.of(1, 2) : List.of(11, 10));
         assertThat(page.json().path("pageInfo").path("endCursor").isNull()).as(page.body()).isTrue();
         assertThat(page.json().path("pageInfo").path("cursorRefused").asText()).isEqualTo(TYPE_REFUSED);
-        // {"o":"id.asc","v":["2"]}
+        // A cursor made for id.asc that stands after the row with id 2.
         assertRefused(get("reader", "items?first=2&order=id.asc&after=ck2.eyJvIjoiaWQuYXNjIiwidiI6WyIyIl19"), TYPE_REFUSED);
     }
 }
