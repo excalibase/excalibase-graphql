@@ -42,6 +42,20 @@ class MysqlPermissionSqlTest {
     }
 
     @Test
+    void theCallersEmailIsComparedByItsCharacters_andAFixedValueByTheColumnAlone() {
+        SessionBinding caller = new SessionBinding(Map.of("x-excalibase-email", "a@B"));
+        SqlFragment fragment = FilterCompiler.compile(MYSQL, parse("{\"title\": {\"_eq\": \"X-Excalibase-Email\"}}"), NOTES, "n",
+                SCHEMA, caller, new ParamNamer("perm"));
+
+        assertThat(fragment.sql()).startsWith("((n.`title` = :perm_p0 AND CAST(REPLACE(REPLACE(")
+                .contains("LEFT(RTRIM(CONVERT(n.`title` USING utf8mb4)), 4), 'A', 'a'), 'B', 'b')")
+                .endsWith(", 'Z', 'z') AS BINARY) = CAST(CONVERT(:perm_p1 USING utf8mb4) AS BINARY)))")
+                .doesNotContain("COLLATE");
+        assertThat(fragment.params()).containsEntry("perm_p0", "a@B").containsEntry("perm_p1", "a@b");
+        assertThat(compile("{\"title\": {\"_eq\": \"a@B\"}}").sql()).isEqualTo("n.`title` = :perm_p0");
+    }
+
+    @Test
     void like_statesItsEscapeCharacter_soNoBackslashEscapesCannotChangeIt() {
         assertThat(compile("{\"title\": {\"_like\": \"a\\\\%\"}}").sql())
                 .isEqualTo("n.`title` LIKE :perm_p0 ESCAPE CHAR(92)");

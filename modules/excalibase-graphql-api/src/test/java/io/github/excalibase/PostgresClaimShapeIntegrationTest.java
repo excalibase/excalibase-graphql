@@ -39,4 +39,9 @@ class PostgresClaimShapeIntegrationTest extends ClaimShapeIntegrationTest {
     void liveChangesAreClosedToo() {
         assertLiveChangesAreClosed();
     }
+
+    @Test
+    void aLiveChangeReadsAnAddressAsOneValue() {
+        assertALiveChangeReadsAnAddressAsOneValue();
+    }
 }
