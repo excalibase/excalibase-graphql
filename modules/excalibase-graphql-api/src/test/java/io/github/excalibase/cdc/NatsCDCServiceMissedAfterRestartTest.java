@@ -1,5 +1,6 @@
 package io.github.excalibase.cdc;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
@@ -12,9 +13,12 @@ import io.nats.client.Options;
 import io.nats.client.api.ConsumerInfo;
 import io.nats.client.api.StorageType;
 import io.nats.client.api.StreamConfiguration;
+import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.AfterTestExecutionCallback;
+import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.testcontainers.containers.GenericContainer;
@@ -26,6 +30,10 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -57,6 +65,7 @@ class NatsCDCServiceMissedAfterRestartTest {
     private final List<GenericContainer<?>> servers = new ArrayList<>();
     private final List<Integer> ports = new ArrayList<>();
     private Network network;
+    private final List<Integer> monitorPorts = new ArrayList<>();
     private NatsCDCService service;
     private int published;
     private Duration checkEvery = Duration.ofSeconds(1);
@@ -64,15 +73,24 @@ class NatsCDCServiceMissedAfterRestartTest {
     private String engineUrl;
     private String adminUrl;
 
+    /** The servers' own words and what they hold of each other, while they still run. */
+    @RegisterExtension
+    final AfterTestExecutionCallback serversOnFailure = context -> {
+        if (context.getExecutionException().isPresent()) {
+            for (int i = 0; i < servers.size(); i++) {
+                // A server that was never created has nothing to tell.
+                String log = servers.get(i).getContainerId() == null ? "" : servers.get(i).getLogs();
+                System.out.println("SERVER n" + i + "\n" + log + jetStreamState(i));
+            }
+        }
+    };
+
     @AfterEach
     void stopAll() {
         if (service != null) {
             service.stop();
         }
-        servers.forEach(GenericContainer::stop);
-        if (network != null) {
-            network.close();
-        }
+        stopServers();
     }
 
     @Test
@@ -93,13 +111,17 @@ class NatsCDCServiceMissedAfterRestartTest {
     void changesPushedOutAreReported() throws Exception {
         startRealtime(1, 10);
 
-        kill(0);
-        start(0);
-        publish(500);
+        // Now and then realtime is back before the first change is stored and nothing is lost: then once more.
+        for (int turn = 0; turn < 10 && lost().isEmpty(); turn++) {
+            kill(0);
+            start(0);
+            publish(500);
+            await().atMost(PATIENCE).until(() -> delivered.contains(published));
+        }
 
-        await().atMost(PATIENCE).untilAsserted(() -> assertThat(missed).isNotEmpty());
+        assertThat(lost()).as("changes pushed out").isNotEmpty();
+        awaitAllDeliveredOrTold();
         assertThat(missed).containsOnly("null");
-        await().atMost(PATIENCE).until(() -> delivered.contains(published));
     }
 
     @Test
@@ -473,12 +495,75 @@ class NatsCDCServiceMissedAfterRestartTest {
         }
     }
 
+    /**
+     * Now and then the first leader of three new servers has not yet heard that one of them keeps streams, and counts
+     * two for good: no stream of three can then be placed. Such a set is thrown away and made anew.
+     */
     private void boot(int count) throws IOException {
+        for (int set = 1; ; set++) {
+            startServers(count);
+            if (count == 1 || allCounted(count)) {
+                return;
+            }
+            String state = String.join("\n", IntStream.range(0, count).mapToObj(this::jetStreamState).toList());
+            assertThat(set).as("sets of servers that never counted all %s:%n%s", count, state).isLessThan(3);
+            System.out.println("SERVERS started anew, not all were counted:\n" + state);
+            stopServers();
+        }
+    }
+
+    private boolean allCounted(int count) {
+        try {
+            // A set that is whole is so within seconds.
+            await().atMost(Duration.ofSeconds(20)).until(() -> IntStream.range(0, count).mapToObj(this::jetStreamState)
+                    .anyMatch(state -> countsAll(state, count)));
+            return true;
+        } catch (ConditionTimeoutException _) {
+            return false;
+        }
+    }
+
+    /** Only the leader of the servers' own group lists the others. */
+    private boolean countsAll(String state, int count) {
+        try {
+            JsonNode group = objectMapper.readTree(state).path("meta_cluster");
+            return group.path("cluster_size").asInt() == count && group.path("replicas").size() == count - 1;
+        } catch (IOException _) {
+            return false;
+        }
+    }
+
+    private String jetStreamState(int server) {
+        URI address = URI.create("http://localhost:" + monitorPorts.get(server) + "/jsz");
+        try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
+            return http.send(HttpRequest.newBuilder(address).timeout(Duration.ofSeconds(2)).build(),
+                    HttpResponse.BodyHandlers.ofString()).body();
+        } catch (IOException e) {
+            return "no answer: " + e;
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+            return "interrupted";
+        }
+    }
+
+    private void stopServers() {
+        servers.forEach(GenericContainer::stop);
+        servers.clear();
+        ports.clear();
+        monitorPorts.clear();
+        if (network != null) {
+            network.close();
+        }
+    }
+
+    private void startServers(int count) throws IOException {
         network = Network.newNetwork();
         for (int i = 0; i < count; i++) {
             int port = freePort();
             ports.add(port);
-            List<String> command = new ArrayList<>(List.of("-js", "--store_dir", "/data", "--name", "n" + i));
+            int monitor = freePort();
+            monitorPorts.add(monitor);
+            List<String> command = new ArrayList<>(List.of("-js", "--store_dir", "/data", "--name", "n" + i, "-m", "8222"));
             if (count > 1) {
                 command.addAll(List.of("--cluster_name", "c", "--cluster", "nats://0.0.0.0:6222",
                         "--routes", "nats://n0:6222,nats://n1:6222,nats://n2:6222"));
@@ -487,9 +572,10 @@ class NatsCDCServiceMissedAfterRestartTest {
                     .withNetwork(network)
                     .withNetworkAliases("n" + i)
                     .withCommand(command.toArray(String[]::new))
-                    .withExposedPorts(4222)
+                    .withExposedPorts(4222, 8222)
                     .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withPortBindings(
-                            new PortBinding(Ports.Binding.bindPort(port), new ExposedPort(4222))))
+                            new PortBinding(Ports.Binding.bindPort(port), new ExposedPort(4222)),
+                            new PortBinding(Ports.Binding.bindPort(monitor), new ExposedPort(8222))))
                     .waitingFor(Wait.forLogMessage(".*Server is ready.*", 1)));
         }
         Startables.deepStart(servers).join();
