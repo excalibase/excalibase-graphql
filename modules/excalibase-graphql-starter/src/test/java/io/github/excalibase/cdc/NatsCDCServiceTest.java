@@ -1288,7 +1288,8 @@ class NatsCDCServiceTest {
         Message busy = mock(Message.class);
         when(busy.getData()).thenReturn("{\"error\":{\"code\":503,\"err_code\":10008,\"description\":\"busy\"}}".getBytes());
         org.mockito.Mockito.doReturn(busy).when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
-        check();
+        lastChangeOfTheStream(9);
+        for (int i = 0; i < 3; i++) check(); // busy for longer than the one repeat
         assertThat(told).isEmpty();
         org.mockito.Mockito.doAnswer(q -> answerOfTheLeader(q.getArgument(1)))
                 .when(subscribedOn).request(eq(ASK_LEADER), any(byte[].class), any(Duration.class));
