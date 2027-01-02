@@ -41,8 +41,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -64,6 +67,8 @@ class NatsCDCServiceMissedAfterRestartTest {
     private volatile long lastToldAt = Long.MIN_VALUE;
     private final List<GenericContainer<?>> servers = new ArrayList<>();
     private final List<Integer> ports = new ArrayList<>();
+    /** Every client the test itself opened: all are closed after it, so none tries the next test's servers. */
+    private final List<Connection> clients = new CopyOnWriteArrayList<>();
     private Network network;
     private final List<Integer> monitorPorts = new ArrayList<>();
     private NatsCDCService service;
@@ -86,11 +91,21 @@ class NatsCDCServiceMissedAfterRestartTest {
     };
 
     @AfterEach
-    void stopAll() {
-        if (service != null) {
-            service.stop();
+    void stopAll() throws InterruptedException {
+        try {
+            if (service != null) {
+                service.stop();
+                if (Fields.get(service, "natsConnection") instanceof Connection engine) {
+                    assertThat(engine.getStatus()).as("the engine's connection after stop")
+                            .isEqualTo(Connection.Status.CLOSED);
+                }
+            }
+            for (Connection client : clients) {
+                client.close();
+            }
+        } finally {
+            stopServers();
         }
-        stopServers();
     }
 
     @Test
@@ -393,6 +408,17 @@ class NatsCDCServiceMissedAfterRestartTest {
         assertThat(missed).isEmpty();
     }
 
+    @Test
+    @DisplayName("no client of one test outlives it")
+    void noClientOutlivesItsTest() throws Exception {
+        boot(1);
+        Connection earlier = connect();
+
+        stopAll(); // what runs between two tests
+
+        assertThat(earlier.getStatus()).as("a client of the earlier test").isEqualTo(Connection.Status.CLOSED);
+    }
+
     /** Lets this much time pass: what is asserted afterwards is that nothing happened in it. */
     private static void pause(Duration time) {
         await().pollDelay(time).atMost(time.plus(PATIENCE)).until(() -> true);
@@ -438,12 +464,40 @@ class NatsCDCServiceMissedAfterRestartTest {
     }
 
     private void createStream(int count, long maxMessages) {
-        await().atMost(PATIENCE).ignoreExceptions().until(() -> {
+        eventually("create the stream", () -> {
             try (Connection admin = connect()) {
                 addStream(admin, count, maxMessages);
-                return true;
+                return null;
             }
         });
+    }
+
+    /**
+     * Like ignoreExceptions, but a time-out says what the servers answered last. A step returns null when done, or
+     * what it was told instead; an exception counts as that answer too.
+     */
+    private static void eventually(String what, Callable<String> step) {
+        eventually(what, Duration.ofMillis(100), step);
+    }
+
+    private static void eventually(String what, Duration pollInterval, Callable<String> step) {
+        AtomicReference<Object> last = new AtomicReference<>();
+        try {
+            await().atMost(PATIENCE).pollInterval(pollInterval).until(() -> {
+                try {
+                    String answer = step.call();
+                    last.set(answer);
+                    return answer == null;
+                } catch (Exception e) {
+                    last.set(e);
+                    return false;
+                }
+            });
+        } catch (ConditionTimeoutException e) {
+            Object answer = last.get();
+            throw new AssertionError(what + " did not succeed within " + PATIENCE + "; last answer: " + answer,
+                    answer instanceof Exception cause ? cause : e);
+        }
     }
 
     private void startService() {
@@ -469,13 +523,13 @@ class NatsCDCServiceMissedAfterRestartTest {
 
     private void separateLeaders() throws Exception {
         try (Connection admin = connect()) {
-            await().atMost(PATIENCE).pollInterval(Duration.ofSeconds(2)).ignoreExceptions().until(() -> {
+            eventually("separate the leaders", Duration.ofSeconds(2), () -> {
                 String stream = admin.jetStreamManagement().getStreamInfo(STREAM).getClusterInfo().getLeader();
                 if (!stream.equals("n" + consumerLeader())) {
-                    return true;
+                    return null;
                 }
                 admin.request("$JS.API.STREAM.LEADER.STEPDOWN." + STREAM, null, Duration.ofSeconds(2));
-                return false;
+                return "the stream and its consumer are both led by " + stream;
             });
         }
     }
@@ -497,7 +551,8 @@ class NatsCDCServiceMissedAfterRestartTest {
 
     /**
      * Now and then the first leader of three new servers has not yet heard that one of them keeps streams, and counts
-     * two for good: no stream of three can then be placed. Such a set is thrown away and made anew.
+     * two for good: no stream of three can then be placed. A set that is not counted whole, or in which a server does
+     * not follow the leader, is thrown away and made anew.
      */
     private void boot(int count) throws IOException {
         for (int set = 1; ; set++) {
@@ -505,9 +560,10 @@ class NatsCDCServiceMissedAfterRestartTest {
             if (count == 1 || allCounted(count)) {
                 return;
             }
-            String state = String.join("\n", IntStream.range(0, count).mapToObj(this::jetStreamState).toList());
-            assertThat(set).as("sets of servers that never counted all %s:%n%s", count, state).isLessThan(3);
-            System.out.println("SERVERS started anew, not all were counted:\n" + state);
+            String state = String.join("\n", IntStream.range(0, count)
+                    .mapToObj(i -> jetStreamState(i) + "\nhealth of n" + i + ": " + health(i)).toList());
+            assertThat(set).as("sets of servers in which not all %s followed one leader:%n%s", count, state).isLessThan(3);
+            System.out.println("SERVERS started anew, not all followed one leader:\n" + state);
             stopServers();
         }
     }
@@ -516,7 +572,8 @@ class NatsCDCServiceMissedAfterRestartTest {
         try {
             // A set that is whole is so within seconds.
             await().atMost(Duration.ofSeconds(20)).until(() -> IntStream.range(0, count).mapToObj(this::jetStreamState)
-                    .anyMatch(state -> countsAll(state, count)));
+                    .anyMatch(state -> countsAll(state, count))
+                    && IntStream.range(0, count).allMatch(i -> health(i).startsWith("200 ")));
             return true;
         } catch (ConditionTimeoutException _) {
             return false;
@@ -534,10 +591,19 @@ class NatsCDCServiceMissedAfterRestartTest {
     }
 
     private String jetStreamState(int server) {
-        URI address = URI.create("http://localhost:" + monitorPorts.get(server) + "/jsz");
+        return ask(server, "/jsz", HttpResponse::body);
+    }
+
+    /** The status and the words: 200 only when the server follows the leader of the servers' own group. */
+    private String health(int server) {
+        return ask(server, "/healthz", response -> response.statusCode() + " " + response.body().strip());
+    }
+
+    private String ask(int server, String path, Function<HttpResponse<String>, String> read) {
+        URI address = URI.create("http://localhost:" + monitorPorts.get(server) + path);
         try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build()) {
-            return http.send(HttpRequest.newBuilder(address).timeout(Duration.ofSeconds(2)).build(),
-                    HttpResponse.BodyHandlers.ofString()).body();
+            return read.apply(http.send(HttpRequest.newBuilder(address).timeout(Duration.ofSeconds(2)).build(),
+                    HttpResponse.BodyHandlers.ofString()));
         } catch (IOException e) {
             return "no answer: " + e;
         } catch (InterruptedException _) {
@@ -553,6 +619,7 @@ class NatsCDCServiceMissedAfterRestartTest {
         monitorPorts.clear();
         if (network != null) {
             network.close();
+            network = null;
         }
     }
 
@@ -598,7 +665,7 @@ class NatsCDCServiceMissedAfterRestartTest {
 
     private void publish(int count) {
         int last = published + count;
-        await().atMost(PATIENCE).ignoreExceptions().until(() -> {
+        eventually("publish", () -> {
             try (Connection publisher = connect()) {
                 JetStream jetStream = publisher.jetStream();
                 while (published < last) {
@@ -609,7 +676,7 @@ class NatsCDCServiceMissedAfterRestartTest {
                     storedAt.put(id, System.nanoTime());
                     published = id;
                 }
-                return true;
+                return null;
             }
         });
     }
@@ -641,7 +708,10 @@ class NatsCDCServiceMissedAfterRestartTest {
     }
 
     private Connection connect() throws Exception {
-        return Nats.connect(new Options.Builder().server(adminUrl != null ? adminUrl : url()).connectionTimeout(Duration.ofSeconds(2)).build());
+        Connection client = Nats.connect(new Options.Builder().server(adminUrl != null ? adminUrl : url())
+                .connectionTimeout(Duration.ofSeconds(2)).build());
+        clients.add(client);
+        return client;
     }
 
     private static int freePort() throws IOException {
