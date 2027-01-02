@@ -62,6 +62,17 @@ class RoleViewLockTest {
         assertThat(RoleView.build(reflected, Map.of("public.seats", rules("public.seats"))).getRangeTypes()).containsExactly("span");
     }
 
+    @Test
+    void aRolesSchema_keepsHowItsColumnsAreDeclared() {
+        SchemaInfo reflected = new SchemaInfo();
+        reflected.addColumn("public.seats", "id", "int4");
+        reflected.addColumnDeclaration("public.seats", "id", new SchemaInfo.ColumnDeclaration("integer", null, null));
+
+        SchemaInfo view = RoleView.build(reflected, Map.of("public.seats", rules("public.seats")));
+
+        assertThat(view.getColumnDeclaration("public.seats", "id").columnType()).isEqualTo("integer");
+    }
+
     private static TableRules rules(String table) {
         return new TableRules(table, Optional.of(new TableRules.SelectRule(null, Set.of("id"), null, false)),
                 Optional.empty(), Optional.empty(), Optional.empty());

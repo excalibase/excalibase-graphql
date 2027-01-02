@@ -289,4 +289,38 @@ class PostgresSchemaLoaderIntegrationTest {
             jdbc.execute("DROP SCHEMA empty_schema CASCADE");
         }
     }
+
+    @Test
+    void columnDeclaration_keepsTheTypeModifier() {
+        jdbc.execute("CREATE SCHEMA declared");
+        jdbc.execute("CREATE SCHEMA elsewhere");
+        jdbc.execute("CREATE TYPE elsewhere.mood AS ENUM ('sad','ok')");
+        jdbc.execute("CREATE DOMAIN declared.code AS varchar(4)");
+        jdbc.execute("CREATE TYPE declared.pair AS (a int, b int)");
+        jdbc.execute("CREATE DOMAIN declared.checked_pair AS declared.pair");
+        jdbc.execute("CREATE TABLE declared.t (id int PRIMARY KEY, price numeric(10,2), flags bit(3), seen timestamptz(3),"
+                + " mood elsewhere.mood, moods elsewhere.mood[], code declared.code, pair declared.pair,"
+                + " checked declared.checked_pair)");
+        jdbc.execute("CREATE MATERIALIZED VIEW declared.m AS SELECT price FROM declared.t");
+
+        var perSchema = new HashMap<String, SchemaInfo>();
+        new PostgresSchemaLoader().loadAll(jdbc, List.of("declared"), perSchema);
+        SchemaInfo bulk = perSchema.get("declared");
+        SchemaInfo single = new SchemaInfo();
+        single.load(jdbc, "declared", new PostgresSchemaLoader());
+
+        for (SchemaInfo info : List.of(bulk, single)) {
+            assertThat(info.getColumnDeclaration("t", "price").columnType()).isEqualTo("numeric(10,2)");
+            assertThat(info.getColumnDeclaration("t", "flags").columnType()).isEqualTo("bit(3)");
+            assertThat(info.getColumnDeclaration("t", "seen").columnType()).isEqualTo("timestamp(3) with time zone");
+            assertThat(info.getColumnDeclaration("t", "price").ownType()).isFalse();
+            assertThat(info.getColumnDeclaration("t", "mood"))
+                    .isEqualTo(new SchemaInfo.ColumnDeclaration("elsewhere.mood", null, null, true));
+            assertThat(info.getColumnDeclaration("t", "moods").ownType()).isFalse();
+            assertThat(info.getColumnDeclaration("t", "code").ownType()).isTrue();
+            assertThat(info.getColumnDeclaration("t", "pair")).isNull();
+            assertThat(info.getColumnDeclaration("t", "checked")).isNull();
+            assertThat(info.getColumnDeclaration("m", "price").columnType()).isEqualTo("numeric(10,2)");
+        }
+    }
 }

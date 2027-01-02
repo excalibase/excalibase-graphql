@@ -304,7 +304,10 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
         postProcessForeignKeys(fkColumns, fkTables, perSchema);
         removeExcludedViews(perSchema);
-        perSchema.forEach((schema, info) -> loadTableTraits(jdbc, schema, info));
+        perSchema.forEach((schema, info) -> {
+            loadTableTraits(jdbc, schema, info);
+            loadDeclarations(jdbc, schema, info);
+        });
         loadForeignReach(jdbc, perSchema);
     }
 
@@ -315,6 +318,40 @@ public class PostgresSchemaLoader implements SchemaLoader {
             perSchema.values().forEach(info -> List.copyOf(info.getTableNames()).forEach(info::addReachesForeign));
         }
     }
+
+    /**
+     * Each column's type as a cast names it, modifier included ({@code numeric(10,2)}, {@code bit(3)}), and qualified
+     * where the search path does not reach it. A composite type, or a domain over one, is not declared; nor is a
+     * column whose collation is not its domain's own: a comparison with a value of the domain would be an error.
+     */
+    private static void loadDeclarations(JdbcTemplate jdbc, String schema, SchemaInfo info) {
+        jdbc.query(COLUMN_DECLARATIONS, (RowCallbackHandler) rs -> {
+            String table = rs.getString(COL_TABLE_NAME);
+            String column = rs.getString(COL_COLUMN_NAME);
+            if (info.getColumns(table).contains(column)) {
+                info.addColumnDeclaration(table, column, new SchemaInfo.ColumnDeclaration(
+                        rs.getString("declared"), null, null, rs.getBoolean("own_type")));
+            }
+        }, schema);
+    }
+
+    private static final String COLUMN_DECLARATIONS = PlatformSql.SELECT + """
+            c.relname AS table_name, a.attname AS column_name,
+                   pg_catalog.format_type(a.atttypid, a.atttypmod) AS declared,
+                   (t.typnamespace <> 'pg_catalog'::regnamespace AND t.typcategory <> 'A') AS own_type
+            FROM pg_attribute a
+            JOIN pg_class c ON c.oid = a.attrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_type t ON t.oid = a.atttypid
+            WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'f', 'v', 'm') AND a.attnum > 0 AND NOT a.attisdropped
+              AND NOT (t.typtype = 'd' AND t.typcollation NOT IN (0, 'pg_catalog."default"'::regcollation)
+                       AND a.attcollation <> t.typcollation)
+              AND a.atttypid NOT IN (
+                WITH RECURSIVE composite(oid) AS (
+                    SELECT oid FROM pg_type WHERE typtype = 'c'
+                    UNION
+                    SELECT d.oid FROM composite c JOIN pg_type d ON d.typbasetype = c.oid WHERE d.typtype = 'd')
+                SELECT oid FROM composite)""";
 
     /**
      * Which tables are foreign, and which are deleted from without a row lock: a row lock needs the UPDATE right,
@@ -677,6 +714,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
             info.addColumn(rs.getString(COL_TABLE_NAME), rs.getString(COL_COLUMN_NAME), rs.getString(COL_DATA_TYPE));
             info.setTableSchema(rs.getString(COL_TABLE_NAME), schema);
         }, schema);
+        loadDeclarations(jdbc, schema, info);
     }
 
     @Override

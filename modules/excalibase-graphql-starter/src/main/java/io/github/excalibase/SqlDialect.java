@@ -4,6 +4,7 @@ import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrors;
 import io.github.excalibase.permissions.compile.PermissionDialect;
+import io.github.excalibase.schema.SchemaInfo;
 
 import org.springframework.jdbc.core.JdbcOperations;
 
@@ -12,6 +13,8 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 /**
  * Abstraction for database-specific SQL syntax.
@@ -144,6 +147,31 @@ public interface SqlDialect {
 
     /** ORDER BY with nulls positioning. PG: ASC NULLS FIRST, MySQL: needs CASE workaround */
     String orderByNulls(String colRef, String direction, String nullsPosition);
+
+    /**
+     * How a page cursor carries a column's value exactly: the database's own text of it, read back inside the
+     * database as the column's declared type and compared by the expression ORDER BY sorts by. Empty when this
+     * database has no such form for the declaration, and then no cursor is made for an order by that column.
+     */
+    default Optional<CursorColumn> cursorColumn(String colRef, SchemaInfo.ColumnDeclaration declaration) {
+        return Optional.empty();
+    }
+
+    /**
+     * A statement to run first, in the same transaction, so that {@link CursorColumn#write()} writes each value
+     * whole whatever the server's settings are; empty where no setting shortens it.
+     */
+    default Optional<String> exactTextStatement() {
+        return Optional.empty();
+    }
+
+    /**
+     * @param write   the SQL that writes the column's value into a cursor, as text
+     * @param compare the SQL that stands for the column in a comparison
+     * @param read    from a parameter holding a cursor's text, the SQL that stands for its value
+     * @param shape   whether a text is one {@code write} produces and {@code read} reads back as the same value
+     */
+    record CursorColumn(String write, String compare, UnaryOperator<String> read, Predicate<String> shape) {}
 
     /** Suffix cast for type compatibility. PG: bigint->::text, json->#>>'{}'  */
     String suffixCast(String dataType);
