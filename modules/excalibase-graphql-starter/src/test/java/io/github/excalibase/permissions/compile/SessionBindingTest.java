@@ -135,6 +135,17 @@ class SessionBindingTest {
                 .isEqualTo(Arrays.asList("a,b", "q\"t", "plain", null));
     }
 
+    @ParameterizedTest
+    @CsvSource(value = {"{a}", "{b,a}", "{}", "{a", "a"}, delimiter = '|')
+    void whoThePersonIs_isOneValueHoweverItIsWritten(String text) {
+        for (String name : List.of("X-Excalibase-Email", "X-Excalibase-User-Id")) {
+            SessionBinding binding = new SessionBinding(Map.of(name, text));
+            assertThat(binding.values(variable(name), type("title"))).as(name).containsExactly(text);
+        }
+        assertThat(new SessionBinding(Map.of("x-excalibase-email", List.of("a", "b")))
+                .values(variable("X-Excalibase-Email"), type("title"))).containsExactly("a", "b");
+    }
+
     @Test
     void emptyArrayVariable_bindsNoValues() {
         SessionBinding binding = new SessionBinding(Map.of("x-excalibase-ids", "{}"));

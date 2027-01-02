@@ -135,12 +135,16 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
     }
 
     private static String token(Object claim, String role, String scope) {
+        return token("c", claim, role, scope);
+    }
+
+    private static String token(String name, Object claim, String role, String scope) {
         JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder().subject("u-1").claim("projectId", PROJECT)
                 .claim("role", role).claim("scope", scope).audience("excalibase:" + PROJECT).issuer("excalibase")
                 .issueTime(Date.from(Instant.parse("2024-01-01T00:00:00Z")))
                 .expirationTime(Date.from(Instant.parse("2099-01-01T00:00:00Z")));
         if (claim != null) {
-            claims.claim("c", claim);
+            claims.claim(name, claim);
         }
         SignedJWT signed = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).build(), claims.build());
         try {
@@ -180,21 +184,31 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
     }
 
     private String read(String filter, Object claim) {
+        return readAs(filter, bearer(claim));
+    }
+
+    private String readAs(String filter, String bearer) {
         permitRead(filter);
-        return ids(http.get("/" + PROJECT + "/api/v1/notes", "Authorization", bearer(claim),
-                "Accept-Profile", schema()));
+        return ids(http.get("/" + PROJECT + "/api/v1/notes", "Authorization", bearer, "Accept-Profile", schema()));
     }
 
     /** As a service-key holder acting as the role, who hands the value over in a header. */
     private String readWithHeader(String filter, String value) {
+        return readWithHeader(filter, "X-Excalibase-C", value);
+    }
+
+    private String readWithHeader(String filter, String name, String value) {
         permitRead(filter);
         return ids(http.get("/" + PROJECT + "/api/v1/notes", "Authorization", token(null, "service", "service"),
-                "Accept-Profile", schema(), "X-Excalibase-Role", "user", "X-Excalibase-C", value));
+                "Accept-Profile", schema(), "X-Excalibase-Role", "user", name, value));
     }
 
     private String graphqlRead(String filter, Object claim) {
+        return graphqlReadAs(filter, bearer(claim));
+    }
+
+    private String graphqlReadAs(String filter, String auth) {
         permitRead(filter);
-        String auth = bearer(claim);
         String field = null;
         for (JsonNode query : graphql("{ __schema { queryType { fields { name } } } }", auth)
                 .at("/data/__schema/queryType/fields")) {
@@ -313,8 +327,11 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
     }
 
     private Written write(String rule, Object value) throws SQLException {
+        return writeAs(rule, bearer(value));
+    }
+
+    private Written writeAs(String rule, String auth) throws SQLException {
         permitWrites(rule);
-        String auth = bearer(value);
         String notes = "/" + PROJECT + "/api/v1/notes";
         freshRows();
         http.send("PATCH", notes + "?id=gt.0", "{\"status\":\"touched\"}", "Authorization", auth,
@@ -344,6 +361,41 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
         Written others = new Written("[1, 2*, 3*, 4*, 5]", "[1, 5]", 201);
         assertThat(write(compare("status", "_neq"), "a")).isEqualTo(others);
         assertThat(write(compare("status", "_nin"), LIST)).isEqualTo(others);
+    }
+
+    /** An address is one value. */
+    @Test
+    void anAddressIsOneValueHoweverItIsWritten() throws SQLException {
+        freshRows();
+        String in = "{\"status\":{\"_in\":\"X-Excalibase-Email\"}}";
+        String nin = "{\"status\":{\"_nin\":\"X-Excalibase-Email\"}}";
+        for (String address : List.of("{a}", "{\"a\"}", "{b,a}", "{}", "{a", "{{a}}")) {
+            String bearer = token("email", address, "user", "authenticated");
+            assertThat(readAs(in, bearer)).as("rest, %s", address).isEqualTo(NONE);
+            assertThat(graphqlReadAs(in, bearer)).as("graphql, %s", address).isEqualTo(NONE);
+            assertThat(writeAs(in, bearer)).as("write, %s", address).isEqualTo(new Written(ALL, ALL, 403));
+            assertThat(readAs(nin, bearer)).as("not in, %s", address).isEqualTo("[1, 2, 3, 4]");
+        }
+        assertThat(readWithHeader(in, "X-Excalibase-Email", "{a}")).isEqualTo(NONE);
+        if (arrays()) {
+            String tags = "{\"tags\":{\"_eq\":\"X-Excalibase-Email\"}}";
+            for (String address : List.of("{a,b}", "a@b.test")) {
+                assertThat(readAs(tags, token("email", address, "user", "authenticated"))).as("array column, %s", address)
+                        .startsWith("400");
+            }
+        }
+    }
+
+    @Test
+    void aRealAddressAndAnyOtherListAreReadAsBefore() throws SQLException {
+        freshRows();
+        String in = "{\"status\":{\"_in\":\"X-Excalibase-Email\"}}";
+        String bearer = token("email", "a", "user", "authenticated");
+        assertThat(readAs(in, bearer)).isEqualTo("[1]");
+        assertThat(graphqlReadAs(in, bearer)).isEqualTo("[1]");
+        assertThat(readWithHeader(in, "X-Excalibase-Email", "a")).isEqualTo("[1]");
+        assertThat(readWithHeader(in, "X-Excalibase-Email", "{\"a\",\"x\"}")).isEqualTo("[1]");
+        assertThat(read(compare("status", "_in"), "{a,b}")).isEqualTo("[1, 2]");
     }
 
     @Test
@@ -395,13 +447,25 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
 
     /** What a subscriber whose login carries {@code claim} is sent of one new row, or nothing. */
     private boolean sent(String filter, Object claim) {
+        return sent(filter, "c", claim);
+    }
+
+    private boolean sent(String filter, String name, Object claim) {
         permitRead(filter);
         JwtClaims claims = new JwtClaims("u-1", PROJECT, null, null, "", "user", null, "authenticated", 0L,
-                Map.of("c", claim), null);
+                Map.of(name, claim), null);
         AccessPlans.RealtimeAccess access = accessPlans.realtime(null, PROJECT,
                 new Principal("user", false, claims, Map.of()), schema() + ".notes").orElseThrow();
         return access.filter().render("INSERT", Map.of("id", 2, "owner_id", "u-2", "status", "b", "n", 2),
                 access.probes()).isPresent();
+    }
+
+    /** For a database that sends its changes to subscriptions. */
+    void assertALiveChangeReadsAnAddressAsOneValue() {
+        String in = "{\"status\":{\"_in\":\"X-Excalibase-Email\"}}";
+        assertThat(sent(in, "email", "{b}")).isFalse();
+        assertThat(sent(in, "email", "b")).isTrue();
+        assertThat(sent(compare("status", "_in"), "{b}")).isTrue();
     }
 
     /** For a database that sends its changes to subscriptions. */

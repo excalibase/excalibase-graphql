@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One request's session variables (docs/features/permissions.md §2), and the binding of permission
@@ -24,6 +25,9 @@ import java.util.Map;
  * hold, fails the request; nothing is ever defaulted.
  */
 public final class SessionBinding {
+
+    /** An address is one value. */
+    private static final Set<String> ONE_PERSON = Set.of("x-excalibase-email", "x-excalibase-user-id");
 
     private final Map<String, Object> variables;
 
@@ -74,8 +78,13 @@ public final class SessionBinding {
     public Object value(Operand operand, ColumnType type) {
         return switch (operand) {
             case Literal literal -> literalValue(literal.value(), type);
+            case SessionVariable variable when type.array() && onePerson(variable) -> throw invalid(variable);
             case SessionVariable variable -> variableValue(variable, raw(variable), type);
         };
+    }
+
+    private boolean onePerson(SessionVariable variable) {
+        return ONE_PERSON.contains(variable.name()) && variables.get(variable.name()) instanceof String;
     }
 
     /**
@@ -106,7 +115,7 @@ public final class SessionBinding {
             return oneValues(variable, held, type);
         }
         String raw = raw(variable);
-        if (!PgArrayLiteral.looksLikeArray(raw)) {
+        if (onePerson(variable) || !PgArrayLiteral.looksLikeArray(raw)) {
             return List.of(variableValue(variable, raw, type));
         }
         List<String> elements;
