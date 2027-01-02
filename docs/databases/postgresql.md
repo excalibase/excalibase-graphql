@@ -28,4 +28,21 @@ A write runs as one statement with `RETURNING`; see [several writes in one mutat
 
 ## Foreign tables
 
-On a self-hosted database, updates and deletes on a foreign table are only for one plain table on the other side; for a partitioned one, use SQL on the other server.
+On a self-hosted database, updates and deletes on a foreign table (`postgres_fdw`) never reach a row outside their
+filter. When Postgres can send the whole filter to the other server, the write runs there as written; plain
+comparisons on plain columns are sent. When it cannot (for example a filter on an enum column, a text search or a
+permission rule over another table), Postgres writes the rows one by one by their place, and the engine looks up each
+place first. A table that is one plain table on the other side takes such a write. Where two rows share a place, as in
+a partitioned table, the write is refused with `400` and nothing is written: filter by plain columns, or write on the
+other server.
+
+In a database with a foreign server, every update and delete first asks Postgres how it will run, two short questions in
+the same transaction, so a foreign partition attached later counts at once. The first foreign server itself counts
+once the engine has read the schema again: a few seconds, or after a restart where the
+[check for schema changes](../deploy/standalone.md#schema-changes) is off. A database without one is asked nothing.
+
+A view over a foreign table takes a write whose filter can be sent. Otherwise every place of the far table is read
+first, and the write is refused when a place holds two rows, or when more than one user mapping could apply.
+
+The engine's database user needs every right a write uses. A write by place needs `SELECT` on the whole foreign table,
+not only on some of its columns, and `USAGE` on its schema; a write that lacks it is refused and nothing is written.

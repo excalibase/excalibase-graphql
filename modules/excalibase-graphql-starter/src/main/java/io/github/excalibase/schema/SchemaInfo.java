@@ -62,6 +62,8 @@ public class SchemaInfo {
     private final Set<String> unlockedDeletes = new HashSet<>();
     // foreign tables: their rows live in another server, so no change of theirs reaches the change stream
     private final Set<String> foreignTables = new HashSet<>();
+    // tables whose writes may reach a foreign table, now or once one is attached: all, where there is a foreign server
+    private final Set<String> reachingForeign = new HashSet<>();
     // ordinary tables the publication does not list: no change of theirs is sent unless it was turned on since
     private final Set<String> liveOffTables = new HashSet<>();
     // functions and procedures as reflected: name → FunctionInfo
@@ -107,6 +109,7 @@ public class SchemaInfo {
         viewNames.remove(table);
         unlockedDeletes.remove(table);
         foreignTables.remove(table);
+        reachingForeign.remove(table);
         liveOffTables.remove(table);
         computedFields.remove(table);
         // Clean column enum type entries
@@ -145,6 +148,7 @@ public class SchemaInfo {
         viewNames.clear();
         unlockedDeletes.clear();
         foreignTables.clear();
+        reachingForeign.clear();
         liveOffTables.clear();
         functions.clear();
         compositeTypes.clear();
@@ -435,6 +439,14 @@ public class SchemaInfo {
     /** {@code table} is a foreign table: its rows are kept by another server. */
     public void addForeignTable(String table) {
         foreignTables.add(table);
+    }
+
+    public void addReachesForeign(String table) {
+        reachingForeign.add(table);
+    }
+
+    public boolean reachesForeign(String table) {
+        return reachingForeign.contains(table);
     }
 
     public boolean isForeignTable(String table) {

@@ -40,6 +40,20 @@ class RoleViewLockTest {
     }
 
     @Test
+    void theForeignMarkIsKept() {
+        SchemaInfo reflected = new SchemaInfo();
+        reflected.addColumn("public.parent", "id", "int4");
+        reflected.addColumn("public.seats", "id", "int4");
+        reflected.addReachesForeign("public.parent");
+
+        SchemaInfo view = RoleView.build(reflected, Map.of("public.parent", rules("public.parent"),
+                "public.seats", rules("public.seats")));
+
+        assertThat(view.reachesForeign("public.parent")).isTrue();
+        assertThat(view.reachesForeign("public.seats")).isFalse();
+    }
+
+    @Test
     void aRolesSchema_keepsWhichTypesAreRanges() {
         SchemaInfo reflected = new SchemaInfo();
         reflected.addColumn("public.seats", "id", "span");

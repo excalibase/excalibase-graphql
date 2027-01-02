@@ -79,6 +79,9 @@ final class SchemaMerger {
         if (source.isLiveOff(table)) {
             target.addLiveOffTable(key);
         }
+        if (source.reachesForeign(table)) {
+            target.addReachesForeign(key);
+        }
         if (source.isForeignTable(table)) {
             target.addForeignTable(key);
         }

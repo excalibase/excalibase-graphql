@@ -53,6 +53,9 @@ final class RoleView {
         if (reflected.isLiveOff(table)) {
             view.addLiveOffTable(table);
         }
+        if (reflected.reachesForeign(table)) {
+            view.addReachesForeign(table);
+        }
         if (reflected.isForeignTable(table)) {
             view.addForeignTable(table);
         }

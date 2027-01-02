@@ -95,7 +95,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
               (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', t.oid, t.typname, t.typtype))::bigint), 0)
                  FROM pg_type t WHERE t.typnamespace IN (SELECT oid FROM ns)),
               (SELECT count(*) || ':' || coalesce(sum(hashtext(concat_ws(',', e.oid, e.enumlabel))::bigint), 0) FROM pg_enum e),
-              (SELECT coalesce(string_agg(x.extname || x.extversion, ',' ORDER BY x.extname), '') FROM pg_extension x))
+              (SELECT coalesce(string_agg(x.extname || x.extversion, ',' ORDER BY x.extname), '') FROM pg_extension x),
+              (SELECT EXISTS (SELECT 1 FROM pg_foreign_server)))
             """;
 
     /**
@@ -301,6 +302,15 @@ public class PostgresSchemaLoader implements SchemaLoader {
         postProcessForeignKeys(fkColumns, fkTables, perSchema);
         removeExcludedViews(perSchema);
         perSchema.forEach((schema, info) -> loadTableTraits(jdbc, schema, info));
+        loadForeignReach(jdbc, perSchema);
+    }
+
+    /** With a foreign server in the database, any table or view may reach a foreign table, now or later. */
+    private static void loadForeignReach(JdbcTemplate jdbc, Map<String, SchemaInfo> perSchema) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject(PlatformSql.SELECT + "EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_server)",
+                Boolean.class))) {
+            perSchema.values().forEach(info -> List.copyOf(info.getTableNames()).forEach(info::addReachesForeign));
+        }
     }
 
     /**

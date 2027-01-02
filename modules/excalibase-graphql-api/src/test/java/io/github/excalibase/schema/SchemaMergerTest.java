@@ -38,6 +38,20 @@ class SchemaMergerTest {
     }
 
     @Test
+    void theForeignMarkIsKept() {
+        SchemaInfo source = new SchemaInfo();
+        source.addColumn("parent", "id", "int");
+        source.addColumn("seats", "id", "int");
+        source.addReachesForeign("parent");
+        SchemaInfo target = new SchemaInfo();
+
+        new SchemaMerger().merge(target, "app", source);
+
+        assertThat(target.reachesForeign("app.parent")).isTrue();
+        assertThat(target.reachesForeign("app.seats")).isFalse();
+    }
+
+    @Test
     void aMergedColumnKeepsItsFullTextIndex() {
         SchemaInfo source = new SchemaInfo();
         source.addColumn("article", "body", "text");
