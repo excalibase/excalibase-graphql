@@ -119,7 +119,7 @@ nav:
   - Features:
       - Multi-Schema Support: features/multi-schema.md
       - MySQL Support: features/mysql.md
-      - SQLite (tiny projects): features/sqlite.md
+      - SQLite (experimental): features/sqlite.md
       - Functions: features/functions.md
       - Enhanced PostgreSQL Types: features/enhanced-postgresql-types.md
       - Full-Text & Vector Search: features/search-and-vector.md
@@ -134,7 +134,7 @@ nav:
   - Deploy:
       - Run the Engine on Your Own: deploy/standalone.md
       - Docker and Compose: deploy/standalone-docker.md
-      - MySQL and SQLite: deploy/standalone-mysql-sqlite.md
+      - MySQL, and SQLite (experimental): deploy/standalone-mysql-sqlite.md
       - Kubernetes: deploy/standalone-kubernetes.md
       - Which Engine Image?: deploy/engine-images.md
   - Databases:

@@ -246,6 +246,6 @@ healthcheck. `/actuator/info` shows the version of the document being served.
 - Keep the token secret and the database password out of git: export them or keep them in a `.env` file.
 - Put TLS in front of port `10000`. The engine does not terminate TLS.
 
-MySQL or a SQLite file instead of Postgres? See [MySQL and SQLite](standalone-mysql-sqlite.md).
+MySQL or a SQLite file instead of Postgres? See [MySQL and SQLite](standalone-mysql-sqlite.md). SQLite is experimental, not supported yet.
 
 The full checklist and the known limits are on the [overview page](standalone.md).

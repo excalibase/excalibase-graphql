@@ -241,4 +241,4 @@ ports:
 - [Filtering →](graphql/filtering.md) — all filter operators with examples
 - [MySQL Support →](features/mysql.md) — MySQL-specific guide
 - [Functions →](features/functions.md) — calling tracked functions from GraphQL and REST
-- [Subscriptions →](features/subscriptions.md) — real-time CDC subscriptions (PostgreSQL; MySQL in Beta)
+- [Subscriptions →](features/subscriptions.md) — real-time CDC subscriptions (PostgreSQL; MySQL in Alpha)

@@ -15,7 +15,7 @@ This page covers what is the same for every setup.
 
 ## Which engine image?
 
-There is one image per database next to the all-in-one image: `-postgres`, `-mysql` and `-sqlite`, with `-native`
+SQLite is experimental, not supported yet. There is one image per database next to the all-in-one image: `-postgres`, `-mysql` and `-sqlite`, with `-native`
 variants of the first two. See [Which engine image?](engine-images.md) to pick, and what a one-database image refuses.
 
 ## Which rule source to pick

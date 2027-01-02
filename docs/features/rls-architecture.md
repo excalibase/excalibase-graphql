@@ -80,7 +80,7 @@ the project's cached permissions, reflection and engines at once.
   `service`. Each refusal logs `permissions_document_refused` and increments
   `excalibase_permissions_document_refused_total{project}`.
 
-Permissions compile to Postgres, MySQL and SQLite SQL, and to typed predicates on MongoDB and DocumentDB. A database the compiler does not speak refuses to start
+Permissions compile to Postgres, MySQL and SQLite SQL (SQLite is experimental, not supported yet), and to typed predicates on MongoDB and DocumentDB. A database the compiler does not speak refuses to start
 with a permission source rather than serve rows unfiltered.
 
 ## Error contract

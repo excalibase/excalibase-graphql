@@ -1,7 +1,7 @@
 # Excalibase
 
 **One schema. Two protocols.** Excalibase reads your database schema
-(PostgreSQL, MySQL, SQLite, or a declared MongoDB or DocumentDB collection set) and exposes it through both **GraphQL** and **REST**. Each is
+(PostgreSQL, MySQL, or a declared MongoDB or DocumentDB collection set; SQLite is experimental, not supported yet) and exposes it through both **GraphQL** and **REST**. Each is
 first-class — pick whichever fits your app, or use both from the same
 project. Not sure? See [Choose Your Protocol →](choose-your-protocol.md).
 
@@ -61,8 +61,8 @@ auth + multi-schema routing. **Pick the protocol that fits the call site.**
 | Database | Status | Version | Notes |
 |----------|--------|---------|-------|
 | **PostgreSQL** | ✅ Supported | 15+ | Full feature set. [Details](databases/postgresql.md) |
-| **MySQL** | ✅ Supported | 8.0 and 8.4 | CRUD, ENUM/JSON, views; realtime is Beta. [Details](databases/mysql.md) |
-| **SQLite** | ✅ Supported | a database file | JVM images; no realtime, no multi-tenant mode. [Details](features/sqlite.md) |
+| **MySQL** | Alpha | 8.0 and 8.4 | CRUD, ENUM/JSON, views; realtime for one configured database, [not yet for multi-tenant projects](features/subscriptions.md#mysql). [Details](databases/mysql.md) |
+| **SQLite** | Experimental, not supported yet | a database file | JVM images; no realtime, no multi-tenant mode. [Details](features/sqlite.md) |
 | **MongoDB** and **DocumentDB** | ✅ Supported | MongoDB 7; DocumentDB | Declared collections; GraphQL and REST under the same permissions. [Details](databases/mongodb.md) |
 
 What each database runs is in the [compatibility matrix](database-compatibility.md).

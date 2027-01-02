@@ -15,7 +15,7 @@ JSON/JSONB, arrays, network types, composite types, domain types, views, materia
 ```bash
 docker compose -f docker-compose.mysql.yml up -d
 ```
-CRUD, ENUM/JSON types, views, FK relationships, permissions; realtime is in Beta.
+CRUD, ENUM/JSON types, views, FK relationships, permissions; realtime for one configured database, [not yet for multi-tenant projects](../features/subscriptions.md#mysql). MySQL is in Alpha.
 
 ## Key Concepts
 

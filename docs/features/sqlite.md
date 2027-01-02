@@ -1,5 +1,7 @@
 # SQLite (tiny projects)
 
+SQLite is experimental, not supported yet.
+
 For a small project that wants neither Postgres nor a database server: the engine serves a SQLite **file**.
 GraphQL and REST both work, and the permissions are the same ones Postgres and MySQL use.
 

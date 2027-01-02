@@ -50,7 +50,6 @@ class ProvisioningProjectCorsProviderTest {
               "orgId": "org1",
               "orgSlug": "acme",
               "orgName": "Acme",
-              "realtimeAutoEnable": true,
               "corsAllowedOrigins": ["http://localhost:5173", "https://app.example.com"]
             }
             """;
