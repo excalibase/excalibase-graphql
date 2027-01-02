@@ -64,13 +64,13 @@ See [excalibase-watcher on GitHub](https://github.com/excalibase/excalibase-watc
 | Database | CDC Method | Status |
 |----------|-----------|--------|
 | **PostgreSQL** | Logical replication (pgoutput) | Supported |
-| **MySQL** (Beta) | Binary log (binlog) | Supported for one configured database; not yet for [projects from a control plane](#mysql) |
+| **MySQL** (Alpha) | Binary log (binlog) | Supported for one configured database; not yet for [projects from a control plane](#mysql) |
 | **DocumentDB** | Logical replication of DocumentDB's own data tables | Engine side ready; delivers once the watcher's `documentdb` mode and the platform's setup ship |
 | **MongoDB** (a real MongoDB server) | none | Refused: `surface_not_served` |
 
 ### MySQL
 
-MySQL is in Beta. Live updates work when the engine serves one configured database (`spring.datasource.url`) with your
+MySQL is in Alpha. Live updates work when the engine serves one configured database (`spring.datasource.url`) with your
 own watcher on it. They do **not** work yet for a MySQL project of a multi-tenant engine, one whose database comes from
 a control plane (`app.security.multi-tenant.provisioning-url`): no watcher runs for it. There the schema has no
 `<field>Changes` subscriptions, and a subscription on `/graphql` or `/api/v1/realtime` is refused at once:

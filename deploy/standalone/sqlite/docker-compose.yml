@@ -1,3 +1,4 @@
+# SQLite is experimental, not supported yet.
 # The engine on a SQLite file: no database server. One replica only (a file has one writer).
 services:
   engine:

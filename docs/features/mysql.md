@@ -1,6 +1,6 @@
 # MySQL Support
 
-Excalibase GraphQL supports MySQL 8.0 and 8.4 as a first-class database backend. All core features work out of the box — simply point the application at your MySQL database and get a full GraphQL API automatically.
+MySQL is in Alpha. The engine is tested on MySQL 8.0 and 8.4: point the application at your MySQL database and get a GraphQL API automatically. What differs from PostgreSQL is in the table at the end of this page.
 
 ## Quick Start
 
@@ -296,6 +296,6 @@ refused with an error if sent anyway.
 | Update mutation | `update{Table}(where: ..., input: { fields... })` | the same |
 | Upsert (`onConflict`) | `ON CONFLICT` | One-row insert-or-update; see [upsert](../databases/mysql.md#upsert) |
 | Nested inserts, `distinctOn`, vector search | Supported | Not available (refused) |
-| Subscriptions / CDC | Supported | Beta: one configured database; [not yet for multi-tenant projects](subscriptions.md#mysql) |
+| Subscriptions / CDC | Supported | Alpha: one configured database; [not yet for multi-tenant projects](subscriptions.md#mysql) |
 | Custom composite types | Supported | N/A |
 | Array types | Supported | N/A |

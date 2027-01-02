@@ -1,5 +1,7 @@
 # MySQL and SQLite
 
+MySQL is in Alpha. SQLite is experimental, not supported yet.
+
 The same engine runs on MySQL or on a SQLite file. The permissions come from the same document, kept in a
 file, as in the [Docker and compose guide](standalone-docker.md). Read that guide first for tokens, the console
 and the checklist. This page shows what differs.
