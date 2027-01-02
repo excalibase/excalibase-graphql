@@ -78,9 +78,14 @@ public class MutationBuilder {
     public FilterBuilder filterBuilder() { return filterBuilder; }
     public String dbSchema() { return dbSchema; }
 
+    /** The schema holding {@code tableName}: its own as reflected, else the default one. */
+    public String schemaOf(String tableName) {
+        return schemaInfo.resolveSchema(tableName, dbSchema);
+    }
+
     /** Resolve the qualified table expression using per-table schema metadata. */
     public String qualifiedTable(String tableName) {
-        String schema = schemaInfo.resolveSchema(tableName, dbSchema);
+        String schema = schemaOf(tableName);
         String rawTable = tableName.contains(".") ? tableName.substring(tableName.indexOf('.') + 1) : tableName;
         return dialect.qualifiedTable(schema, rawTable);
     }

@@ -8,11 +8,13 @@ import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.permissions.compile.PermissionDialect;
+import org.springframework.jdbc.core.JdbcOperations;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.EnumSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -50,6 +52,11 @@ public class MysqlDialect implements SqlDialect {
     @Override
     public int readBackFetchSize() {
         return Integer.MIN_VALUE;
+    }
+
+    @Override
+    public Optional<String> cannotUndo(JdbcOperations jdbc, Collection<Place> tables) {
+        return MysqlUndo.first(jdbc, tables);
     }
 
     /** Under REPEATABLE READ the lookup of a missing key locks a gap, and two upserts of one new key deadlock on it. */

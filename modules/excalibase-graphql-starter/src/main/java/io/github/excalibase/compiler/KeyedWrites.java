@@ -5,6 +5,7 @@ import io.github.excalibase.errors.ResultTooLarge;
 import io.github.excalibase.security.PermissionCheckFailedException;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.PreparedStatementCreator;
 import org.springframework.jdbc.core.PreparedStatementCreatorFactory;
@@ -20,12 +21,16 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
+import java.util.function.LongConsumer;
 
 import static io.github.excalibase.compiler.SqlKeywords.*;
 
@@ -58,8 +63,34 @@ public final class KeyedWrites {
     /** A condition over the target's alias, with the parameters it binds. */
     public record Condition(String sql, Map<String, Object> params) {}
 
-    /** The written table; {@code generated} when its key is one AUTO_INCREMENT column the database fills. */
-    public record Target(String table, String quotedTable, String alias, List<String> keys, boolean generated) {}
+    /**
+     * The written table; {@code generated} when its key is one AUTO_INCREMENT column the database fills; {@code schema}
+     * the database holding it, null for the connection's own.
+     */
+    public record Target(String table, String quotedTable, String alias, List<String> keys, boolean generated,
+                         String schema) {
+        public Target(String table, String quotedTable, String alias, List<String> keys, boolean generated) {
+            this(table, quotedTable, alias, keys, generated, null);
+        }
+
+        /** The table as the database names it: its schema and its bare name. */
+        SqlDialect.Place place() {
+            int dot = table.indexOf('.');
+            return new SqlDialect.Place(schema, dot < 0 ? table : table.substring(dot + 1));
+        }
+    }
+
+    /**
+     * A write with what decides whether it must be undoable: the tables it changes, and whether its rows are checked
+     * after they are written.
+     */
+    record Judged(SqlDialect dialect, Set<SqlDialect.Place> places, boolean checked, KeyedWrite run)
+            implements KeyedWrite {
+        @Override
+        public String run(NamedParameterJdbcTemplate jdbc, boolean represent, LongConsumer changed) {
+            return run.run(jdbc, represent, changed);
+        }
+    }
 
     private final SqlDialect dialect;
     private final String table;
@@ -69,6 +100,7 @@ public final class KeyedWrites {
     private final boolean generatedKey;
     private final ReadBack readBack;
     private final Condition check;
+    private final SqlDialect.Place place;
 
     /**
      * @param readBack null when the caller may not read the table: rows are written, none is represented
@@ -83,19 +115,51 @@ public final class KeyedWrites {
         this.generatedKey = target.generated();
         this.readBack = readBack;
         this.check = check;
+        this.place = target.place();
     }
 
     /** {@code write}, after the dialect's own preparation of a write (see {@link SqlDialect#beforeWrite}). */
     private KeyedWrite locked(KeyedWrite write) {
-        return (jdbc, represent, changed) -> {
+        return new Judged(dialect, Set.of(place), check != null, (jdbc, represent, changed) -> {
             dialect.beforeWrite(jdbc.getJdbcOperations(), quotedTable);
             return write.run(jdbc, represent, changed);
-        };
+        });
+    }
+
+    /**
+     * Refuses {@code writes} before any of them runs when one of their tables cannot undo a write and something
+     * after the write could need it undone: {@code heldBack} (a trial, or a cap judged after the write), or a write
+     * whose rows must pass a check. Asks the database once, whatever the number of writes; asks nothing otherwise.
+     *
+     * @throws QueryRejectedException naming the table
+     */
+    public static void requireUndoable(JdbcOperations jdbc, List<KeyedWrite> writes, boolean heldBack) {
+        List<Judged> judged = writes.stream().filter(Judged.class::isInstance).map(Judged.class::cast).toList();
+        if (judged.isEmpty() || !(heldBack || judged.stream().anyMatch(Judged::checked))) return;
+        Set<SqlDialect.Place> places = new LinkedHashSet<>();
+        judged.forEach(write -> places.addAll(write.places()));
+        judged.getFirst().dialect().cannotUndo(jdbc, places).ifPresent(table -> {
+            throw new QueryRejectedException(table + " cannot undo a write (its storage engine has no transactions,"
+                    + " or a trigger calls a routine whose writes cannot be seen, or the engine's database user has no"
+                    + " TRIGGER right to see its triggers or no SHOW VIEW right to see what a view reads), so a write"
+                    + " that asks for a trial or a cap, or whose rows must pass a check, is refused and nothing was"
+                    + " written. Change the table to ENGINE=InnoDB, or grant TRIGGER and SHOW VIEW, to use them.");
+        });
     }
 
     /** Several writes run in order, their rows answered as one array; a write that answers none adds none. */
     public static KeyedWrite all(List<KeyedWrite> writes) {
-        return (jdbc, represent, changed) -> {
+        Set<SqlDialect.Place> places = new LinkedHashSet<>();
+        boolean checked = false;
+        SqlDialect dialect = null;
+        for (KeyedWrite write : writes) {
+            if (write instanceof Judged judged) {
+                places.addAll(judged.places());
+                checked |= judged.checked();
+                dialect = judged.dialect();
+            }
+        }
+        KeyedWrite run = (jdbc, represent, changed) -> {
             List<String> rows = new ArrayList<>();
             AnswerSum sum = AnswerSum.of(jdbc.getJdbcOperations());
             for (KeyedWrite write : writes) {
@@ -105,6 +169,7 @@ public final class KeyedWrites {
             }
             return represent ? array(rows) : null;
         };
+        return dialect == null ? run : new Judged(dialect, Collections.unmodifiableSet(places), checked, run);
     }
 
     public KeyedWrite insert(List<Insert> inserts, boolean many) {

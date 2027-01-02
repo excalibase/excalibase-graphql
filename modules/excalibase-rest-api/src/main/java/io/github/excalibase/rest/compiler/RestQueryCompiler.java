@@ -653,7 +653,8 @@ public class RestQueryCompiler {
         WriteGuard writeGuard = RlsContext.writeGuard();
         boolean generated = writeGuard != null ? writeGuard.keyGenerated(table)
                 : keys.size() == 1 && schemaInfo.isAutoIncrementColumn(table, keys.getFirst());
-        return new KeyedWrites(dialect, new KeyedWrites.Target(table, quotedTable, ALIAS, keys, generated), readBack, check);
+        return new KeyedWrites(dialect, new KeyedWrites.Target(table, quotedTable, ALIAS, keys, generated,
+                schemaInfo.resolveSchema(table, defaultSchema)), readBack, check);
     }
 
     /** The database's primary key, whether or not the caller may read it. */

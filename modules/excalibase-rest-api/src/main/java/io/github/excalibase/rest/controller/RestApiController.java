@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.compiler.KeyedWrites;
 import io.github.excalibase.http.Preferences;
 import io.github.excalibase.json.JsonFieldOrder;
 import io.github.excalibase.errors.DataError;
@@ -696,6 +697,11 @@ public class RestApiController {
             try {
                 // Without rows asked for, the write answers only their number: they are never gathered.
                 boolean represent = dml.preferences().representation();
+                if (dml.compiled().write() != null) {
+                    // A trial or a cap judged after the write needs it undone: refused first where it cannot be.
+                    KeyedWrites.requireUndoable(namedJdbc.getJdbcOperations(), List.of(dml.compiled().write()),
+                            dml.preferences().rollback() || dml.maxAffected() != null);
+                }
                 Written written = executeDmlQuery(dml.compiled(), represent, dml.maxAffected() != null);
                 HttpResponse<Object> overflow = checkMaxAffected(written.rows(), dml.maxAffected(), status);
                 if (overflow != null) return Optional.of(overflow);

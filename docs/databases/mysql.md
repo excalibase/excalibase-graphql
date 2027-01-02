@@ -56,6 +56,24 @@ MySQL has no `RETURNING`. A write runs as several statements in one transaction,
 back by primary key. A table needs a primary key for that; an insert must send it or let `AUTO_INCREMENT` generate
 it.
 
+### Tables without transactions
+
+A table whose storage engine has no transactions (MyISAM, MEMORY, CSV, ARCHIVE) cannot take a write back. A write
+to it that may need to be taken back is refused with `400` before anything is written, and the answer names the table
+and InnoDB: one with `Prefer: tx=rollback`, a `PATCH`, `PUT` or `DELETE` with `Prefer: max-affected`, and one whose
+rows must pass a permission's check. A GraphQL mutation of several fields is judged as a whole, before its first field
+runs. Every other write to such a table runs as before. The table's engine is read at the write, so a change of
+engine counts at once. A write through a view is judged by the tables the view reads, and a write to a table with a
+trigger also by the tables the trigger names. A trigger that calls one of the database's own routines counts as a
+table without transactions while the server holds any such table, because what the routine writes cannot be seen: such
+a write is refused even when the routine writes only InnoDB tables. Use `ENGINE=InnoDB` for a table that needs any of
+these.
+
+The engine's database user needs every right the engine uses on its database: `SELECT`, `INSERT`, `UPDATE`, `DELETE`,
+and also `SHOW VIEW` and `TRIGGER`. Without `TRIGGER` such a write is refused while the server holds a table without
+transactions, and without `SHOW VIEW` such a write through a view is refused. A trigger that writes to a database this
+user has no rights on is not seen, so give the user rights on every database the triggers write to.
+
 ### Upsert
 
 ```graphql
