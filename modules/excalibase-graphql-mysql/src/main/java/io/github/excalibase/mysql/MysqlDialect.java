@@ -244,6 +244,12 @@ public class MysqlDialect implements SqlDialect {
         return MysqlCursorColumns.of(colRef, declaration);
     }
 
+    /** NULLs sort below every value: first ascending, last descending. */
+    @Override
+    public boolean nullsLastByDefault(boolean descending) {
+        return descending;
+    }
+
     @Override
     public String orderByNulls(String colRef, String direction, String nullsPosition) {
         // MySQL workaround: CASE WHEN col IS NULL THEN 1 ELSE 0 END for NULLS LAST

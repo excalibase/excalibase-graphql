@@ -68,7 +68,8 @@ class RestPostgresSqlSnapshotTest {
                 List.of("id"), List.of(), null, List.of(new RestQueryCompiler.EmbedSpec("products", List.of())), null,
                 30, 0, false)).sql());
         sql.put("select_cursor", compiler.compileSelect(new RestQueryCompiler.SelectQuery("public.products", List.of(),
-                List.of(), null, List.of(), order, 11, 0, false, "3", "id")).sql());
+                List.of(), null, List.of(), order, 11, 0, false,
+                new RestQueryCompiler.Paging(List.of(), null, "id", "3"))).sql());
         sql.put("insert", compiler.compileInsert("public.products", Map.of("name", "a")).sql());
         sql.put("bulk_insert", compiler.compileBulkInsert("public.products",
                 List.of(Map.of("name", "a"), Map.of("name", "b"))).sql());

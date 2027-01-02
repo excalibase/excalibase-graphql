@@ -259,7 +259,8 @@ abstract class RestMysqlContract {
             var compiled = compiler.compileSelect(new RestQueryCompiler.SelectQuery("test.customer", List.of("customer_id"),
                     List.of(), List.of(new RestQueryCompiler.OrCondition(List.of(filter("customer_id", "eq", "1"),
                     filter("customer_id", "eq", "4"), filter("customer_id", "eq", "3")))), List.of(),
-                    List.of(new RestQueryCompiler.OrderBySpec("customer_id", "ASC", null)), 10, 0, false, "1", "customer_id"));
+                    List.of(new RestQueryCompiler.OrderBySpec("customer_id", "ASC", null)), 10, 0, false,
+                    new RestQueryCompiler.Paging(List.of(), null, "customer_id", "1")));
             assertEquals(List.of(3, 4), column(rows(compiled), "customer_id"));
         }
 

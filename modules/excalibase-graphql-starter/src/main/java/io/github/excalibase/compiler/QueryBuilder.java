@@ -11,8 +11,7 @@ import io.github.excalibase.SqlDialect;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.excalibase.compiler.KeysetPredicate.Key;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -286,7 +285,7 @@ public class QueryBuilder {
         ConnectionSelections sel = parseConnectionSelections(field);
         requireConnectionAllowed(tableName, pk, sel);
         PaginationArgs pagination = parsePaginationArgs(field, tableName);
-        List<SortKey> sortKeys = sortKeys(field, tableName, pk);
+        List<Key> sortKeys = sortKeys(field, tableName, pk);
 
         boolean isForward = (pagination.last == null);
         int forwardLimit = (pagination.first != null) ? pagination.first : filterBuilder.rowCap(tableName);
@@ -329,19 +328,9 @@ public class QueryBuilder {
         return sql.toString();
     }
 
-    /**
-     * One key a connection is ordered by: its column, direction and where its NULLs sort. The primary key
-     * always ends the list, so every row has one position and a cursor names it exactly.
-     */
-    private record SortKey(String column, boolean descending, boolean nullsLast) {
-        SortKey reversed() {
-            return new SortKey(column, !descending, !nullsLast);
-        }
-    }
-
     /** The requested order, NULLs last ascending and first descending unless asked otherwise, then the key. */
-    private List<SortKey> sortKeys(Field field, String tableName, String pk) {
-        List<SortKey> keys = new ArrayList<>();
+    private List<Key> sortKeys(Field field, String tableName, String pk) {
+        List<Key> keys = new ArrayList<>();
         for (String[] orderColumn : filterBuilder.parseOrderBy(field, tableName)) {
             String dir = orderColumn[1];
             boolean descending = dir.startsWith(DESC);
@@ -350,19 +339,19 @@ public class QueryBuilder {
                 case "DESC", "ASCNULLSFIRST", "DESCNULLSFIRST" -> false;
                 default -> throw new IllegalArgumentException("Invalid ORDER BY direction: " + dir);
             };
-            keys.add(new SortKey(orderColumn[0], descending, nullsLast));
+            keys.add(new Key(orderColumn[0], descending, nullsLast));
         }
         if (keys.stream().noneMatch(key -> key.column().equals(pk))) {
-            keys.add(new SortKey(pk, false, true));
+            keys.add(new Key(pk, false, true));
         }
         return List.copyOf(keys);
     }
 
     /** ORDER BY terms of {@code keys} on {@code alias}; NULL placement is spelled out so every database agrees. */
-    private String orderTerms(String alias, List<SortKey> keys, boolean reversed) {
+    private String orderTerms(String alias, List<Key> keys, boolean reversed) {
         List<String> terms = new ArrayList<>();
-        for (SortKey key : keys) {
-            SortKey effective = reversed ? key.reversed() : key;
+        for (Key key : keys) {
+            Key effective = reversed ? key.reversed() : key;
             String col = alias + "." + dialect.quoteIdentifier(key.column());
             terms.add("(" + col + IS_NULL + ") " + (effective.nullsLast() ? ASC : DESC));
             terms.add(col + " " + (effective.descending() ? DESC : ASC));
@@ -371,7 +360,7 @@ public class QueryBuilder {
     }
 
     /** A row's cursor: its sort-key values and primary key as a JSON array, base64-encoded. */
-    private String cursorExpr(String alias, List<SortKey> keys) {
+    private String cursorExpr(String alias, List<Key> keys) {
         return dialect.encodeCursor(dialect.jsonArray(keys.stream()
                 .map(key -> alias + "." + dialect.quoteIdentifier(key.column())).toList()));
     }
@@ -416,7 +405,7 @@ public class QueryBuilder {
 
     /** Shared connection-scoped state passed to the per-CTE helpers. */
     private record ConnectionCtx(String block, String tableName, String recordsCte, String pageCte,
-                                 List<SortKey> sortKeys, boolean isForward, int limit,
+                                 List<Key> sortKeys, boolean isForward, int limit,
                                  PaginationArgs pagination) {}
 
     private ConnectionSelections parseConnectionSelections(Field field) {
@@ -543,32 +532,9 @@ public class QueryBuilder {
     private String keysetCondition(ConnectionCtx ctx, String cursor, boolean after, Map<String, Object> params) {
         BoundValues.spendText(cursor);
         List<Object> values = decodeCursor(cursor, ctx.sortKeys.size());
-        List<String> alternatives = new ArrayList<>();
-        List<String> equalPrefix = new ArrayList<>();
-        for (int i = 0; i < ctx.sortKeys.size(); i++) {
-            SortKey key = ctx.sortKeys.get(i);
-            String col = ctx.block + "." + dialect.quoteIdentifier(key.column());
-            Object value = values.get(i);
-            String beyond = beyond(col, after ? key : key.reversed(), value, ctx.tableName, params);
-            if (beyond != null) {
-                List<String> terms = new ArrayList<>(equalPrefix);
-                terms.add(beyond);
-                alternatives.add("(" + String.join(AND, terms) + ")");
-            }
-            equalPrefix.add(value == null ? col + IS_NULL
-                    : col + " = " + filterBuilder.bindColumnValue(ctx.tableName, key.column(), value, P_AFTER, params));
-        }
-        return alternatives.isEmpty() ? "1 = 0" : "(" + String.join(" OR ", alternatives) + ")";
-    }
-
-    /** Rows whose {@code col} sorts strictly past {@code value} in {@code key}'s order; null when none can. */
-    private String beyond(String col, SortKey key, Object value, String tableName, Map<String, Object> params) {
-        if (value == null) {
-            return key.nullsLast() ? null : col + IS_NOT_NULL;
-        }
-        String bound = filterBuilder.bindColumnValue(tableName, key.column(), value, P_AFTER, params);
-        String past = col + (key.descending() ? " < " : " > ") + bound;
-        return key.nullsLast() ? "(" + past + " OR " + col + IS_NULL + ")" : past;
+        List<Key> keys = after ? ctx.sortKeys : ctx.sortKeys.stream().map(Key::reversed).toList();
+        return KeysetPredicate.past(keys, values, column -> ctx.block + "." + dialect.quoteIdentifier(column),
+                (column, value) -> filterBuilder.bindColumnValue(ctx.tableName, column, value, P_AFTER, params));
     }
 
     private void appendHasNextCte(StringBuilder sql, String block, String recordsCte, int limit,
@@ -921,9 +887,6 @@ public class QueryBuilder {
 
     // === Internal helpers ===
 
-    private static final ObjectMapper CURSOR_MAPPER = new ObjectMapper()
-            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
-
     /**
      * A cursor's sort-key values: a JSON array, one per key. A cursor of the earlier form (the primary key
      * alone) still names a row of a connection ordered by its key only.
@@ -940,7 +903,7 @@ public class QueryBuilder {
             return List.of(legacyKey(decoded));
         }
         try {
-            List<Object> values = CURSOR_MAPPER.readValue(decoded, new TypeReference<List<Object>>() {});
+            List<Object> values = KeysetPredicate.CURSOR_MAPPER.readValue(decoded, new TypeReference<List<Object>>() {});
             if (values.size() != keyCount) throw invalidCursor(cursor);
             return values;
         } catch (JsonProcessingException _) {

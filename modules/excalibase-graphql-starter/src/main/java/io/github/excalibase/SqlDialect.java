@@ -149,6 +149,14 @@ public interface SqlDialect {
     String orderByNulls(String colRef, String direction, String nullsPosition);
 
     /**
+     * Where this database sorts NULLs when an ORDER BY does not say: true when after every value in that direction.
+     * Postgres puts NULLs above every value (last ascending, first descending).
+     */
+    default boolean nullsLastByDefault(boolean descending) {
+        return !descending;
+    }
+
+    /**
      * How a page cursor carries a column's value exactly: the database's own text of it, read back inside the
      * database as the column's declared type and compared by the expression ORDER BY sorts by. Empty when this
      * database has no such form for the declaration, and then no cursor is made for an order by that column.
@@ -170,8 +178,15 @@ public interface SqlDialect {
      * @param compare the SQL that stands for the column in a comparison
      * @param read    from a parameter holding a cursor's text, the SQL that stands for its value
      * @param shape   whether a text is one {@code write} produces and {@code read} reads back as the same value
+     * @param sortsByCompare whether a page with a position must be ordered by {@code compare}, because the database
+     *                       does not sort the column itself the same way under every query plan
      */
-    record CursorColumn(String write, String compare, UnaryOperator<String> read, Predicate<String> shape) {}
+    record CursorColumn(String write, String compare, UnaryOperator<String> read, Predicate<String> shape,
+                        boolean sortsByCompare) {
+        public CursorColumn(String write, String compare, UnaryOperator<String> read, Predicate<String> shape) {
+            this(write, compare, read, shape, false);
+        }
+    }
 
     /** Suffix cast for type compatibility. PG: bigint->::text, json->#>>'{}'  */
     String suffixCast(String dataType);

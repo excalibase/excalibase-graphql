@@ -72,8 +72,9 @@ class MysqlCursorColumnTest {
             assertThat(DIALECT.cursorColumn("c.`v`", declared(columnType, null)).orElseThrow().compare())
                     .isEqualTo("c.`v`+0");
         }
-        assertThat(DIALECT.cursorColumn("c.`v`", declared("set('a')", null)).orElseThrow().compare())
-                .isEqualTo("CAST(c.`v` AS UNSIGNED)");
+        CursorColumn set = DIALECT.cursorColumn("c.`v`", declared("set('a')", null)).orElseThrow();
+        assertThat(set.compare()).isEqualTo("CAST(c.`v` AS UNSIGNED)");
+        assertThat(set.sortsByCompare()).isTrue();
     }
 
     @Test

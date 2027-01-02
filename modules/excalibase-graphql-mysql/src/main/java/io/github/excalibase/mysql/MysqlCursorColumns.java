@@ -64,7 +64,7 @@ final class MysqlCursorColumns {
             // Sorted by position, not by label, and by the bits, not by their bytes' text.
             case "bit", "enum" -> position(col + "+0");
             // A SET's col+0 is a DOUBLE, which loses the low members of a large one.
-            case "set" -> position(cast(col, UNSIGNED_TYPE));
+            case "set" -> members(cast(col, UNSIGNED_TYPE));
             default -> null;
         });
     }
@@ -90,6 +90,16 @@ final class MysqlCursorColumns {
 
     private static CursorColumn position(String number) {
         return pair(cast(number, CHAR), number, UNSIGNED_TYPE, matching(UNSIGNED));
+    }
+
+    /**
+     * A SET is its members' bits. {@code col+0} is a DOUBLE, which loses the low ones of a large set, and ORDER BY
+     * on the column itself puts a set holding the 64th member first when it sorts the rows, last when it reads an
+     * index. So the page is ordered by the unsigned number it compares.
+     */
+    private static CursorColumn members(String number) {
+        CursorColumn pair = position(number);
+        return new CursorColumn(pair.write(), pair.compare(), pair.read(), pair.shape(), true);
     }
 
     private static Predicate<String> matching(Pattern pattern) {

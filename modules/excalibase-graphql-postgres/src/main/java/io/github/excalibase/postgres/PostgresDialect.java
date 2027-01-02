@@ -146,6 +146,12 @@ public class PostgresDialect implements SqlDialect {
                 param -> "ARRAY[CAST(" + param + " AS " + type + ")]", anyText));
     }
 
+    /** NULLs sort above every value: last ascending, first descending. */
+    @Override
+    public boolean nullsLastByDefault(boolean descending) {
+        return !descending;
+    }
+
     @Override
     public String orderByNulls(String colRef, String direction, String nullsPosition) {
         return colRef + " " + direction + " NULLS " + nullsPosition;

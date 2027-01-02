@@ -185,6 +185,12 @@ public class SqliteDialect implements SqlDialect {
         return "LOWER(" + colRef + ") LIKE LOWER(" + paramRef + ")" + userLikeEscape();
     }
 
+    /** NULLs sort below every value: first ascending, last descending. */
+    @Override
+    public boolean nullsLastByDefault(boolean descending) {
+        return descending;
+    }
+
     @Override
     public String orderByNulls(String colRef, String direction, String nullsPosition) {
         return colRef + " " + direction + " NULLS " + ("LAST".equalsIgnoreCase(nullsPosition) ? "LAST" : "FIRST");

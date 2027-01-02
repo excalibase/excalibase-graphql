@@ -102,11 +102,54 @@ GET /api/v1/issues?limit=10&order=id.asc&id=gt.10
 GET /api/v1/issues?limit=10&order=id.asc&id=gt.20
 ```
 
-Cursor pagination is O(1) per page regardless of table size — no `OFFSET`
-scan. Use it for large tables.
+Filtering on the key like this (`id=gt.`) is O(1) per page regardless of table
+size — no `OFFSET` scan. Use it for large tables. The `endCursor` paging below
+is not always as cheap: on PostgreSQL an upward `order` by a column other than
+the key can read more of the index the deeper the page is.
 
 For strict Relay-style cursor pagination with `edges { node, cursor }`
 shapes, use the GraphQL `<Table>Connection` field instead.
+
+## Cursor pagination — `first` and `after`
+
+On PostgreSQL and MySQL, `first=N` answers a page of at most `N` rows (never
+more than `app.max-rows`) with a `pageInfo` object. Pass `pageInfo.endCursor`
+back as `after` to read the next page:
+
+```bash
+GET /api/v1/issues?first=20&order=priority.desc
+GET /api/v1/issues?first=20&order=priority.desc&after=<pageInfo.endCursor>
+```
+
+```json
+{
+  "data": [ ... 20 rows ... ],
+  "pageInfo": { "hasNextPage": true, "endCursor": "ck2.eyJvIjoi..." }
+}
+```
+
+- The rows are ordered by `order`, then by the primary key, so rows that share
+  a value come in key order and every row is answered once, in both
+  directions, with several order columns and with empty values. Without
+  `order`, rows come in key order.
+- Send the same `order` with every page. A cursor made for another `order` is
+  refused with `400`; start again without `after`.
+- On MySQL a page with a cursor is ordered by a `SET` column's member bits,
+  the first member lowest.
+
+Where no exact position can be kept, the page is still answered, with
+`"endCursor": null` and the reason in `pageInfo.cursorRefused`; a cursor sent
+for such an order is refused with `400` and the same sentence:
+
+| `cursorRefused` | When |
+|---|---|
+| `Rows cannot be paged by this column's type; page with limit and offset.` | SQLite; a MySQL `JSON` or spatial column; a Postgres composite type; a vector search; a page whose last row holds a zero date |
+| `This value is too long to page by; page with limit and offset.` | the cursor would be longer than 6000 characters; a MySQL text value longer than `max_sort_length` sorts, in a collation other than the `_0900_` ones |
+| `This table has no key you can read; page with limit and offset.` | a view, a table without a primary key, or a caller who cannot read every key column |
+
+An `after` that is not a cursor is a plain value of the first `order` column,
+as before: rows with a value greater than it. MongoDB and DocumentDB projects
+page with `limit` and `offset`.
 
 ## Worked example
 

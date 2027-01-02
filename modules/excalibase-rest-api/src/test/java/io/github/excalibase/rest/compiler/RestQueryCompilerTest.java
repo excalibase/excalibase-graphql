@@ -1013,4 +1013,93 @@ class RestQueryCompilerTest {
     assertTrue(written.contains("row_to_json(out.*)"), written);
     assertFalse(written.contains("row_to_json(out)"), written);
   }
+
+  /** A page of public.items (id, c, label), ordered by {@code orderBy}, paged by the key. */
+  private static String pagedSql(SqlDialect on, List<RestQueryCompiler.OrderBySpec> orderBy,
+                                 RestQueryCompiler.Paging paging) {
+    SchemaInfo items = new SchemaInfo();
+    items.addColumn("public.items", "id", "integer");
+    items.addColumn("public.items", "c", "integer");
+    items.addColumn("public.items", "label", "text");
+    items.addPrimaryKey("public.items", "id");
+    items.setTableSchema("public.items", "public");
+    for (String column : List.of("id", "c", "label")) {
+      items.addColumnDeclaration("public.items", column,
+          new SchemaInfo.ColumnDeclaration(items.getColumnType("public.items", column), null, null));
+    }
+    return new RestQueryCompiler(items, on, "public", 30).compileSelect(new RestQueryCompiler.SelectQuery(
+        "public.items", List.of(), List.of(), null, List.of(), orderBy, 3, 0, false, paging)).sql();
+  }
+
+  private static String orderText(String sql) {
+    int start = sql.indexOf(ORDER_BY);
+    return start < 0 ? "" : sql.substring(start, sql.indexOf(LIMIT, start));
+  }
+
+  @Test
+  @DisplayName("a cursor page names its start so that an index can begin there: by the key, and where no NULL follows")
+  void cursorPageStartsInTheIndex() {
+    String byKey = pagedSql(new PostgresDialect(), List.of(),
+        new RestQueryCompiler.Paging(List.of("id"), List.of("3"), null, null)).replaceAll(":p_after_\\w+", "?");
+    assertTrue(byKey.contains("c.\"id\" >= CAST(? AS integer) AND ((c.\"id\" > CAST(? AS integer)))"), byKey);
+
+    String downwards = pagedSql(new PostgresDialect(), List.of(new RestQueryCompiler.OrderBySpec("c", "DESC", null)),
+        new RestQueryCompiler.Paging(List.of("id"), List.of("1", "3"), null, null)).replaceAll(":p_after_\\w+", "?");
+    assertTrue(downwards.contains("c.\"c\" <= CAST(? AS integer) AND ((c.\"c\" < CAST(? AS integer))"), downwards);
+  }
+
+  @Test
+  @DisplayName("a cursor page compares each order column in its own direction, NULL-aware, then the key")
+  void afterCursorComparesEachSortColumnThenTheKey() {
+    var orderBy = List.of(new RestQueryCompiler.OrderBySpec("c", "ASC", null),
+        new RestQueryCompiler.OrderBySpec("label", "DESC", null));
+    String sql = pagedSql(new PostgresDialect(), orderBy,
+        new RestQueryCompiler.Paging(List.of("id"), List.of("1", "x", "3"), null, null))
+        .replaceAll(":p_after_\\w+", "?");
+
+    // Postgres: NULLs after every value ascending, before them descending; the key runs as the last column does.
+    assertTrue(sql.contains("(((c.\"c\" > CAST(? AS integer) OR c.\"c\" IS NULL))"
+        + " OR (c.\"c\" = CAST(? AS integer) AND c.\"label\" < CAST(? AS text))"
+        + " OR (c.\"c\" = CAST(? AS integer) AND c.\"label\" = CAST(? AS text) AND c.\"id\" < CAST(? AS integer)))"), sql);
+    assertEquals(" ORDER BY c.\"c\" ASC, c.\"label\" DESC, c.\"id\" DESC", orderText(sql));
+    assertTrue(sql.contains("jsonb_agg(jsonb_build_array(c.\"c\"::text, c.\"label\"::text, c.\"id\"::text)), '[]'::jsonb) AS page_keys"), sql);
+
+    // A cursor of another length is no position in this order.
+    var shortCursor = new RestQueryCompiler.Paging(List.of("id"), List.of("1"), null, null);
+    var postgres = new PostgresDialect();
+    var refused = assertThrows(IllegalArgumentException.class, () -> pagedSql(postgres, orderBy, shortCursor));
+    assertEquals("This cursor was made for another order; start again without after.", refused.getMessage());
+
+    // A plain value is compared with the first order column; without a key no position is answered.
+    String plain = pagedSql(new PostgresDialect(), List.of(new RestQueryCompiler.OrderBySpec("c", "DESC", null)),
+        new RestQueryCompiler.Paging(List.of(), null, "c", "5"));
+    assertTrue(plain.contains("\"c\" > :p_after_"), plain);
+    assertFalse(plain.contains("page_keys"), plain);
+  }
+
+  @Test
+  @DisplayName("paging adds the key after today's ORDER BY text, with NULLs where each database puts them today")
+  void pagingKeepsTodaysOrderTextWhenNullsIsNotGiven() {
+    for (SqlDialect on : List.of(new PostgresDialect(), new io.github.excalibase.mysql.MysqlDialect(),
+        new io.github.excalibase.sqlite.SqliteDialect())) {
+      String id = "c." + on.quoteIdentifier("id");
+      for (String direction : List.of("ASC", "DESC")) {
+        var orderBy = List.of(new RestQueryCompiler.OrderBySpec("c", direction, null));
+        String today = orderText(pagedSql(on, orderBy, null));
+        String paged = orderText(pagedSql(on, orderBy, RestQueryCompiler.Paging.fromStart(List.of("id"))));
+        assertEquals(today + ", " + id + " " + direction, paged, on.databaseName());
+        assertFalse(paged.contains("CASE") || paged.contains("NULLS"), paged);
+      }
+      // With no order, the key alone; with the key already ordered, nothing is added.
+      assertEquals(ORDER_BY + id + " ASC",
+          orderText(pagedSql(on, List.of(), RestQueryCompiler.Paging.fromStart(List.of("id")))));
+      var byKey = List.of(new RestQueryCompiler.OrderBySpec("id", "DESC", null));
+      assertEquals(orderText(pagedSql(on, byKey, null)),
+          orderText(pagedSql(on, byKey, RestQueryCompiler.Paging.fromStart(List.of("id")))));
+      // NULLs the client placed are written as today.
+      var placed = List.of(new RestQueryCompiler.OrderBySpec("c", "ASC", "NULLS LAST"));
+      assertEquals(orderText(pagedSql(on, placed, null)) + ", " + id + " ASC",
+          orderText(pagedSql(on, placed, RestQueryCompiler.Paging.fromStart(List.of("id")))));
+    }
+  }
 }
