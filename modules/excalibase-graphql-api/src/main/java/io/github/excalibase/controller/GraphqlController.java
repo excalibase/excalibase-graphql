@@ -6,6 +6,7 @@ import graphql.GraphQLException;
 import graphql.language.Document;
 import graphql.language.OperationDefinition;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.compiler.ForeignWrites;
 import io.github.excalibase.compiler.ParsedQueries;
 import io.github.excalibase.compiler.RequestedOperation;
 import io.github.excalibase.compiler.UnknownFieldException;
@@ -318,6 +319,11 @@ public class GraphqlController {
         if (e instanceof PermissionEvaluationException evaluation) {
             return Reply.ok(Map.of(ERRORS_KEY,
                     List.of(PermissionErrors.graphqlError(evaluation.code(), evaluation.getMessage()))));
+        }
+        Optional<String> foreign = ForeignWrites.refusal(e);
+        if (foreign.isPresent()) {
+            log.info("GraphQL mutation refused: {}", foreign.get());
+            return Reply.badRequest().body(Map.of(ERRORS_KEY, List.of(Map.of(MESSAGE_KEY, foreign.get()))));
         }
         Optional<PermissionCheckFailedException> failed = PermissionCheckFailedException.find(e);
         if (failed.isPresent()) {

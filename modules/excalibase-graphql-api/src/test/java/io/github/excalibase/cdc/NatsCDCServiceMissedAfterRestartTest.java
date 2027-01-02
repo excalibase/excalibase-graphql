@@ -29,7 +29,11 @@ import java.net.ServerSocket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.stream.IntStream;
 
@@ -38,7 +42,7 @@ import static org.awaitility.Awaitility.await;
 
 /**
  * After a restart of the message server, one or three of them, realtime gets every change that is still stored,
- * or says that changes were missed. It never goes on without either.
+ * or says that changes were missed. It never goes on without either, also while the servers' leaders move.
  */
 class NatsCDCServiceMissedAfterRestartTest {
 
@@ -48,6 +52,8 @@ class NatsCDCServiceMissedAfterRestartTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final List<Integer> delivered = new CopyOnWriteArrayList<>();
     private final List<String> missed = new CopyOnWriteArrayList<>();
+    private final Map<Integer, Long> storedAt = new ConcurrentHashMap<>();
+    private volatile long lastToldAt = Long.MIN_VALUE;
     private final List<GenericContainer<?>> servers = new ArrayList<>();
     private final List<Integer> ports = new ArrayList<>();
     private Network network;
@@ -276,8 +282,8 @@ class NatsCDCServiceMissedAfterRestartTest {
 
     @ParameterizedTest(name = "keeping {0}")
     @ValueSource(longs = {-1, 20})
-    @DisplayName("three servers, the stream's leader moves again and again under traffic: everything arrives, nothing is said")
-    void leadersMoveUnderTraffic_nothingIsTold(long keep) throws Exception {
+    @DisplayName("three servers, the stream's leader moves again and again under traffic: everything arrives and nothing is said, or a loss is said")
+    void leadersMoveUnderTraffic_everythingArrivesOrTheLossIsTold(long keep) throws Exception {
         checkEvery = Duration.ofMillis(300);
         startRealtime(3, keep);
 
@@ -290,9 +296,47 @@ class NatsCDCServiceMissedAfterRestartTest {
             pause(Duration.ofSeconds(1));
         }
 
-        awaitAllDelivered();
+        if (keep < 0) {
+            awaitAllDelivered();
+        } else {
+            // A server that falls more than these few behind finds the changes between already thrown away.
+            awaitAllDeliveredOrTold();
+        }
         pause(Duration.ofSeconds(3));
-        assertThat(missed).isEmpty();
+        if (lost().isEmpty()) {
+            assertThat(missed).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("three servers, the one that serves realtime stands still while changes are thrown away: each loss is said")
+    void servingServerStandsStillPastTheStore_eachLossIsTold() throws Exception {
+        checkEvery = Duration.ofMillis(300);
+        startRealtime(3, 5);
+
+        for (int loss = 1; loss <= 2; loss++) {
+            int before = lost().size();
+            // Now and then the server catches up in time and nothing is lost: then it stands still once more.
+            for (int turn = 0; turn < 10 && lost().size() == before; turn++) {
+                publishWhileTheServingServerStandsStill();
+            }
+            assertThat(lost()).as("changes lost, time " + loss).hasSizeGreaterThan(before);
+            awaitAllDeliveredOrTold();
+        }
+    }
+
+    private void publishWhileTheServingServerStandsStill() throws Exception {
+        separateLeaders();
+        var docker = servers.getFirst().getDockerClient();
+        String serving = servers.get(consumerLeader()).getContainerId();
+        docker.pauseContainerCmd(serving).exec();
+        try {
+            publish(60);
+        } finally {
+            docker.unpauseContainerCmd(serving).exec();
+        }
+        publish(1);
+        await().atMost(PATIENCE).until(() -> delivered.contains(published));
     }
 
     @Test
@@ -392,7 +436,10 @@ class NatsCDCServiceMissedAfterRestartTest {
         Fields.set(service, "streamName", STREAM);
         Fields.set(service, "subjectPrefix", "cdc");
         Fields.set(service, "resubscribeInterval", checkEvery);
-        service.setChangesMissedCallback(project -> missed.add(String.valueOf(project)));
+        service.setChangesMissedCallback(project -> {
+            lastToldAt = System.nanoTime();
+            missed.add(String.valueOf(project));
+        });
         service.start();
         // A change published before the engine has subscribed is not for it: a new reader starts after what is stored.
         await().atMost(PATIENCE).until(service::isRunning);
@@ -473,6 +520,7 @@ class NatsCDCServiceMissedAfterRestartTest {
                     CDCEvent event = new CDCEvent("INSERT", "public", "customers", String.valueOf(id), id);
                     jetStream.publish("cdc.public.customers",
                             objectMapper.writeValueAsString(event).getBytes(StandardCharsets.UTF_8));
+                    storedAt.put(id, System.nanoTime());
                     published = id;
                 }
                 return true;
@@ -483,6 +531,23 @@ class NatsCDCServiceMissedAfterRestartTest {
     private void awaitAllDelivered() {
         await().atMost(PATIENCE).untilAsserted(() -> assertThat(delivered)
                 .containsAll(IntStream.rangeClosed(1, published).boxed().toList()));
+    }
+
+    /** Every change arrived, or the newest did and a loss was said after the last lost one was stored. */
+    private void awaitAllDeliveredOrTold() {
+        await().atMost(PATIENCE).untilAsserted(() -> {
+            assertThat(delivered).contains(published);
+            // Nothing lost is right too; what may not be is a lost change that no loss was said after.
+            assertThat(lost()).as("lost and not said, said so far: " + missed.size())
+                    .filteredOn(id -> missed.isEmpty() || lastToldAt - storedAt.get(id) < 0)
+                    .isEmpty();
+        });
+    }
+
+    private Set<Integer> lost() {
+        Set<Integer> lost = new HashSet<>(storedAt.keySet());
+        delivered.forEach(lost::remove);
+        return lost;
     }
 
     private String url() {

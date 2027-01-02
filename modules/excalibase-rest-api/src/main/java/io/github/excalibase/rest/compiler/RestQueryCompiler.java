@@ -1,6 +1,7 @@
 package io.github.excalibase.rest.compiler;
 
 import io.github.excalibase.ExactNumbers;
+import io.github.excalibase.compiler.ForeignWrites;
 import io.github.excalibase.compiler.KeyedWrite;
 import io.github.excalibase.compiler.KeyedWrites;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -575,6 +576,7 @@ public class RestQueryCompiler {
         StringBuilder where = buildWhere(filters, P_WHERE_FILTER, params, table);
         // Rows the caller may update, and read: the update filter carries the select filter.
         appendRls(where, table, writtenAlias(), RlsOp.UPDATE, params);
+        where.append(ForeignWrites.guard(schemaInfo, table, quotedTable, quotedTable, params));
         String update = UPDATE + quotedTable + aliasClause() + SET + String.join(COMMA_SEP, setClauses) + WHERE + where;
         if (keyedWrites()) {
             var keyed = keyed(table, quotedTable, List.of(RlsOp.UPDATE));
@@ -592,6 +594,7 @@ public class RestQueryCompiler {
         StringBuilder where = buildWhere(filters, P_DELETE_FILTER, params, table);
         // Rows the caller may delete, and read: the delete filter carries the select filter.
         appendRls(where, table, writtenAlias(), RlsOp.DELETE, params);
+        where.append(ForeignWrites.guard(schemaInfo, table, quotedTable, quotedTable, params));
         String delete = DELETE_FROM + quotedTable + aliasClause() + WHERE + where;
         if (keyedWrites()) {
             var keyed = keyed(table, quotedTable, List.of());
@@ -653,7 +656,8 @@ public class RestQueryCompiler {
         WriteGuard writeGuard = RlsContext.writeGuard();
         boolean generated = writeGuard != null ? writeGuard.keyGenerated(table)
                 : keys.size() == 1 && schemaInfo.isAutoIncrementColumn(table, keys.getFirst());
-        return new KeyedWrites(dialect, new KeyedWrites.Target(table, quotedTable, ALIAS, keys, generated), readBack, check);
+        return new KeyedWrites(dialect, new KeyedWrites.Target(table, quotedTable, ALIAS, keys, generated,
+                schemaInfo.resolveSchema(table, defaultSchema)), readBack, check);
     }
 
     /** The database's primary key, whether or not the caller may read it. */

@@ -192,8 +192,11 @@ included. A `POST` is judged on the rows it sends, before anything is written, s
 `resolution=ignore-duplicates` would skip, or that an upsert would leave as they are, still count. A document database
 refuses both.
 
-A trial on MySQL cannot undo a write to a table of a non-transactional engine such as MyISAM, and no database undoes
-what a function does outside the transaction (a Postgres sequence still advances).
+On MySQL, a trial, or a `PATCH`, `PUT` or `DELETE` with `max-affected`, on a table whose engine has no
+transactions (such as MyISAM or MEMORY) is refused with `400` before anything is written
+([tables without transactions](../databases/mysql.md#tables-without-transactions)). A trial of a function call cannot
+undo what the function writes to such a table, and no database undoes what a function does outside the transaction (a
+Postgres sequence still advances).
 
 GraphQL cannot hold a mutation back: a mutation sent with `tx=rollback` or `max-affected`, or with either written so
 that it cannot be read, is refused with `400` and nothing runs. Send it without them. A query is answered as always.

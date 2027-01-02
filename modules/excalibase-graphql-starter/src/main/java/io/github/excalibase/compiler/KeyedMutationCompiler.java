@@ -278,13 +278,15 @@ public abstract class KeyedMutationCompiler implements MutationCompiler {
     /** The database's primary key, whether or not the caller may read it, and whether the database generates it. */
     private static KeyedWrites.Target target(String tableName, String table, String alias, WriteGuard guard,
                                              MutationBuilder shared) {
+        String home = shared.schemaOf(tableName);
         if (guard != null) {
-            return new KeyedWrites.Target(tableName, table, alias, guard.rowKey(tableName), guard.keyGenerated(tableName));
+            return new KeyedWrites.Target(tableName, table, alias, guard.rowKey(tableName), guard.keyGenerated(tableName),
+                    home);
         }
         SchemaInfo schema = shared.schemaInfo();
         List<String> keys = schema.hasPrimaryKey(tableName) ? schema.getPrimaryKeys(tableName) : List.of();
         boolean generated = keys.size() == 1 && schema.isAutoIncrementColumn(tableName, keys.getFirst());
-        return new KeyedWrites.Target(tableName, table, alias, keys, generated);
+        return new KeyedWrites.Target(tableName, table, alias, keys, generated, home);
     }
 
     private static Set<String> checkReads(String tableName, RlsOp operation) {

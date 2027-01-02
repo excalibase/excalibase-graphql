@@ -81,6 +81,16 @@ class PostgresSchemaFingerprintIntegrationTest {
     }
 
     @Test
+    @DisplayName("the first foreign server moves it, and so does the last one dropped")
+    void foreignServers() {
+        jdbc.execute("CREATE EXTENSION postgres_fdw");
+        assertMoves("CREATE SERVER there FOREIGN DATA WRAPPER postgres_fdw");
+        assertStays("CREATE SERVER there_too FOREIGN DATA WRAPPER postgres_fdw");
+        jdbc.execute("DROP SERVER there_too");
+        assertMoves("DROP SERVER there");
+    }
+
+    @Test
     @DisplayName("a foreign key added or dropped moves it")
     void foreignKeys() {
         assertMoves("ALTER TABLE kids ADD CONSTRAINT kids_parent FOREIGN KEY (parent_id) REFERENCES parents(id)");

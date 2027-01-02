@@ -5,6 +5,7 @@ import io.github.excalibase.compiler.IntArguments;
 import io.github.excalibase.compiler.InsertRow;
 import io.github.excalibase.compiler.InsertRowParser;
 import io.github.excalibase.compiler.FilterBuilder;
+import io.github.excalibase.compiler.ForeignWrites;
 import io.github.excalibase.compiler.MutationBuilder;
 import io.github.excalibase.compiler.MutationSequence;
 import io.github.excalibase.security.PermissionCheckFailedException;
@@ -202,6 +203,7 @@ public class PostgresMutationCompiler implements MutationCompiler {
         StringBuilder whereSql = new StringBuilder();
         shared.filterBuilder().applyWhere(whereSql, field, alias, params, tableName, RlsOp.UPDATE);
 
+        whereSql.append(ForeignWrites.guard(shared.schemaInfo(), tableName, shared.qualifiedTable(tableName), alias, params));
         String sql = shared.dialect().cteUpdate(alias, shared.qualifiedTable(tableName),
                 joinCols(update.setClauses()), whereSql.toString(), update.objectSql());
         return guardedResult(sql, alias, tableName,
@@ -216,6 +218,7 @@ public class PostgresMutationCompiler implements MutationCompiler {
         StringBuilder whereSql = new StringBuilder();
         shared.filterBuilder().applyWhere(whereSql, field, alias, params, tableName, RlsOp.DELETE);
 
+        whereSql.append(ForeignWrites.guard(shared.schemaInfo(), tableName, shared.qualifiedTable(tableName), alias, params));
         return shared.dialect().cteDelete(alias, shared.qualifiedTable(tableName),
                 whereSql.toString(), objectSql);
     }

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.compiler.ForeignWrites;
+import io.github.excalibase.compiler.KeyedWrites;
 import io.github.excalibase.http.Preferences;
 import io.github.excalibase.json.JsonFieldOrder;
 import io.github.excalibase.errors.DataError;
@@ -69,6 +71,7 @@ import org.springframework.transaction.TransactionSystemException;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.SQLException;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -696,6 +699,11 @@ public class RestApiController {
             try {
                 // Without rows asked for, the write answers only their number: they are never gathered.
                 boolean represent = dml.preferences().representation();
+                if (dml.compiled().write() != null) {
+                    // A trial or a cap judged after the write needs it undone: refused first where it cannot be.
+                    KeyedWrites.requireUndoable(namedJdbc.getJdbcOperations(), List.of(dml.compiled().write()),
+                            dml.preferences().rollback() || dml.maxAffected() != null);
+                }
                 Written written = executeDmlQuery(dml.compiled(), represent, dml.maxAffected() != null);
                 HttpResponse<Object> overflow = checkMaxAffected(written.rows(), dml.maxAffected(), status);
                 if (overflow != null) return Optional.of(overflow);
@@ -751,6 +759,10 @@ public class RestApiController {
         if (failed.isPresent()) {
             return Optional.of(checkFailed(failed.get()));
         }
+        Optional<String> foreign = ForeignWrites.refusal(e);
+        if (foreign.isPresent()) {
+            return Optional.of(Reply.badRequest().body(errorBody(BAD_REQUEST, foreign.get())));
+        }
         if (e instanceof IllegalArgumentException refused) {
             return Optional.of(Reply.badRequest().body(errorBody(BAD_REQUEST, refused.getMessage())));
         }
@@ -768,19 +780,24 @@ public class RestApiController {
     /** A write's answer (the rows shown, or their number) and, when a cap asks, how many rows it wrote. */
     private record Written(String answer, long rows) {}
 
-    private Written executeDmlQuery(RestQueryCompiler.CompiledResult compiled, boolean represent, boolean capped) {
+    private Written executeDmlQuery(RestQueryCompiler.CompiledResult compiled, boolean represent, boolean capped)
+            throws SQLException {
         if (compiled.write() != null) {
             AtomicLong changed = new AtomicLong();
             String answer = compiled.write().run(namedJdbc, represent, changed::set);
             return new Written(answer, changed.get());
         }
+        String shown = capped ? compiled.countedSql() : compiled.sql();
+        String asked = represent ? shown : compiled.countSql();
         var params = new MapSqlParameterSource(compiled.params());
+        String write = ForeignWrites.judged(asked, compiled.params(),
+                (sql, values) -> namedJdbc.queryForObject(sql, values, String.class));
         if (represent && capped) {
-            List<Written> counted = namedJdbc.query(compiled.countedSql(), params,
+            List<Written> counted = namedJdbc.query(write, params,
                     (row, number) -> new Written(row.getString(1), row.getLong(2)));
             return counted.isEmpty() ? new Written(null, 0) : counted.getFirst();
         }
-        List<String> rows = namedJdbc.queryForList(represent ? compiled.sql() : compiled.countSql(), params, String.class);
+        List<String> rows = namedJdbc.queryForList(write, params, String.class);
         String answer = rows.isEmpty() ? null : rows.get(0);
         return new Written(answer, represent || answer == null ? 0 : Long.parseLong(answer));
     }

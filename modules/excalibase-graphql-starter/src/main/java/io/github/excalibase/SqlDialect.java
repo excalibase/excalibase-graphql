@@ -8,6 +8,7 @@ import io.github.excalibase.permissions.compile.PermissionDialect;
 import org.springframework.jdbc.core.JdbcOperations;
 
 import java.sql.SQLException;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -257,6 +258,17 @@ public interface SqlDialect {
      */
     default void beforeWrite(JdbcOperations jdbc, String quotedTable) {
         // a server database locks the rows a write touches, as it reads them
+    }
+
+    /** A written table: its schema (null for the connection's own) and its bare name. */
+    record Place(String schema, String table) {}
+
+    /**
+     * The first of {@code tables} whose changes a rollback would not take back (a MySQL table of an engine without
+     * transactions), asked inside the write's transaction before anything is written; empty when every one can.
+     */
+    default Optional<String> cannotUndo(JdbcOperations jdbc, Collection<Place> tables) {
+        return Optional.empty();
     }
 
     /**

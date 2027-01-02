@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import io.github.excalibase.compiler.AnswerSum;
+import io.github.excalibase.compiler.ForeignWrites;
 import io.github.excalibase.compiler.MutationSequence;
 import io.github.excalibase.errors.ResultTooLarge;
 import io.github.excalibase.utils.SqlUtils;
@@ -61,7 +62,7 @@ final class MutationSequenceRunner {
         StringBuilder data = new StringBuilder("{");
         for (MutationSequence.Step step : sequence.steps()) {
             String value = switch (step) {
-                case MutationSequence.Statement statement -> value(statement.sql());
+                case MutationSequence.Statement statement -> judgedValue(statement.sql());
                 case MutationSequence.NestedInsert nested -> nestedInsert(nested);
                 case MutationSequence.LockedWrite locked -> lockedWrite(locked);
             };
@@ -74,7 +75,11 @@ final class MutationSequenceRunner {
 
     private String lockedWrite(MutationSequence.LockedWrite write) throws SQLException {
         params.put(write.rowsParam(), value(write.lockSql()));
-        return value(write.sql());
+        return judgedValue(write.sql());
+    }
+
+    private String judgedValue(String write) throws SQLException {
+        return value(ForeignWrites.judged(write, params, (sql, values) -> value(sql)));
     }
 
     private String nestedInsert(MutationSequence.NestedInsert nested) throws SQLException, JsonProcessingException {

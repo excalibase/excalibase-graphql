@@ -3,6 +3,7 @@ package io.github.excalibase.postgres;
 import graphql.language.Argument;
 import graphql.language.Field;
 import graphql.language.ObjectValue;
+import io.github.excalibase.compiler.ForeignWrites;
 import io.github.excalibase.compiler.IntArguments;
 import io.github.excalibase.compiler.MutationBuilder;
 import io.github.excalibase.compiler.MutationSequence;
@@ -61,7 +62,7 @@ final class PostgresCollectionWrites {
         Pick pick = pick(field, table, RlsOp.UPDATE, P_UC_AT_MOST);
         return step(responseKey, pick, !shared.schemaInfo().isView(table), UPDATE_LOCK, where -> {
             String sql = shared.dialect().cteUpdate(parts.alias(), shared.qualifiedTable(table),
-                    joinCols(parts.setClauses()), where, parts.objectSql());
+                    joinCols(parts.setClauses()), where + places(table, parts.alias()), parts.objectSql());
             return PostgresMutationCompiler.guardedResult(sql, parts.alias(), table,
                     List.of(new WriteChecks.WrittenRows(parts.alias(), table, List.of(RlsOp.UPDATE))), params, shared);
         });
@@ -74,7 +75,11 @@ final class PostgresCollectionWrites {
         SchemaInfo schema = shared.schemaInfo();
         boolean locks = !schema.isView(table) && schema.locksBeforeDelete(table);
         return step(responseKey, pick, locks, DELETE_LOCK,
-                where -> shared.dialect().cteDelete(alias, shared.qualifiedTable(table), where, objectSql));
+                where -> shared.dialect().cteDelete(alias, shared.qualifiedTable(table), where + places(table, alias), objectSql));
+    }
+
+    private String places(String table, String ref) {
+        return ForeignWrites.guard(shared.schemaInfo(), table, shared.qualifiedTable(table), ref, params);
     }
 
     /** The rows asked for: of which table, under which condition, at most how many. */

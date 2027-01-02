@@ -2,6 +2,7 @@ package io.github.excalibase.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.excalibase.compiler.ForeignWrites;
 import io.github.excalibase.compiler.SqlCompiler;
 import io.github.excalibase.compiler.WriteRetry;
 import io.github.excalibase.errors.DataError;
@@ -191,18 +192,23 @@ public class QueryExecutionService {
 
     private HttpResponse<Object> executePlainOn(Connection conn,
                                                   SqlCompiler.CompiledQuery compiled) throws SQLException, JsonProcessingException {
-        SqlUtils.ResolvedSql resolvedSql = SqlUtils.resolveNamedParams(compiled.sql(), compiled.params());
-        String json;
+        String json = value(conn, ForeignWrites.judged(compiled.sql(), compiled.params(),
+                (sql, params) -> value(conn, sql, params)), compiled.params());
+        return wrapResult(json);
+    }
+
+    private static String value(Connection conn, String sql, Map<String, Object> params) throws SQLException {
+        SqlUtils.ResolvedSql resolvedSql = SqlUtils.resolveNamedParams(sql, params);
         try (PreparedStatement pstmt = conn.prepareStatement(resolvedSql.sql())) {
             for (int i = 0; i < resolvedSql.values().size(); i++) {
                 SqlUtils.bind(pstmt, i + 1, resolvedSql.values().get(i));
             }
             try (var rs = pstmt.executeQuery()) {
-                json = rs.next() ? rs.getString(1) : null;
+                String json = rs.next() ? rs.getString(1) : null;
                 ResultTooLarge.refuseIfCut(pstmt.getWarnings(), json == null);
+                return json;
             }
         }
-        return wrapResult(json);
     }
 
     private HttpResponse<Object> executeTwoPhaseOn(Connection conn,
