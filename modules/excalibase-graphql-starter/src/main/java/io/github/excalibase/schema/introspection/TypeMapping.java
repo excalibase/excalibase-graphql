@@ -26,6 +26,8 @@ final class TypeMapping {
         // Answered as strings holding every digit (see ExactNumbers)
         if (ExactNumbers.isBigInteger(type)) return ExtendedScalars.GraphQLBigInteger;
         if (ExactNumbers.isBigDecimal(type)) return ExtendedScalars.GraphQLBigDecimal;
+        // Read and written as text; the name only happens to hold "int".
+        if (type.equals("interval")) return GraphQLString;
         if (type.contains("int")) return GraphQLInt;
         if (type.contains("float") || type.contains("double") || type.contains("numeric")
                 || type.contains("decimal") || type.contains("real")) return GraphQLFloat;

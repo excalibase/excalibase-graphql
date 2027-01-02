@@ -15,6 +15,7 @@ import io.github.excalibase.spi.SchemaIntrospectionException;
 
 import java.io.IOException;
 import java.util.*;
+import java.util.regex.Pattern;
 
 public class PostgresSchemaLoader implements SchemaLoader {
 
@@ -28,6 +29,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
     private static final String COL_CONSTRAINT_NAME = "constraint_name";
     private static final String COL_COLUMN_NAME = "column_name";
     private static final String COL_DATA_TYPE = "data_type";
+    /** What may follow the name of an interval: its fields and its precision ({@code interval day to second(3)}). */
+    private static final Pattern INTERVAL_MODIFIERS = Pattern.compile("^interval(?: [a-z ]+)?(?:\\(\\d\\))?(?=$|\\[)");
     private static final String COL_UDT_NAME = "udt_name";
     private static final String COL_CHARACTER_MAXIMUM_LENGTH = "character_maximum_length";
     private static final String COL_TABLE_SCHEMA = "table_schema";
@@ -424,10 +427,9 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 ? node.get(COL_CHARACTER_MAXIMUM_LENGTH).asInt() : null;
 
         // The plain column kind performs USER-DEFINED / ARRAY / bit length rewrites,
-        // while matview columns use pg_catalog.format_type and need no rewriting.
-        if ("column".equals(kind)) {
-            type = normalizeColumnType(type, udtName, charMaxLen, table, col, info);
-        }
+        // while matview columns use pg_catalog.format_type and need it only for an interval's precision.
+        type = "column".equals(kind) ? normalizeColumnType(type, udtName, charMaxLen, table, col, info)
+                : INTERVAL_MODIFIERS.matcher(type).replaceFirst("interval");
         info.addColumn(table, col, type);
         info.setTableSchema(table, schema);
     }

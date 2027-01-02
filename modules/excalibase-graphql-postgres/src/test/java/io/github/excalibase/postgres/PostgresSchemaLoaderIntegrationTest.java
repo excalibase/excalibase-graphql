@@ -165,6 +165,23 @@ class PostgresSchemaLoaderIntegrationTest {
     }
 
     @Test
+    @DisplayName("an interval column of a materialized view is recorded without its fields and precision")
+    void matviewIntervalModifiersAreDropped() {
+        jdbc.execute("""
+                CREATE MATERIALIZED VIEW loader_test.spans AS SELECT interval '1 day' AS plain,
+                    (interval '1 day')::interval(3) AS precise, (interval '1 day')::interval day to second(2) AS fields,
+                    ARRAY[interval '1 day']::interval(3)[] AS many, 'x'::varchar(3) AS word
+                """);
+        Map<String, SchemaInfo> loaded = new HashMap<>();
+        new PostgresSchemaLoader().loadAll(jdbc, List.of("loader_test"), loaded);
+        SchemaInfo info = loaded.get("loader_test");
+        assertThat(List.of("plain", "precise", "fields", "many", "word"))
+                .extracting(column -> info.getColumnType("spans", column))
+                .containsExactly("interval", "interval", "interval", "interval[]", "character varying(3)");
+        jdbc.execute("DROP MATERIALIZED VIEW loader_test.spans");
+    }
+
+    @Test
     @DisplayName("loadCompositeTypes captures composite type fields")
     void loadCompositeTypes_captureFields() {
         SchemaInfo info = new SchemaInfo();
