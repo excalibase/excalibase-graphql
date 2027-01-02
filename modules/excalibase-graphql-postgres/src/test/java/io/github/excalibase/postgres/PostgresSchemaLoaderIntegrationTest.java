@@ -14,6 +14,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -322,5 +324,29 @@ class PostgresSchemaLoaderIntegrationTest {
             assertThat(info.getColumnDeclaration("t", "checked")).isNull();
             assertThat(info.getColumnDeclaration("m", "price").columnType()).isEqualTo("numeric(10,2)");
         }
+    }
+
+    @Test
+    void columnDeclarations_ofASchemaLargerThanTheAnswerLimit_areAllRead() {
+        jdbc.execute("CREATE SCHEMA wide");
+        String columns = IntStream.range(0, 30).mapToObj(c -> "a_rather_long_column_name_" + c + " text")
+                .collect(Collectors.joining(", "));
+        for (int table = 0; table < 100; table++) {
+            jdbc.execute("CREATE TABLE wide.t" + table + " (id int PRIMARY KEY, " + columns + ")");
+        }
+        var perSchema = new HashMap<String, SchemaInfo>();
+
+        try (HikariDataSource bounded = new HikariDataSource()) {
+            bounded.setJdbcUrl(postgres.getJdbcUrl());
+            bounded.setUsername(postgres.getUsername());
+            bounded.setPassword(postgres.getPassword());
+            bounded.addDataSourceProperty("maxResultBuffer", "65536");
+            new PostgresSchemaLoader().loadAll(new JdbcTemplate(bounded), List.of("wide"), perSchema);
+        }
+
+        SchemaInfo wide = perSchema.get("wide");
+        assertThat(wide.getTableNames()).hasSize(100);
+        assertThat(wide.getTableNames()).allSatisfy(table -> assertThat(wide.getColumns(table))
+                .hasSize(31).allSatisfy(column -> assertThat(wide.getColumnDeclaration(table, column)).isNotNull()));
     }
 }

@@ -325,14 +325,15 @@ public class PostgresSchemaLoader implements SchemaLoader {
      * column whose collation is not its domain's own: a comparison with a value of the domain would be an error.
      */
     private static void loadDeclarations(JdbcTemplate jdbc, String schema, SchemaInfo info) {
-        jdbc.query(COLUMN_DECLARATIONS, (RowCallbackHandler) rs -> {
+        // One row for every column: read in batches, or a wide schema is over the bound on one answer.
+        inBatches(jdbc, batched -> batched.query(COLUMN_DECLARATIONS, (RowCallbackHandler) rs -> {
             String table = rs.getString(COL_TABLE_NAME);
             String column = rs.getString(COL_COLUMN_NAME);
             if (info.getColumns(table).contains(column)) {
                 info.addColumnDeclaration(table, column, new SchemaInfo.ColumnDeclaration(
                         rs.getString("declared"), null, null, rs.getBoolean("own_type")));
             }
-        }, schema);
+        }, schema));
     }
 
     private static final String COLUMN_DECLARATIONS = PlatformSql.SELECT + """
