@@ -345,7 +345,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
             JOIN pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_type t ON t.oid = a.atttypid
             WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'f', 'v', 'm') AND a.attnum > 0 AND NOT a.attisdropped
-              AND NOT (t.typtype = 'd' AND t.typcollation NOT IN (0, 'pg_catalog."default"'::regcollation)
+              AND NOT (t.typtype = 'd' AND t.typcollation NOT IN (0, (SELECT d.oid FROM pg_collation d
+                       WHERE d.collname = 'default' AND d.collnamespace = 'pg_catalog'::regnamespace))
                        AND a.attcollation <> t.typcollation)
               AND a.atttypid NOT IN (
                 WITH RECURSIVE composite(oid) AS (

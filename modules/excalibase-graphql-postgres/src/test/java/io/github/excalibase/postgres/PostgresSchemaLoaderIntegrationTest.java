@@ -6,7 +6,10 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -348,5 +351,30 @@ class PostgresSchemaLoaderIntegrationTest {
         assertThat(wide.getTableNames()).hasSize(100);
         assertThat(wide.getTableNames()).allSatisfy(table -> assertThat(wide.getColumns(table))
                 .hasSize(31).allSatisfy(column -> assertThat(wide.getColumnDeclaration(table, column)).isNotNull()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"postgres:12-alpine", "postgres:18-alpine"})
+    @DisplayName("the schema load and its column declarations run on an old and on a new Postgres")
+    void columnDeclarations_areReadOnOldAndNewPostgres(String image) {
+        try (PostgreSQLContainer<?> server = new PostgreSQLContainer<>(image)) {
+            server.start();
+            var old = new JdbcTemplate(new DriverManagerDataSource(
+                    server.getJdbcUrl(), server.getUsername(), server.getPassword()));
+            old.execute("CREATE DOMAIN public.plain AS text");
+            old.execute("CREATE DOMAIN public.fixed AS text COLLATE \"C\"");
+            old.execute("CREATE TABLE public.t (id int PRIMARY KEY, price numeric(10,2), kept public.plain COLLATE \"C\","
+                    + " same public.fixed, other public.fixed COLLATE \"POSIX\")");
+            var perSchema = new HashMap<String, SchemaInfo>();
+
+            new PostgresSchemaLoader().loadAll(old, List.of("public"), perSchema);
+
+            SchemaInfo info = perSchema.get("public");
+            assertThat(info.getColumns("t")).hasSize(5);
+            assertThat(info.getColumnDeclaration("t", "price").columnType()).isEqualTo("numeric(10,2)");
+            assertThat(info.getColumnDeclaration("t", "kept")).isNotNull();
+            assertThat(info.getColumnDeclaration("t", "same")).isNotNull();
+            assertThat(info.getColumnDeclaration("t", "other")).isNull();
+        }
     }
 }
