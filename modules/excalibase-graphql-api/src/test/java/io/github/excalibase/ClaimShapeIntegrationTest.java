@@ -120,7 +120,7 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
         return properties;
     }
 
-    private void freshRows() throws SQLException {
+    void freshRows() throws SQLException {
         try (Connection connection = connect(); Statement statement = connection.createStatement()) {
             statement.execute("DELETE FROM notes");
             statement.execute("DELETE FROM members");
@@ -363,6 +363,76 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
         assertThat(write(compare("status", "_nin"), LIST)).isEqualTo(others);
     }
 
+    /** A rule on the caller's email asks for the same characters; whether capitals count is the column's to say. */
+    @Test
+    void anotherSpellingIsAnotherAddress() throws SQLException {
+        freshRows();
+        try (Connection connection = connect(); Statement statement = connection.createStatement()) {
+            for (String address : List.of("\u00e1", "a\u200b", "a\ufeff", "\uff41")) {
+                assertSameRows(NONE, "[1, 2, 3, 4]", address);
+            }
+            statement.execute("UPDATE notes SET status = 'mike' WHERE id = 1");
+            for (String address : List.of("mi\u212ae", "m\u0130ke", "mike.", "mik", "m[i]ke", "....", "mi\\ke")) {
+                assertSameRows(NONE, "[1, 2, 3, 4]", address);
+            }
+            assertSameRows("[1]", "[2, 3, 4]", "mike");
+        }
+        freshRows();
+        assertSameRows("[1]", "[2, 3, 4]", "a");
+    }
+
+    private void assertSameRows(String same, String others, String address) {
+        String bearer = token("email", address, "user", "authenticated");
+        for (String operator : List.of("_eq", "_in")) {
+            String rule = "{\"status\":{\"" + operator + "\":\"X-Excalibase-Email\"}}";
+            assertThat(readAs(rule, bearer)).as("%s %s", operator, address).isEqualTo(same);
+            assertThat(graphqlReadAs(rule, bearer)).as("graphql %s %s", operator, address).isEqualTo(same);
+            assertThat(readAs(not(rule), bearer)).as("not %s %s", operator, address).isEqualTo(others);
+        }
+        for (String operator : List.of("_neq", "_nin")) {
+            String rule = "{\"status\":{\"" + operator + "\":\"X-Excalibase-Email\"}}";
+            assertThat(readAs(rule, bearer)).as("%s %s", operator, address).isEqualTo(others);
+        }
+    }
+
+    /** What is the caller's and what is not are together every row, and no row twice; a row without a value is in neither. */
+    @Test
+    void mineAndNotMineAreEveryRowOnce() throws SQLException {
+        freshRows();
+        try (Connection connection = connect(); Statement statement = connection.createStatement()) {
+            statement.execute("UPDATE notes SET status = '\u00f6' WHERE id = 1");
+            statement.execute("UPDATE notes SET status = '\u00d6' WHERE id = 2");
+            statement.execute("UPDATE notes SET status = 'o' WHERE id = 3");
+            statement.execute("UPDATE notes SET status = 'b' WHERE id = 4");
+        }
+        assertSameRows("[1]", "[2, 3, 4]", "\u00f6");
+        assertSameRows("[2]", "[1, 3, 4]", "\u00d6");
+        assertSameRows("[3]", "[1, 2, 4]", "o");
+        assertSameRows(NONE, "[1, 2, 3, 4]", "\u014d");
+    }
+
+    void assertCallerA(String found) {
+        permitRead("{\"status\":{\"_eq\":\"X-Excalibase-Email\"}}");
+        assertThat(ids(http.get("/" + PROJECT + "/api/v1/notes?select=id", "Authorization", token("email", "a", "user", "authenticated"),
+                "Accept-Profile", schema()))).isEqualTo(found);
+    }
+
+    void assertCapitals(String found) throws SQLException {
+        freshRows();
+        assertThat(readAs("{\"status\":{\"_eq\":\"X-Excalibase-Email\"}}", token("email", "A", "user", "authenticated"))).isEqualTo(found);
+    }
+
+    @Test
+    void anotherSpellingWritesNothing() throws SQLException {
+        for (String address : List.of("\u00e1", "a\u200b", "\uff41")) {
+            for (String operator : List.of("_eq", "_in")) {
+                assertThat(writeAs("{\"status\":{\"" + operator + "\":\"X-Excalibase-Email\"}}",
+                        token("email", address, "user", "authenticated"))).as("%s %s", operator, address)
+                        .isEqualTo(new Written(ALL, ALL, 403));
+            }
+        }
+    }
+
     /** An address is one value. */
     @Test
     void anAddressIsOneValueHoweverItIsWritten() throws SQLException {
@@ -466,6 +536,18 @@ abstract class ClaimShapeIntegrationTest extends EngineIntegrationTest {
         assertThat(sent(in, "email", "{b}")).isFalse();
         assertThat(sent(in, "email", "b")).isTrue();
         assertThat(sent(compare("status", "_in"), "{b}")).isTrue();
+    }
+
+    /** For a database that sends its changes to subscriptions. */
+    void assertALiveChangeAsksForTheSameCharacters() {
+        for (String operator : List.of("_eq", "_in")) {
+            String rule = "{\"status\":{\"" + operator + "\":\"X-Excalibase-Email\"}}";
+            assertThat(sent(rule, "email", "b")).as(operator).isTrue();
+            for (String address : List.of("b\u200b", "\uff42", "b.")) {
+                assertThat(sent(rule, "email", address)).as("%s %s", operator, address).isFalse();
+                assertThat(sent(not(rule), "email", address)).as("not %s %s", operator, address).isTrue();
+            }
+        }
     }
 
     /** For a database that sends its changes to subscriptions. */

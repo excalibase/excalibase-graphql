@@ -87,7 +87,7 @@ Permissions refer to the caller through session variables, written as strings th
 | `X-Excalibase-Role` | the role the request runs as |
 | `X-Excalibase-User-Id` | the token's `sub` claim, or the claim path the project's JWT settings name (operator configuration, never the caller's). No custom claim can set or replace it, whatever its spelling (`user-id`, `USER_ID`, `userId`, `user`); `anon` and API-key tokens (a `keyId`, or scope `public` or `service`) never have one |
 | `X-Excalibase-Project-Id` | the project in the URL |
-| `X-Excalibase-Email` | the token's `email` claim only; absent for a token without one (a guest, an API key). `sub` is never read as an address |
+| `X-Excalibase-Email` | the token's `email` claim only; absent for a token without one (a guest, an API key). `sub` is never read as an address. On MySQL a rule on this variable compares the characters of the address; only the case of a to z is left to the column's collation |
 | `X-Excalibase-Is-Guest` | the token's `is_guest` claim, `true` for a guest account and `false` for any other account; absent when the token has none |
 | `X-Excalibase-Aal` | the token's `aal` claim when it is exactly `aal1` (one factor) or `aal2` (a second factor was verified); absent for any other value and for a token without one (an API key, a project with MFA off). This check applies to the token claim; a `service` token acting as another role supplies it as a header, trusted like `X-Excalibase-User-Id` |
 | `X-Excalibase-<Claim>` | every other top-level claim of the token (scalar or array) |

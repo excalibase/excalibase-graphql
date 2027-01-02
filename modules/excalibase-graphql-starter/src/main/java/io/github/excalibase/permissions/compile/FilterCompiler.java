@@ -202,6 +202,17 @@ public final class FilterCompiler {
                 }
             }
             String column = type.compared(reference, image(alias));
+            if (dialect == PermissionDialect.MYSQL && type.kind() == ColumnType.Kind.TEXT && SessionBinding.email(compare.operand())) {
+                switch (compare.operator()) {
+                    case EQ, IN -> {
+                        return sameAddress(compare, type, column);
+                    }
+                    case NEQ, NIN -> {
+                        return "NOT " + sameAddress(compare, type, column);
+                    }
+                    default -> { }
+                }
+            }
             return switch (compare.operator()) {
                 case IN, NIN -> membership(compare, type, column);
                 case LIKE, NLIKE -> like(compare, table, column);
@@ -216,6 +227,23 @@ public final class FilterCompiler {
                 return special.comparedWith(compare.operator(), column);
             }
             return column + " " + symbol(compare.operator()) + " " + bind(value, type);
+        }
+
+        /** Equal as the column compares, and the same characters but for the case of a to z, as the sign-in compares addresses. */
+        private String sameAddress(ColumnCompare compare, ColumnType type, String column) {
+            List<String> equal = new ArrayList<>();
+            for (Object value : binding.values(compare.operand(), type)) {
+                String address = value == null ? "" : value.toString().replaceFirst(" +$", "");
+                String stored = "LEFT(RTRIM(CONVERT(" + column + " USING utf8mb4)), " + (address.codePointCount(0, address.length()) + 1) + ")";
+                for (char capital = 'A'; capital <= 'Z'; capital++) {
+                    char small = (char) (capital | 0x20);
+                    address = address.replace(capital, small);
+                    stored = "REPLACE(" + stored + ", '" + capital + "', '" + small + "')";
+                }
+                equal.add("(%s = %s AND CAST(%s AS BINARY) = CAST(CONVERT(%s USING utf8mb4) AS BINARY))".formatted(column, bind(value, type), stored,
+                        bind(value == null ? null : address, type)));
+            }
+            return equal.isEmpty() ? "(" + SQL_FALSE + ")" : "(" + String.join(" OR ", equal) + ")";
         }
 
         private String membership(ColumnCompare compare, ColumnType type, String column) {

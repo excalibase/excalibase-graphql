@@ -83,6 +83,10 @@ public final class SessionBinding {
         };
     }
 
+    static boolean email(Operand operand) {
+        return operand instanceof SessionVariable variable && "x-excalibase-email".equals(variable.name());
+    }
+
     private boolean onePerson(SessionVariable variable) {
         return ONE_PERSON.contains(variable.name()) && variables.get(variable.name()) instanceof String;
     }
