@@ -303,4 +303,45 @@ class PrincipalTest {
         assertThatThrownBy(() -> new Principal("Bad-Role", false, null, Map.of()))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void permissionsSeeAListOrAnObjectAsItIs_functionsSeeItsText() {
+        Map<String, Object> raw = userClaims();
+        raw.put("teams", List.of("a", "b"));
+        raw.put("profile", Map.of("k", 1));
+        raw.put("level", 5);
+        Principal user = new Principal("user", false, passwordToken(raw), Map.of());
+
+        assertThat(user.sessionValues(PROJECT))
+                .containsEntry("x-excalibase-teams", List.of("a", "b"))
+                .containsEntry("x-excalibase-profile", Map.of("k", 1))
+                .containsEntry("x-excalibase-level", "5");
+        assertThat(user.sessionVariables(PROJECT))
+                .containsEntry("x-excalibase-teams", "{\"a\",\"b\"}")
+                .containsEntry("x-excalibase-profile", "{k=1}")
+                .containsEntry("x-excalibase-level", "5");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{a}", "{550e8400-e29b}", "{", "a", "{\"a\", \"b\"}", ""})
+    void aHeaderThatIsNotExactlyAListStaysText(String header) {
+        Principal acting = acting(header);
+
+        assertThat(acting.sessionValues(PROJECT)).containsEntry("x-excalibase-c", header);
+    }
+
+    @Test
+    void aHeaderWrittenAsAListClaimIsThatList() {
+        Principal acting = acting("{\"a\",\"x\"}");
+
+        assertThat(acting.sessionValues(PROJECT)).containsEntry("x-excalibase-c", List.of("a", "x"));
+    }
+
+    /** A service-key holder acting as {@code user}, who describes the caller by a header. */
+    private static Principal acting(String header) {
+        Map<String, Object> raw = userClaims();
+        raw.put("role", "service");
+        raw.put("scope", "service");
+        return new Principal("user", false, passwordToken(raw), Map.of("x-excalibase-c", header));
+    }
 }

@@ -578,7 +578,7 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
             throw new SubscriptionsUnsupportedException(dialect.databaseName() + " does not support subscriptions");
         }
         Optional<RealtimeAccess> access = tableFor(state, subscriptionKey).filter(table -> !reservedSchemas.isReservedObject(table)).flatMap(table ->
-                state.plan().changes(table, sessionVariables(principal, projectId))
+                state.plan().changes(table, sessionValues(principal, projectId))
                         .map(filter -> new RealtimeAccess(table, filter, state.probes(), state.plan().view(),
                                 state.permissionsVersion(), false)));
         // Asked only once the caller has a table they may follow, so a guess at a name costs the database nothing.
@@ -638,8 +638,8 @@ public class GraphqlSchemaManager implements SchemaProvider, AccessPlans, Projec
                 changes.permissionsVersion(), true);
     }
 
-    private static Map<String, String> sessionVariables(Principal principal, String projectId) {
-        return principal == null ? Map.of() : principal.sessionVariables(projectId);
+    private static Map<String, Object> sessionValues(Principal principal, String projectId) {
+        return principal == null ? Map.of() : principal.sessionValues(projectId);
     }
 
     /**

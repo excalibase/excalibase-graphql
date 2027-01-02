@@ -661,8 +661,14 @@ public class SchemaInfo {
     /**
      * A column as the database declares it ({@code tinyint(1)}, {@code int unsigned}, {@code enum('a','b')}),
      * with the character set and collation its text compares under; both null for a non-text column.
+     * {@code ownType}: a Postgres type outside {@code pg_catalog} that is not an array (an enum, a domain, an
+     * extension's type), whose operators the search path may not reach.
      */
-    public record ColumnDeclaration(String columnType, String charset, String collation) {}
+    public record ColumnDeclaration(String columnType, String charset, String collation, boolean ownType) {
+        public ColumnDeclaration(String columnType, String charset, String collation) {
+            this(columnType, charset, collation, false);
+        }
+    }
     /** A routine as {@code pg_proc} reports it: a function or a procedure. */
     public enum RoutineKind { FUNCTION, PROCEDURE }
 

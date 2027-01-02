@@ -94,6 +94,10 @@ final class RoleView {
         } else {
             view.addColumn(table, column, type);
         }
+        SchemaInfo.ColumnDeclaration declaration = reflected.getColumnDeclaration(table, column);
+        if (declaration != null) {
+            view.addColumnDeclaration(table, column, declaration);
+        }
         String userType = reflected.getEnumType(table, column);
         if (userType != null) {
             view.addColumnEnumType(table, column, userType);

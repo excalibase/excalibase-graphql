@@ -34,7 +34,7 @@ public final class RequestGuard implements RlsWhereContributor, WriteGuard {
     private final SessionBinding binding;
     private final ParamNamer namer = new ParamNamer("perm");
 
-    RequestGuard(AccessPlan plan, Map<String, String> sessionVariables) {
+    RequestGuard(AccessPlan plan, Map<String, ?> sessionVariables) {
         this.plan = plan;
         this.binding = new SessionBinding(sessionVariables);
     }

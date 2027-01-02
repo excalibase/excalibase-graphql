@@ -1,11 +1,15 @@
 package io.github.excalibase.permissions.compile;
 
+import io.github.excalibase.rls.PgArrayLiteral;
+import io.github.excalibase.permissions.BoolExp.ColumnCompare;
 import io.github.excalibase.permissions.BoolExp.SessionCompare;
 import io.github.excalibase.permissions.ComparisonOperator;
 import io.github.excalibase.permissions.Literal;
 import io.github.excalibase.permissions.Operand;
 import io.github.excalibase.permissions.PermissionEvaluationException;
 import io.github.excalibase.permissions.SessionVariable;
+import io.github.excalibase.rls.ClaimShape;
+import io.github.excalibase.security.Principal;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,13 +25,49 @@ import java.util.Map;
  */
 public final class SessionBinding {
 
-    private final Map<String, String> variables;
+    private final Map<String, Object> variables;
 
-    /** @param variables session variables by name, as {@code Principal.sessionVariables} returns them */
-    public SessionBinding(Map<String, String> variables) {
-        Map<String, String> lowered = new LinkedHashMap<>();
+    /** @param variables session variables by name, as {@code Principal.sessionValues} returns them */
+    public SessionBinding(Map<String, ?> variables) {
+        Map<String, Object> lowered = new LinkedHashMap<>();
         variables.forEach((name, value) -> lowered.put(name.toLowerCase(Locale.ROOT), value));
         this.variables = Map.copyOf(lowered);
+    }
+
+    /**
+     * False when a login value's shape is not what {@code compare} takes: an object never is, a list only for
+     * {@code _in}/{@code _nin} or on an array column, and only when each element is one value.
+     */
+    boolean fits(ColumnCompare compare, ColumnType type) {
+        if (!(compare.operand() instanceof SessionVariable variable)) {
+            return true;
+        }
+        Object value = variables.get(variable.name());
+        if (value instanceof List<?> elements) {
+            boolean list = compare.operator() == ComparisonOperator.IN || compare.operator() == ComparisonOperator.NIN;
+            return (list || type.array()) && elements.stream().allMatch(ClaimShape::isOneValue);
+        }
+        return ClaimShape.isOneValue(value);
+    }
+
+    /** As above for a fixed value: a list fits only when every fixed value is itself written as a list, or _in finds it. */
+    boolean fits(SessionCompare compare) {
+        Object value = variables.get(compare.variable().name());
+        if (compare.operator() == ComparisonOperator.IS_NULL || ClaimShape.isOneValue(value)) {
+            return true;
+        }
+        Object fixed = compare.operand().value();
+        List<?> operands = fixed instanceof List<?> several ? several : List.of(fixed);
+        return value instanceof List<?> && (operands.stream().allMatch(SessionBinding::writtenAsList)
+                || compare.operator() == ComparisonOperator.IN && holds(compare));
+    }
+
+    private static boolean writtenAsList(Object fixed) {
+        try {
+            return fixed instanceof String text && PgArrayLiteral.parse(text) != null;
+        } catch (IllegalArgumentException _) {
+            return false;
+        }
     }
 
     /** A scalar operand as the Java value of {@code type}. */
@@ -51,7 +91,20 @@ public final class SessionBinding {
         };
     }
 
+    /** Only the elements that are one value: an object holds none. */
+    private static List<Object> oneValues(SessionVariable variable, Object held, ColumnType type) {
+        if (!(held instanceof List<?> elements)) {
+            return List.of();
+        }
+        return elements.stream().filter(ClaimShape::isOneValue)
+                .map(element -> variableValue(variable, String.valueOf(element), type)).toList();
+    }
+
     private List<Object> variableValues(SessionVariable variable, ColumnType type) {
+        Object held = variables.get(variable.name());
+        if (!ClaimShape.isOneValue(held)) {
+            return oneValues(variable, held, type);
+        }
         String raw = raw(variable);
         if (!PgArrayLiteral.looksLikeArray(raw)) {
             return List.of(variableValue(variable, raw, type));
@@ -89,12 +142,12 @@ public final class SessionBinding {
     }
 
     private String raw(SessionVariable variable) {
-        String raw = variables.get(variable.name());
+        Object raw = variables.get(variable.name());
         if (raw == null) {
             throw new PermissionEvaluationException(PermissionEvaluationException.MISSING_SESSION_VARIABLE,
                     "The request has no session variable " + variable.name());
         }
-        return raw;
+        return Principal.text(raw);
     }
 
     private static Object variableValue(SessionVariable variable, String text, ColumnType type) {

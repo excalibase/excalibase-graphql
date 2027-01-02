@@ -104,6 +104,10 @@ A permission that refers to a variable the request does not carry fails the requ
 guessed value. A value that cannot be converted to the column's type fails with
 `invalid_session_variable`.
 
+A comparison that takes one value matches no row when the variable is an object or a list; on Postgres, MySQL
+and SQLite a list fits `_in`, `_nin` and an array column, element by element. The engine logs
+`permission_claim_shape` with the permission and the variable's name, never its value.
+
 ## 3. Permission objects
 
 One object per table, role and operation; a missing object means the operation does not exist for

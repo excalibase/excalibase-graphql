@@ -4,6 +4,7 @@ import io.github.excalibase.DialectFeature;
 import io.github.excalibase.ExactNumbers;
 import io.github.excalibase.FilterCapabilities;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.access.ProbeRunner;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
@@ -235,6 +236,18 @@ public class MysqlDialect implements SqlDialect {
     @Override
     public String ilike(String colRef, String paramRef) {
         return "LOWER(" + colRef + ") LIKE LOWER(" + paramRef + ")";
+    }
+
+    /** See {@link MysqlCursorColumns}. */
+    @Override
+    public Optional<CursorColumn> cursorColumn(String colRef, SchemaInfo.ColumnDeclaration declaration) {
+        return MysqlCursorColumns.of(colRef, declaration);
+    }
+
+    /** NULLs sort below every value: first ascending, last descending. */
+    @Override
+    public boolean nullsLastByDefault(boolean descending) {
+        return descending;
     }
 
     @Override

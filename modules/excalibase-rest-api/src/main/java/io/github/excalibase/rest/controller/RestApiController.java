@@ -12,6 +12,7 @@ import io.github.excalibase.json.JsonFieldOrder;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.errors.DataErrorException;
 import io.github.excalibase.errors.DataErrors;
+import io.github.excalibase.rest.compiler.RestCursor;
 import io.github.excalibase.rest.compiler.RestQueryCompiler;
 import io.github.excalibase.rest.service.OpenApiGenerator;
 import io.github.excalibase.rest.parser.EmbedParams;
@@ -104,6 +105,7 @@ public class RestApiController {
     private static final MediaType CSV_TYPE = MediaType.of("text/csv");
     private static final String KEY_ERROR = "error";
     private static final String BAD_REQUEST = "bad_request";
+    private static final Set<String> CURSOR_TEXT_STATES = Set.of("42601", "42602", "42704", "42P01", "3F000");
     private static final String PREFER = "Prefer";
     private static final String PREFER_TX_ROLLBACK = "tx=rollback";
     private static final String PREFER_REPRESENTATION = "return=representation";
@@ -191,7 +193,7 @@ public class RestApiController {
             return handleCsv(ctx, parsed, rowLimit, rowOffset);
         }
         if (first != null) {
-            return handleCursor(ctx, parsed, paging("first", first, maxRows), after);
+            return handleCursor(ctx, parsed, paging("first", first, maxRows), after, order);
         }
         return handlePaginated(ctx, parsed, rowLimit, rowOffset, preferences(request).countExact());
     }
@@ -216,15 +218,50 @@ public class RestApiController {
                 ? Reply.ok().contentType(CSV_TYPE).body((Object) "") : buildCsvResponse(rows, csvCols));
     }
 
-    private HttpResponse<Object> handleCursor(RequestContext ctx, ParsedParams parsed, int first, String after) {
-        int fetchLimit = Math.min(first, maxRows);
-        String orderCol = parsed.orderSpecs.isEmpty() ? null : parsed.orderSpecs.get(0).column();
-        var query = new RestQueryCompiler.SelectQuery(ctx.tableKey(), parsed.columns, parsed.filters, parsed.orConditions, parsed.embeds, parsed.orderSpecs, fetchLimit + 1, 0, false, after, orderCol);
-        return executeInTx(ctx.compiler().compileSelect(query), ctx.scope(parsed.allFilters()), rows -> {
-            List<?> data = rowsOf(rows.get("body"), responseShape(ctx, parsed));
-            boolean hasNext = data.size() > fetchLimit;
-            return Reply.ok(Map.of("data", hasNext ? data.subList(0, fetchLimit) : data, "pageInfo", Map.of("hasNextPage", hasNext)));
-        });
+    /**
+     * A {@code first} page: see {@link CursorPaging}. {@code pageInfo.endCursor} names the last row shown; where no
+     * cursor can be made it is null and {@code pageInfo.cursorRefused} says why.
+     */
+    private HttpResponse<Object> handleCursor(RequestContext ctx, ParsedParams parsed, int first, String after,
+                                              String order) {
+        int fetchLimit = ctx.compiler().pageSize(ctx.tableKey(), Math.min(first, maxRows));
+        String orderText = order == null ? "" : order;
+        List<String> key = CursorPaging.readableKey(ctx.schemaInfo(), ctx.tableKey());
+        var query = new RestQueryCompiler.SelectQuery(ctx.tableKey(), parsed.columns, parsed.filters, parsed.orConditions,
+                parsed.embeds, parsed.orderSpecs, fetchLimit + 1, 0, false,
+                CursorPaging.paging(parsed.orderSpecs, orderText, key, after));
+        boolean fromCursor = query.paging().after() != null;
+        return executeInTx(ctx.compiler().compileSelect(query), ctx.dialect().exactTextStatement(),
+                ctx.scope(parsed.allFilters()), false, rows -> {
+            List<JsonNode> data = rowsOf(rows.get("body"), responseShape(ctx, parsed));
+            int shown = Math.min(data.size(), fetchLimit);
+            ObjectNode pageInfo = mapper.createObjectNode().put("hasNextPage", data.size() > fetchLimit);
+            var end = ctx.compiler().pageEnd(query, orderText, rows.get("page_keys"), shown - 1);
+            // A JSON tree keeps "endCursor": null; the API's non-null inclusion would drop it from a map.
+            if (end.cursor() == null) pageInfo.putNull("endCursor");
+            else pageInfo.put("endCursor", end.cursor());
+            if (end.refused() != null) pageInfo.put("cursorRefused", end.refused());
+            ObjectNode answer = mapper.createObjectNode();
+            answer.putArray("data").addAll(data.subList(0, shown));
+            answer.set("pageInfo", pageInfo);
+            return Reply.ok(answer);
+        }, answer -> RestErrors.response(DataError.commitUnknown()), failure -> fromCursor && rejectsCursorText(failure)
+                ? Optional.of(Reply.badRequest().body(errorBody(BAD_REQUEST, RestCursor.OTHER_ORDER)))
+                : Optional.empty());
+    }
+
+    /**
+     * Whether a type's input function refused a cursor's text under a state that is not a data exception's:
+     * {@code ltree} answers a syntax error, {@code regclass} an unknown name. The engine wrote the rest of the
+     * statement, so on a cursor page these are the text's.
+     */
+    private static boolean rejectsCursorText(Exception failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SQLException sql) {
+                return CURSOR_TEXT_STATES.contains(sql.getSQLState());
+            }
+        }
+        return false;
     }
 
     /**
@@ -640,13 +677,28 @@ public class RestApiController {
     private HttpResponse<Object> executeInTx(RestQueryCompiler.CompiledResult compiled, ErrorScope scope,
                                                boolean trial, QueryResultHandler handler,
                                                UnaryOperator<HttpResponse<Object>> commitLost) {
+        return executeInTx(compiled, Optional.empty(), scope, trial, handler, commitLost, failure -> Optional.empty());
+    }
+
+    /**
+     * {@code before}: a statement of the engine's own to run first, in the same transaction. {@code refused}: what a
+     * failure of the compiled statement is answered with, where not as any other.
+     */
+    private HttpResponse<Object> executeInTx(RestQueryCompiler.CompiledResult compiled, Optional<String> before,
+                                             ErrorScope scope,
+                                             boolean trial, QueryResultHandler handler,
+                                             UnaryOperator<HttpResponse<Object>> commitLost,
+                                             Function<Exception, Optional<HttpResponse<Object>>> refused) {
         return inTransaction(status -> {
             try {
+                before.ifPresent(sql -> namedJdbc.getJdbcOperations().queryForObject(sql, String.class));
                 var rows = namedJdbc.queryForMap(compiled.sql(), new MapSqlParameterSource(compiled.params()));
                 if (trial) status.setRollbackOnly();
                 return handler.handle(rows);
             } catch (Exception e) {
                 status.setRollbackOnly();
+                var answered = refused.apply(e);
+                if (answered.isPresent()) return answered.get();
                 return scope.writes()
                         ? RestErrors.ofWrite(e, scope.dialect(), scope.filters(), "Query execution failed", meters)
                         : RestErrors.of(e, scope.dialect(), scope.filters(), "Query execution failed", meters);

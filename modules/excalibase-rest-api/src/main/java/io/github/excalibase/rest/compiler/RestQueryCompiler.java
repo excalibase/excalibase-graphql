@@ -3,6 +3,7 @@ package io.github.excalibase.rest.compiler;
 import io.github.excalibase.ExactNumbers;
 import io.github.excalibase.compiler.ForeignWrites;
 import io.github.excalibase.compiler.KeyedWrite;
+import io.github.excalibase.compiler.KeysetPredicate;
 import io.github.excalibase.compiler.KeyedWrites;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.github.excalibase.DialectFeature;
@@ -107,18 +108,33 @@ public class RestQueryCompiler {
             this(relationName, columns, fkHint, children, alias, List.of(), null);
         }
     }
+    /**
+     * How a {@code first} page reads on. {@code key}: the primary key columns that end its order, so every row has
+     * one place and the answer carries each row's position; empty when it is paged without them. It starts past
+     * {@code after} (a cursor's values: each order column's, then each added key column's), or past
+     * {@code plainValue} in {@code plainColumn}, or at the first row.
+     */
+    public record Paging(List<String> key, List<String> after, String plainColumn, String plainValue) {
+        public static Paging fromStart(List<String> key) {
+            return new Paging(key, null, null, null);
+        }
+    }
+
     public record SelectQuery(
         String table, List<String> columns, List<FilterSpec> filters,
         List<OrCondition> orConditions, List<EmbedSpec> embeds,
         List<OrderBySpec> orderBy, int limit, int offset, boolean includeCount,
-        String afterCursor, String orderColumn
+        Paging paging
     ) {
         public SelectQuery(String table, List<String> columns, List<FilterSpec> filters,
                            List<OrCondition> orConditions, List<EmbedSpec> embeds,
                            List<OrderBySpec> orderBy, int limit, int offset, boolean includeCount) {
-            this(table, columns, filters, orConditions, embeds, orderBy, limit, offset, includeCount, null, null);
+            this(table, columns, filters, orConditions, embeds, orderBy, limit, offset, includeCount, null);
         }
     }
+
+    /** What a page answers as its position: the cursor, or null, and why there is none when rows would need one. */
+    public record PageEnd(String cursor, String refused) {}
 
     public RestQueryCompiler(SchemaInfo schemaInfo, SqlDialect dialect, String defaultSchema, int maxRows) {
         this(schemaInfo, dialect, defaultSchema, maxRows, TableAccess.UNRESTRICTED);
@@ -192,7 +208,7 @@ public class RestQueryCompiler {
 
         StringBuilder where = buildWhere(filters, P_FILTER, params, query.table());
         appendOrConditions(where, query.orConditions(), params, query.table());
-        appendAfterCursor(where, query, knownCols, params);
+        appendPaging(where, query, vectorClause != null, params);
         if (singleRow) {
             if (!where.isEmpty()) where.append(AND);
             where.append("NOT (").append(ALIAS).append(" IS NULL)");
@@ -212,9 +228,13 @@ public class RestQueryCompiler {
                 effectiveLimit = Math.min(vectorClause.limitOverride(), defaultMaxRows);
             }
         } else {
-            orderBySql = buildOrderBy(orderBy);
+            orderBySql = buildOrderBy(orderBy, sortExpressions(query));
+            appendKeyOrder(orderBySql, query);
         }
-        effectiveLimit = capped(query.table(), effectiveLimit > 0 ? effectiveLimit : defaultMaxRows);
+        effectiveLimit = effectiveLimit > 0 ? effectiveLimit : defaultMaxRows;
+        // A page reads one row more than it shows, to tell whether another follows; the caller's own limit is on rows shown.
+        effectiveLimit = query.paging() == null ? capped(query.table(), effectiveLimit)
+                : Math.min(effectiveLimit, pageSize(query.table(), effectiveLimit) + 1);
 
         StringBuilder inner = buildInnerSelect(query.table(), quotedTable, where, orderBySql, effectiveLimit,
                 query.offset());
@@ -223,6 +243,7 @@ public class RestQueryCompiler {
 
         StringBuilder sql = new StringBuilder();
         sql.append(SELECT).append(jsonAgg).append(AS_BODY);
+        appendPageKeys(sql, query);
         if (query.includeCount()) appendCountSubquery(sql, filters, query.orConditions(), quotedTable, params, query.table());
         sql.append(FROM).append(parens(inner.toString())).append(SPACE).append(ALIAS);
         return new CompiledResult(sql.toString(), params);
@@ -833,7 +854,11 @@ public class RestQueryCompiler {
         return LIMIT + (ceiling == null ? embed.limit() : Math.min(embed.limit(), ceiling));
     }
 
-    /** The select's rows capped by the caller's own row limit on {@code table}. */
+    /** The rows a page of {@code limit} shows: capped by the caller's own row limit on {@code table}. */
+    public int pageSize(String table, int limit) {
+        return capped(table, limit);
+    }
+
     private int capped(String table, int limit) {
         Integer roleLimit = access.rowLimit(table);
         return roleLimit == null ? limit : Math.min(limit, roleLimit);
@@ -855,7 +880,10 @@ public class RestQueryCompiler {
         if (query.orConditions() != null) {
             query.orConditions().forEach(or -> or.conditions().forEach(filter -> named.add(filter.column())));
         }
-        if (query.afterCursor() != null && query.orderColumn() != null) named.add(query.orderColumn());
+        if (query.paging() != null) {
+            named.addAll(query.paging().key());
+            if (query.paging().plainColumn() != null) named.add(query.paging().plainColumn());
+        }
         named.stream().filter(column -> !knownCols.contains(column)).findFirst().ifPresent(column -> {
             throw new IllegalArgumentException("Unknown column '" + column + "' on " + query.table());
         });
@@ -959,13 +987,14 @@ public class RestQueryCompiler {
         return inner;
     }
 
-    private StringBuilder buildOrderBy(List<OrderBySpec> orderBy) {
+    private StringBuilder buildOrderBy(List<OrderBySpec> orderBy, Map<String, String> sortExpressions) {
         StringBuilder sql = new StringBuilder();
         if (orderBy != null && !orderBy.isEmpty()) {
             sql.append(ORDER_BY);
             List<String> parts = new ArrayList<>();
             for (OrderBySpec orderSpec : orderBy) {
-                String colRef = ALIAS + DOT + dialect.quoteIdentifier(orderSpec.column());
+                String colRef = sortExpressions.getOrDefault(orderSpec.column(),
+                        ALIAS + DOT + dialect.quoteIdentifier(orderSpec.column()));
                 String direction = validateDirection(orderSpec.direction());
                 parts.add(orderSpec.nulls() == null ? colRef + SPACE + direction
                         : dialect.orderByNulls(colRef, direction, validateNulls(orderSpec.nulls())));
@@ -1003,19 +1032,163 @@ public class RestQueryCompiler {
         return dialect.coalesceArray(dialect.aggregateArray(dialect.buildObject(entries)));
     }
 
+    /** The key columns a page adds after its order: those the order does not name already. */
+    private static List<String> addedKey(SelectQuery query) {
+        if (query.paging() == null) return List.of();
+        Set<String> ordered = new HashSet<>();
+        if (query.orderBy() != null) query.orderBy().forEach(order -> ordered.add(order.column()));
+        return query.paging().key().stream().filter(column -> !ordered.contains(column)).toList();
+    }
+
+    /** Whether the page's added key sorts descending: as the last order column does, so one index walk serves both. */
+    private static boolean keyDescending(SelectQuery query) {
+        List<OrderBySpec> orderBy = query.orderBy() == null ? List.of() : query.orderBy();
+        return !orderBy.isEmpty() && "DESC".equals(validateDirection(orderBy.getLast().direction()));
+    }
+
+    /** Today's ORDER BY text, then the added key: every row of a page has one place, and NULLs sort as before. */
+    private void appendKeyOrder(StringBuilder orderBySql, SelectQuery query) {
+        List<String> added = addedKey(query);
+        if (added.isEmpty()) return;
+        String direction = keyDescending(query) ? "DESC" : "ASC";
+        orderBySql.append(orderBySql.isEmpty() ? ORDER_BY : COMMA_SEP).append(String.join(COMMA_SEP, added.stream()
+                .map(column -> ALIAS + DOT + dialect.quoteIdentifier(column) + SPACE + direction).toList()));
+    }
+
+    /** The columns a page with a position is ordered by otherwise than by themselves. */
+    private Map<String, String> sortExpressions(SelectQuery query) {
+        if (query.paging() == null || cursorRefusal(query).isPresent()) return Map.of();
+        return cursorColumns(query).orElseThrow().entrySet().stream().filter(column -> column.getValue().sortsByCompare())
+                .collect(Collectors.toMap(Map.Entry::getKey, column -> column.getValue().compare()));
+    }
+
+    /** The page's order as keys: each order column where its NULLs sort here, then the added key. */
+    private List<KeysetPredicate.Key> pageKeys(SelectQuery query) {
+        List<KeysetPredicate.Key> keys = new ArrayList<>();
+        for (OrderBySpec order : query.orderBy() == null ? List.<OrderBySpec>of() : query.orderBy()) {
+            boolean descending = "DESC".equals(validateDirection(order.direction()));
+            if (query.paging().key().contains(order.column())) {
+                keys.add(new KeysetPredicate.Key(order.column(), descending, false));
+                continue;
+            }
+            String nulls = order.nulls() == null ? null : "NULLS " + validateNulls(order.nulls());
+            keys.add(KeysetPredicate.Key.of(order.column(), descending, nulls, dialect));
+        }
+        boolean descending = keyDescending(query);
+        // A primary key holds no NULL, and "OR id IS NULL" would keep the database from starting in its index.
+        addedKey(query).forEach(column -> keys.add(new KeysetPredicate.Key(column, descending, false)));
+        return keys;
+    }
+
     /**
-     * Keyset-pagination predicate ({@code orderColumn > afterCursor}). Skipped when
-     * the cursor/column is absent, unknown, or masked — a masked column must not be
-     * usable as a cursor (that would leak its ordering).
+     * How each column of the page's order, the added key included, is carried by a cursor; empty when one of them
+     * has no exact form.
      */
-    private void appendAfterCursor(StringBuilder where, SelectQuery query,
-                                   Set<String> knownCols, Map<String, Object> params) {
-        String col = query.orderColumn();
-        if (query.afterCursor() == null || col == null) return;
-        if (!knownCols.contains(col)) return;
+    private Optional<Map<String, SqlDialect.CursorColumn>> cursorColumns(SelectQuery query) {
+        Map<String, SqlDialect.CursorColumn> columns = new LinkedHashMap<>();
+        for (KeysetPredicate.Key key : pageKeys(query)) {
+            String column = key.column();
+            var pair = dialect.cursorColumn(ALIAS + DOT + dialect.quoteIdentifier(column),
+                    schemaInfo.getColumnDeclaration(query.table(), column));
+            if (pair.isEmpty()) return Optional.empty();
+            columns.put(column, pair.get());
+        }
+        return Optional.of(columns);
+    }
+
+    /** Why a page in this order has no position a cursor could name, or empty when it has one. */
+    private Optional<String> cursorRefusal(SelectQuery query) {
+        if (query.paging().key().isEmpty()) return Optional.of(RestCursor.NO_KEY);
+        // A vector search is ordered by nearness, which no column's value places.
+        boolean nearness = query.filters().stream().anyMatch(filter -> "vector".equals(filter.operator()));
+        return nearness || cursorColumns(query).isEmpty() ? Optional.of(RestCursor.TYPE_REFUSED) : Optional.empty();
+    }
+
+    /**
+     * The position of row {@code index}, the last one shown, of a page compiled from {@code query} whose
+     * {@code page_keys} the database answered. A value its pair would not read back, or a cursor too long to be sent,
+     * is refused.
+     */
+    public PageEnd pageEnd(SelectQuery query, String order, Object pageKeys, int index) {
+        var refusal = cursorRefusal(query);
+        if (refusal.isPresent()) return new PageEnd(null, refusal.get());
+        var position = RestCursor.valuesOfRow(pageKeys, index);
+        if (position.isEmpty()) return new PageEnd(null, null);
+        String cursor = new RestCursor(order, position.get()).encode();
+        if (cursor.length() > RestCursor.MAX_LENGTH) return new PageEnd(null, RestCursor.TOO_LONG);
+        return fits(query, position.get()) ? new PageEnd(cursor, null) : new PageEnd(null, RestCursor.TYPE_REFUSED);
+    }
+
+    /** Whether each value is a text its column's pair reads back. */
+    private boolean fits(SelectQuery query, List<String> values) {
+        var columns = cursorColumns(query).orElseThrow();
+        var keys = pageKeys(query);
+        for (int i = 0; i < keys.size(); i++) {
+            String value = values.get(i);
+            if (value != null && !columns.get(keys.get(i).column()).shape().test(value)) return false;
+        }
+        return true;
+    }
+
+    /**
+     * Where a page starts: past a cursor's position, each column compared in its own direction and NULL-aware; or
+     * past a plain value of the first order column. Nothing from the start. A vector search orders by nearness, so
+     * no cursor names a place in it; a plain value still applies.
+     */
+    private void appendPaging(StringBuilder where, SelectQuery query, boolean vectorSearch, Map<String, Object> params) {
+        Paging paging = query.paging();
+        if (paging == null) return;
+        if (paging.after() != null) {
+            if (vectorSearch) throw new IllegalArgumentException(RestCursor.OTHER_ORDER);
+            appendCursor(where, query, params);
+        } else if (paging.plainColumn() != null && paging.plainValue() != null) {
+            if (!where.isEmpty()) where.append(AND);
+            params.put(P_AFTER, values.convertValue(paging.plainValue(), query.table(), paging.plainColumn()));
+            where.append(dialect.quoteIdentifier(paging.plainColumn())).append(GT).append(PARAM_PREFIX).append(P_AFTER);
+        }
+    }
+
+    private void appendCursor(StringBuilder where, SelectQuery query, Map<String, Object> params) {
+        cursorRefusal(query).ifPresent(refusal -> {
+            throw new IllegalArgumentException(refusal);
+        });
+        List<String> after = query.paging().after();
+        List<KeysetPredicate.Key> keys = pageKeys(query);
+        if (after.size() != keys.size() || !fits(query, after)) {
+            throw new IllegalArgumentException(RestCursor.OTHER_ORDER);
+        }
+        var columns = cursorColumns(query).orElseThrow();
         if (!where.isEmpty()) where.append(AND);
-        params.put(P_AFTER, values.convertValue(query.afterCursor(), query.table(), col));
-        where.append(dialect.quoteIdentifier(col)).append(GT).append(PARAM_PREFIX).append(P_AFTER);
+        KeysetPredicate.Binder binder = new KeysetPredicate.Binder() {
+            @Override
+            public String bind(String column, Object value) {
+                String name = P_AFTER + params.size();
+                params.put(name, value);
+                return columns.get(column).read().apply(PARAM_PREFIX + name);
+            }
+
+            @Override
+            public String compared(String column, String columnRef) {
+                return columns.get(column).compare();
+            }
+        };
+        KeysetPredicate.Key first = keys.getFirst();
+        if (after.getFirst() != null && !first.nullsLast()) {
+            // Said once more without the alternatives, so an index on the column starts at the position.
+            where.append(columns.get(first.column()).compare()).append(first.descending() ? " <= " : " >= ")
+                    .append(binder.bind(first.column(), after.getFirst())).append(AND);
+        }
+        where.append(KeysetPredicate.past(keys, new ArrayList<>(after),
+                column -> ALIAS + DOT + dialect.quoteIdentifier(column), binder));
+    }
+
+    /** Each row's position on a page that has one: its order values, then its added key values, as JSON arrays. */
+    private void appendPageKeys(StringBuilder sql, SelectQuery query) {
+        if (query.paging() == null || cursorRefusal(query).isPresent()) return;
+        var columns = cursorColumns(query).orElseThrow();
+        List<String> written = pageKeys(query).stream().map(key -> columns.get(key.column()).write()).toList();
+        sql.append(COMMA_SEP).append(dialect.coalesceArray(dialect.aggregateArray(dialect.jsonArray(written))))
+                .append(" AS page_keys");
     }
 
     /** JSON object key/value entries for {@code cols} of {@code table} read from {@code alias}. */

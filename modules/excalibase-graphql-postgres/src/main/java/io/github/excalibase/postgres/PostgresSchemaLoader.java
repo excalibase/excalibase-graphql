@@ -15,6 +15,7 @@ import io.github.excalibase.spi.SchemaIntrospectionException;
 
 import java.io.IOException;
 import java.util.*;
+import java.util.regex.Pattern;
 
 public class PostgresSchemaLoader implements SchemaLoader {
 
@@ -28,6 +29,8 @@ public class PostgresSchemaLoader implements SchemaLoader {
     private static final String COL_CONSTRAINT_NAME = "constraint_name";
     private static final String COL_COLUMN_NAME = "column_name";
     private static final String COL_DATA_TYPE = "data_type";
+    /** What may follow the name of an interval: its fields and its precision ({@code interval day to second(3)}). */
+    private static final Pattern INTERVAL_MODIFIERS = Pattern.compile("^interval(?: [a-z ]+)?(?:\\(\\d\\))?(?=$|\\[)");
     private static final String COL_UDT_NAME = "udt_name";
     private static final String COL_CHARACTER_MAXIMUM_LENGTH = "character_maximum_length";
     private static final String COL_TABLE_SCHEMA = "table_schema";
@@ -301,7 +304,10 @@ public class PostgresSchemaLoader implements SchemaLoader {
 
         postProcessForeignKeys(fkColumns, fkTables, perSchema);
         removeExcludedViews(perSchema);
-        perSchema.forEach((schema, info) -> loadTableTraits(jdbc, schema, info));
+        perSchema.forEach((schema, info) -> {
+            loadTableTraits(jdbc, schema, info);
+            loadDeclarations(jdbc, schema, info);
+        });
         loadForeignReach(jdbc, perSchema);
     }
 
@@ -312,6 +318,42 @@ public class PostgresSchemaLoader implements SchemaLoader {
             perSchema.values().forEach(info -> List.copyOf(info.getTableNames()).forEach(info::addReachesForeign));
         }
     }
+
+    /**
+     * Each column's type as a cast names it, modifier included ({@code numeric(10,2)}, {@code bit(3)}), and qualified
+     * where the search path does not reach it. A composite type, or a domain over one, is not declared; nor is a
+     * column whose collation is not its domain's own: a comparison with a value of the domain would be an error.
+     */
+    private static void loadDeclarations(JdbcTemplate jdbc, String schema, SchemaInfo info) {
+        // One row for every column: read in batches, or a wide schema is over the bound on one answer.
+        inBatches(jdbc, batched -> batched.query(COLUMN_DECLARATIONS, (RowCallbackHandler) rs -> {
+            String table = rs.getString(COL_TABLE_NAME);
+            String column = rs.getString(COL_COLUMN_NAME);
+            if (info.getColumns(table).contains(column)) {
+                info.addColumnDeclaration(table, column, new SchemaInfo.ColumnDeclaration(
+                        rs.getString("declared"), null, null, rs.getBoolean("own_type")));
+            }
+        }, schema));
+    }
+
+    private static final String COLUMN_DECLARATIONS = PlatformSql.SELECT + """
+            c.relname AS table_name, a.attname AS column_name,
+                   pg_catalog.format_type(a.atttypid, a.atttypmod) AS declared,
+                   (t.typnamespace <> 'pg_catalog'::regnamespace AND t.typcategory <> 'A') AS own_type
+            FROM pg_attribute a
+            JOIN pg_class c ON c.oid = a.attrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_type t ON t.oid = a.atttypid
+            WHERE n.nspname = ? AND c.relkind IN ('r', 'p', 'f', 'v', 'm') AND a.attnum > 0 AND NOT a.attisdropped
+              AND NOT (t.typtype = 'd' AND t.typcollation NOT IN (0, (SELECT d.oid FROM pg_collation d
+                       WHERE d.collname = 'default' AND d.collnamespace = 'pg_catalog'::regnamespace))
+                       AND a.attcollation <> t.typcollation)
+              AND a.atttypid NOT IN (
+                WITH RECURSIVE composite(oid) AS (
+                    SELECT oid FROM pg_type WHERE typtype = 'c'
+                    UNION
+                    SELECT d.oid FROM composite c JOIN pg_type d ON d.typbasetype = c.oid WHERE d.typtype = 'd')
+                SELECT oid FROM composite)""";
 
     /**
      * Which tables are foreign, and which are deleted from without a row lock: a row lock needs the UPDATE right,
@@ -424,10 +466,9 @@ public class PostgresSchemaLoader implements SchemaLoader {
                 ? node.get(COL_CHARACTER_MAXIMUM_LENGTH).asInt() : null;
 
         // The plain column kind performs USER-DEFINED / ARRAY / bit length rewrites,
-        // while matview columns use pg_catalog.format_type and need no rewriting.
-        if ("column".equals(kind)) {
-            type = normalizeColumnType(type, udtName, charMaxLen, table, col, info);
-        }
+        // while matview columns use pg_catalog.format_type and need it only for an interval's precision.
+        type = "column".equals(kind) ? normalizeColumnType(type, udtName, charMaxLen, table, col, info)
+                : INTERVAL_MODIFIERS.matcher(type).replaceFirst("interval");
         info.addColumn(table, col, type);
         info.setTableSchema(table, schema);
     }
@@ -675,6 +716,7 @@ public class PostgresSchemaLoader implements SchemaLoader {
             info.addColumn(rs.getString(COL_TABLE_NAME), rs.getString(COL_COLUMN_NAME), rs.getString(COL_DATA_TYPE));
             info.setTableSchema(rs.getString(COL_TABLE_NAME), schema);
         }, schema);
+        loadDeclarations(jdbc, schema, info);
     }
 
     @Override

@@ -179,7 +179,7 @@ public class JwtAuthFilter implements Ordered {
         Map<String, String> sessionVariables = accessPlans == null ? null : principal.sessionVariables(projectId);
         RequestGuard guard = null;
         if (accessPlans != null && plan != null && !plan.allAccess()) {
-            guard = plan.guard(sessionVariables);
+            guard = plan.guard(principal.sessionValues(projectId));
         }
         String projectName = claims != null ? claims.projectName() : null;
         String orgName = claims != null ? claims.orgName() : null;

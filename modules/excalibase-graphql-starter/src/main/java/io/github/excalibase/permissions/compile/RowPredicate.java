@@ -73,7 +73,7 @@ public final class RowPredicate {
                 case Not not -> negated(node(not.operand(), tableKey));
                 case ColumnCompare compare -> compare(compare, tableKey);
                 case SessionCompare compare -> {
-                    Truth decided = Truth.of(binding.holds(compare));
+                    Truth decided = binding.fits(compare) ? Truth.of(binding.holds(compare)) : Truth.UNKNOWN;
                     yield row -> decided;
                 }
                 case Relationship relationship -> relationship(relationship, tableKey);
@@ -114,7 +114,13 @@ public final class RowPredicate {
         private Node compare(ColumnCompare compare, String tableKey) {
             String column = compare.column();
             if (compare.operator() != ComparisonOperator.IS_NULL) {
-                ColumnType.of(dialect, schema, tableKey, column).requireComparable();
+                ColumnType type = ColumnType.of(dialect, schema, tableKey, column);
+                type.requireComparable();
+                if (!binding.fits(compare, type)) {
+                    Node unknown = row -> Truth.UNKNOWN;
+                    return compare.operator() != ComparisonOperator.IN ? unknown
+                            : fold(List.of(membership(compare, tableKey), unknown), Truth.FALSE, Truth::or);
+                }
             }
             return switch (compare.operator()) {
                 case IS_NULL -> {

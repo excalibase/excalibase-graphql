@@ -5,13 +5,16 @@ import io.github.excalibase.DialectFeature;
 import io.github.excalibase.ExactNumbers;
 import io.github.excalibase.FilterCapabilities;
 import io.github.excalibase.SqlDialect;
+import io.github.excalibase.schema.SchemaInfo;
 import io.github.excalibase.errors.DataError;
 import io.github.excalibase.permissions.compile.PermissionDialect;
+import io.github.excalibase.spi.PlatformSql;
 
 import org.springframework.jdbc.core.SqlParameterValue;
 
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.function.Predicate;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -28,6 +31,8 @@ import static io.github.excalibase.compiler.SqlKeywords.*;
  * Extracts all Postgres-specific SQL fragments from SqlCompiler.
  */
 public class PostgresDialect implements SqlDialect {
+
+    private static final String TO_TEXT = "::text";
 
     /** The wire protocol counts a statement's parameters in two bytes. */
     @Override
@@ -114,6 +119,39 @@ public class PostgresDialect implements SqlDialect {
         return colRef + " ILIKE " + paramRef;
     }
 
+    /** With {@code extra_float_digits} at 0 or below, real and double precision are written rounded. */
+    @Override
+    public Optional<String> exactTextStatement() {
+        return Optional.of(PlatformSql.SELECT + "set_config('extra_float_digits', '3', true)");
+    }
+
+    /**
+     * Every type that can be ordered at all: written as {@code col::text} and read back by a cast to the declared
+     * type. A type of its own ({@link SchemaInfo.ColumnDeclaration#ownType}) is compared inside a one-element array:
+     * array comparison uses the type's own sort order even where its schema is not in the search path, where a bare
+     * comparison picks text's or finds no operator. The CASE keeps an empty value empty. A composite type has no
+     * declaration here, and so no pair.
+     */
+    @Override
+    public Optional<CursorColumn> cursorColumn(String colRef, SchemaInfo.ColumnDeclaration declaration) {
+        if (declaration == null) return Optional.empty();
+        String type = declaration.columnType();
+        String write = colRef + TO_TEXT;
+        Predicate<String> anyText = text -> true;
+        if (!declaration.ownType()) {
+            return Optional.of(new CursorColumn(write, colRef, param -> "CAST(" + param + " AS " + type + ")", anyText));
+        }
+        return Optional.of(new CursorColumn(write,
+                "CASE WHEN " + colRef + " IS NOT NULL THEN ARRAY[" + colRef + "] END",
+                param -> "ARRAY[CAST(" + param + " AS " + type + ")]", anyText));
+    }
+
+    /** NULLs sort above every value: last ascending, first descending. */
+    @Override
+    public boolean nullsLastByDefault(boolean descending) {
+        return !descending;
+    }
+
     @Override
     public String orderByNulls(String colRef, String direction, String nullsPosition) {
         return colRef + " " + direction + " NULLS " + nullsPosition;
@@ -124,7 +162,7 @@ public class PostgresDialect implements SqlDialect {
         if (dataType == null) return "";
         String type = dataType.toLowerCase();
         // Bigints and decimals are answered as strings of every digit (see ExactNumbers)
-        if (ExactNumbers.isExact(type)) return "::text";
+        if (ExactNumbers.isExact(type)) return TO_TEXT;
         if (ExactNumbers.isExactArray(type)) return "::text[]";
         if (type.equals("json")) return " #>> '{}'";
         return "";
@@ -370,7 +408,7 @@ public class PostgresDialect implements SqlDialect {
 
     @Override
     public SharedList sharedKeys(List<Object> keys) {
-        return keys.stream().allMatch(String.class::isInstance) ? array(keys, "::text") : null;
+        return keys.stream().allMatch(String.class::isInstance) ? array(keys, TO_TEXT) : null;
     }
 
     @Override

@@ -75,6 +75,11 @@ public final class ColumnType {
         return kind;
     }
 
+    /** A Postgres array column, whose cast is named by the element type after an underscore. */
+    boolean array() {
+        return kind == Kind.OTHER && castTarget != null && castTarget.startsWith("_");
+    }
+
     String castTarget() {
         return castTarget;
     }

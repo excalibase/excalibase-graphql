@@ -1,7 +1,11 @@
 package io.github.excalibase.security;
 
+import io.github.excalibase.rls.PgArrayLiteral;
+import io.github.excalibase.rls.ClaimShape;
+
 import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -91,9 +95,16 @@ public record Principal(String role, boolean bypass, JwtClaims claims, Map<Strin
      * caller is described only by the request's {@code x-excalibase-*} headers.
      */
     public Map<String, String> sessionVariables(String projectId) {
-        Map<String, String> variables = new LinkedHashMap<>();
+        Map<String, String> texts = new LinkedHashMap<>();
+        sessionValues(projectId).forEach((name, value) -> texts.put(name, text(value)));
+        return Map.copyOf(texts);
+    }
+
+    /** The same variables for the permissions: a list or an object keeps its shape, everything else is its text. */
+    public Map<String, Object> sessionValues(String projectId) {
+        Map<String, Object> variables = new LinkedHashMap<>();
         if (impersonating()) {
-            variables.putAll(impersonationHeaders);
+            impersonationHeaders.forEach((name, value) -> variables.put(name, headerValue(value)));
         } else if (claims != null) {
             variables.putAll(claimVariables(claims));
             // The id is the token's sub (JwtClaims.userId); anon has no user, even with a keyed subject.
@@ -108,14 +119,14 @@ public record Principal(String role, boolean bypass, JwtClaims claims, Map<Strin
         return Map.copyOf(variables);
     }
 
-    private static Map<String, String> claimVariables(JwtClaims claims) {
+    private static Map<String, Object> claimVariables(JwtClaims claims) {
         Map<String, Object> raw = claims.extraClaims();
-        Map<String, String> variables = new LinkedHashMap<>();
+        Map<String, Object> variables = new LinkedHashMap<>();
         raw.forEach((name, value) -> {
             String lowerName = name.toLowerCase(Locale.ROOT);
             if (value != null && !NON_SESSION_CLAIMS.contains(lowerName) && !EXPLICIT_CLAIMS.contains(lowerName)
                     && !isUserIdName(name)) {
-                variables.put(SESSION_VARIABLE_PREFIX + lowerName, render(value));
+                variables.put(SESSION_VARIABLE_PREFIX + lowerName, ClaimShape.isOneValue(value) ? text(value) : value);
             }
         });
         // The address is only ever the email claim: sub is the account id, never an address.
@@ -132,13 +143,23 @@ public record Principal(String role, boolean bypass, JwtClaims claims, Map<Strin
     }
 
     /** Scalars as text; arrays as a Postgres array literal with every element quoted. */
-    private static String render(Object value) {
+    public static String text(Object value) {
         if (value instanceof Collection<?> elements) {
             return elements.stream()
                     .map(element -> "\"" + String.valueOf(element).replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
                     .collect(Collectors.joining(",", "{", "}"));
         }
         return String.valueOf(value);
+    }
+
+    /** A header written exactly as a list claim's text is that list; any other header is text. */
+    private static Object headerValue(String header) {
+        try {
+            List<String> elements = PgArrayLiteral.parse(header);
+            return text(elements).equals(header) ? elements : header;
+        } catch (IllegalArgumentException _) {
+            return header;
+        }
     }
 
     private static Map<String, String> lowerCaseNames(Map<String, String> headers) {

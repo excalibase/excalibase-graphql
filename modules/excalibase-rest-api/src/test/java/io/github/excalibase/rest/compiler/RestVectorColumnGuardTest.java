@@ -44,4 +44,23 @@ class RestVectorColumnGuardTest {
         assertThat(compiler().compileSelect(select("embedding", "{\"near\":[1,2]}")).sql())
                 .contains("\"embedding\"");
     }
+
+    @Test
+    void aVectorSearchKeepsAPlainAfter_andRefusesACursor() {
+        var plain = new RestQueryCompiler.SelectQuery(TABLE, List.of("*"),
+                List.of(new RestQueryCompiler.FilterSpec("embedding", "vector", "{\"near\":[1,2]}", false)),
+                List.of(), List.of(), List.of(new RestQueryCompiler.OrderBySpec("id", "ASC", null)), 3, 0, false,
+                new RestQueryCompiler.Paging(List.of(), null, "id", "4"));
+        var compiled = compiler().compileSelect(plain);
+        assertThat(compiled.sql()).contains("\"id\" > :p_after_").doesNotContain("page_keys");
+        assertThat(compiled.params()).containsKey("p_after_");
+
+        var cursor = new RestQueryCompiler.SelectQuery(TABLE, List.of("*"),
+                List.of(new RestQueryCompiler.FilterSpec("embedding", "vector", "{\"near\":[1,2]}", false)),
+                List.of(), List.of(), List.of(), 3, 0, false,
+                new RestQueryCompiler.Paging(List.of("id"), List.of("4"), null, null));
+        assertThatThrownBy(() -> compiler().compileSelect(cursor))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("This cursor was made for another order; start again without after.");
+    }
 }

@@ -8,6 +8,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static io.github.excalibase.permissions.compile.FixtureSchema.NOTES;
@@ -99,5 +100,41 @@ class SessionCompareTest {
     void theSchemaCheckLeavesTheVariableForTheRequest() {
         ExpressionCheck.check(POSTGRES, parse("{\"X-Excalibase-Aal\": {\"_eq\": \"aal2\"}}"), NOTES, PG);
         assertThat(TablesRead.of(parse("{\"X-Excalibase-Aal\": {\"_eq\": \"aal2\"}}"), NOTES, PG)).isEmpty();
+    }
+
+    private static SessionBinding holding(Object value) {
+        return new SessionBinding(Map.of("x-excalibase-c", value));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "{\"X-Excalibase-C\": {\"_nin\": [\"banned\", \"{}\"]}}",
+            "{\"_not\": {\"X-Excalibase-C\": {\"_in\": [\"banned\", \"{}\"]}}}",
+            "{\"X-Excalibase-C\": {\"_neq\": \"{banned\"}}",
+    })
+    void aListAgainstAMixedFixedListLetsNothingThrough(String rule) {
+        SessionBinding binding = holding(List.of("banned"));
+        assertThat(inMemory(rule, binding)).isEqualTo(Outcome.NO_MATCH);
+        assertThat(postgres(rule, binding)).isIn("FALSE", "(NOT TRUE)");
+        assertThat(mysql(rule, binding)).isIn("FALSE", "(NOT TRUE)");
+    }
+
+    @Test
+    void inStillFindsAListAmongMixedFixedValues() {
+        String rule = "{\"X-Excalibase-C\": {\"_in\": [\"{\\\"a\\\"}\", \"b\"]}}";
+        for (Object value : List.of(List.of("a"), "b")) {
+            assertThat(postgres(rule, holding(value))).isEqualTo("TRUE");
+            assertThat(inMemory(rule, holding(value))).isEqualTo(Outcome.MATCH);
+        }
+    }
+
+    @Test
+    void aValueOfAnotherShapeClosesTheRuleAndItsNegation() {
+        String rule = "{\"X-Excalibase-C\": {\"_neq\": \"banned\"}}";
+        for (Object value : List.of(Map.of("a", 1), List.of(Map.of("a", 1)))) {
+            assertThat(postgres(rule, holding(value))).isEqualTo("FALSE");
+            assertThat(postgres("{\"_not\": " + rule + "}", holding(value))).isEqualTo("(NOT TRUE)");
+            assertThat(inMemory("{\"_not\": " + rule + "}", holding(value))).isEqualTo(Outcome.NO_MATCH);
+        }
     }
 }

@@ -6,7 +6,10 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -14,6 +17,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -165,6 +170,23 @@ class PostgresSchemaLoaderIntegrationTest {
     }
 
     @Test
+    @DisplayName("an interval column of a materialized view is recorded without its fields and precision")
+    void matviewIntervalModifiersAreDropped() {
+        jdbc.execute("""
+                CREATE MATERIALIZED VIEW loader_test.spans AS SELECT interval '1 day' AS plain,
+                    (interval '1 day')::interval(3) AS precise, (interval '1 day')::interval day to second(2) AS fields,
+                    ARRAY[interval '1 day']::interval(3)[] AS many, 'x'::varchar(3) AS word
+                """);
+        Map<String, SchemaInfo> loaded = new HashMap<>();
+        new PostgresSchemaLoader().loadAll(jdbc, List.of("loader_test"), loaded);
+        SchemaInfo info = loaded.get("loader_test");
+        assertThat(List.of("plain", "precise", "fields", "many", "word"))
+                .extracting(column -> info.getColumnType("spans", column))
+                .containsExactly("interval", "interval", "interval", "interval[]", "character varying(3)");
+        jdbc.execute("DROP MATERIALIZED VIEW loader_test.spans");
+    }
+
+    @Test
     @DisplayName("loadCompositeTypes captures composite type fields")
     void loadCompositeTypes_captureFields() {
         SchemaInfo info = new SchemaInfo();
@@ -270,6 +292,89 @@ class PostgresSchemaLoaderIntegrationTest {
             assertThat(info.getTableNames()).isEmpty();
         } finally {
             jdbc.execute("DROP SCHEMA empty_schema CASCADE");
+        }
+    }
+
+    @Test
+    void columnDeclaration_keepsTheTypeModifier() {
+        jdbc.execute("CREATE SCHEMA declared");
+        jdbc.execute("CREATE SCHEMA elsewhere");
+        jdbc.execute("CREATE TYPE elsewhere.mood AS ENUM ('sad','ok')");
+        jdbc.execute("CREATE DOMAIN declared.code AS varchar(4)");
+        jdbc.execute("CREATE TYPE declared.pair AS (a int, b int)");
+        jdbc.execute("CREATE DOMAIN declared.checked_pair AS declared.pair");
+        jdbc.execute("CREATE TABLE declared.t (id int PRIMARY KEY, price numeric(10,2), flags bit(3), seen timestamptz(3),"
+                + " mood elsewhere.mood, moods elsewhere.mood[], code declared.code, pair declared.pair,"
+                + " checked declared.checked_pair)");
+        jdbc.execute("CREATE MATERIALIZED VIEW declared.m AS SELECT price FROM declared.t");
+
+        var perSchema = new HashMap<String, SchemaInfo>();
+        new PostgresSchemaLoader().loadAll(jdbc, List.of("declared"), perSchema);
+        SchemaInfo bulk = perSchema.get("declared");
+        SchemaInfo single = new SchemaInfo();
+        single.load(jdbc, "declared", new PostgresSchemaLoader());
+
+        for (SchemaInfo info : List.of(bulk, single)) {
+            assertThat(info.getColumnDeclaration("t", "price").columnType()).isEqualTo("numeric(10,2)");
+            assertThat(info.getColumnDeclaration("t", "flags").columnType()).isEqualTo("bit(3)");
+            assertThat(info.getColumnDeclaration("t", "seen").columnType()).isEqualTo("timestamp(3) with time zone");
+            assertThat(info.getColumnDeclaration("t", "price").ownType()).isFalse();
+            assertThat(info.getColumnDeclaration("t", "mood"))
+                    .isEqualTo(new SchemaInfo.ColumnDeclaration("elsewhere.mood", null, null, true));
+            assertThat(info.getColumnDeclaration("t", "moods").ownType()).isFalse();
+            assertThat(info.getColumnDeclaration("t", "code").ownType()).isTrue();
+            assertThat(info.getColumnDeclaration("t", "pair")).isNull();
+            assertThat(info.getColumnDeclaration("t", "checked")).isNull();
+            assertThat(info.getColumnDeclaration("m", "price").columnType()).isEqualTo("numeric(10,2)");
+        }
+    }
+
+    @Test
+    void columnDeclarations_ofASchemaLargerThanTheAnswerLimit_areAllRead() {
+        jdbc.execute("CREATE SCHEMA wide");
+        String columns = IntStream.range(0, 30).mapToObj(c -> "a_rather_long_column_name_" + c + " text")
+                .collect(Collectors.joining(", "));
+        for (int table = 0; table < 100; table++) {
+            jdbc.execute("CREATE TABLE wide.t" + table + " (id int PRIMARY KEY, " + columns + ")");
+        }
+        var perSchema = new HashMap<String, SchemaInfo>();
+
+        try (HikariDataSource bounded = new HikariDataSource()) {
+            bounded.setJdbcUrl(postgres.getJdbcUrl());
+            bounded.setUsername(postgres.getUsername());
+            bounded.setPassword(postgres.getPassword());
+            bounded.addDataSourceProperty("maxResultBuffer", "65536");
+            new PostgresSchemaLoader().loadAll(new JdbcTemplate(bounded), List.of("wide"), perSchema);
+        }
+
+        SchemaInfo wide = perSchema.get("wide");
+        assertThat(wide.getTableNames()).hasSize(100);
+        assertThat(wide.getTableNames()).allSatisfy(table -> assertThat(wide.getColumns(table))
+                .hasSize(31).allSatisfy(column -> assertThat(wide.getColumnDeclaration(table, column)).isNotNull()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"postgres:12-alpine", "postgres:18-alpine"})
+    @DisplayName("the schema load and its column declarations run on an old and on a new Postgres")
+    void columnDeclarations_areReadOnOldAndNewPostgres(String image) {
+        try (PostgreSQLContainer<?> server = new PostgreSQLContainer<>(image)) {
+            server.start();
+            var old = new JdbcTemplate(new DriverManagerDataSource(
+                    server.getJdbcUrl(), server.getUsername(), server.getPassword()));
+            old.execute("CREATE DOMAIN public.plain AS text");
+            old.execute("CREATE DOMAIN public.fixed AS text COLLATE \"C\"");
+            old.execute("CREATE TABLE public.t (id int PRIMARY KEY, price numeric(10,2), kept public.plain COLLATE \"C\","
+                    + " same public.fixed, other public.fixed COLLATE \"POSIX\")");
+            var perSchema = new HashMap<String, SchemaInfo>();
+
+            new PostgresSchemaLoader().loadAll(old, List.of("public"), perSchema);
+
+            SchemaInfo info = perSchema.get("public");
+            assertThat(info.getColumns("t")).hasSize(5);
+            assertThat(info.getColumnDeclaration("t", "price").columnType()).isEqualTo("numeric(10,2)");
+            assertThat(info.getColumnDeclaration("t", "kept")).isNotNull();
+            assertThat(info.getColumnDeclaration("t", "same")).isNotNull();
+            assertThat(info.getColumnDeclaration("t", "other")).isNull();
         }
     }
 }
